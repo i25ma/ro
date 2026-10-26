@@ -1,4 +1,4 @@
-﻿//! Deterministic topological sort of the dependency graph.
+//! Deterministic topological sort of the dependency graph.
 //!
 //! Why this lives in the **build**, not in the Core:
 //! topological sorting needs a queue and an adjacency list -> memory allocation ->

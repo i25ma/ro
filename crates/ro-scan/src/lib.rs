@@ -1,4 +1,4 @@
-﻿//! # ro-scan
+//! # ro-scan
 //!
 //! The **source-level scan kernel** of the Runtime Orchestrator.
 //!

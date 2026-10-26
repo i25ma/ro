@@ -1,4 +1,4 @@
-﻿//! # ro-build
+//! # ro-build
 //!
 //! The `YAML -> IR -> plan.bin` compiler of the Runtime Orchestrator.
 //!
