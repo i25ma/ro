@@ -920,6 +920,19 @@ def check_c12_file_cover(root: str, report: Report) -> None:
             report.ok()
 
 
+def check_c13_braces_balanced(root: str, report: Report) -> None:
+    """C# 源码的括号必须配平（配平不过 = 编译不过）。"""
+    for rel in collect_cs_files(root):
+        code = strip_comments(read_text(os.path.join(root, rel)))
+        for opener, closer, label in (("{", "}", "brace"), ("(", ")", "paren"), ("[", "]", "bracket")):
+            delta = code.count(opener) - code.count(closer)
+            if delta != 0:
+                report.fail("C13", rel, "%s 不配平（差 %d）" % (label, delta))
+                break
+        else:
+            report.ok()
+
+
 # ---------------------------------------------------------------------------
 # 文件收集
 # ---------------------------------------------------------------------------
@@ -962,6 +975,7 @@ CHECKS = (
     ("C10 asmdef 合法与可解析", check_c10_asmdefs),
     ("C11 package.json 合法", check_c11_package_json),
     ("C12 文件被 asmdef 覆盖且有文件头", check_c12_file_cover),
+    ("C13 C# 括号配平", check_c13_braces_balanced),
 )
 
 

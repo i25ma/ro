@@ -216,8 +216,8 @@ ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 
 ```bash
 cd core/bindings/unity
-python tools/check_unity_conformance.py --verbose   # 12 项检查，142 条断言
-python tools/selftest_conformance.py                # 12 个用例全部被抓住
+python tools/check_unity_conformance.py --verbose   # 13 项检查，170 条断言
+python tools/selftest_conformance.py                # 13 个用例全部被抓住
 ```
 
 ---

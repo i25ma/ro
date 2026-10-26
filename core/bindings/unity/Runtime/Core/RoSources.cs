@@ -12,7 +12,7 @@
 // T3.9（登录态来源抽象，≥3 种来源可注入）属于 **Kotlin 运行时**，
 // 截至本包落地时 `core/kotlin/.../core/login/` 尚不存在。
 // 本文件是 **Unity 绑定侧**的对应接口，命名与 Kotlin 侧最终形态可能不同，
-// 详见 [`docs/client-profiles.md`](../../../../docs/client-profiles.md)。
+// 详见 [`docs/client-profiles.md`](../../../../../docs/client-profiles.md)。
 //
 // ⚠️ **RO 永不索取**：user_id、token、密码、任何 PII。
 //    回调只携带一个三值状态（unknown / logged_in / logged_out）。

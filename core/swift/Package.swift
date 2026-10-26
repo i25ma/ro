@@ -13,6 +13,10 @@
 // | `RoAdapter`     | 适配器协议（adapter-interface.md §3.2）+ 零反射注册表          | ❌ 协议本身是纯声明     |
 // | `RoTelemetry`   | 遥测子系统（telemetry-spec.md）：事件 / 会话 / 双时钟 / outbox | ✅ 允许                 |
 // | `RoCoreHost`    | 宿主执行层：plan.bin 解码、调度、线程、超时、熔断、预算        | ✅ 允许                 |
+// | `RoTrigger`     | 触发源：把平台的「时机信号」翻译成 Core 事件（T1.7）           | ✅ 允许                 |
+// | `RoLogin`       | 登录态来源抽象与协调器（T3.9）                                | ✅ 允许                 |
+// | `RoGovern`      | 崩溃熔断（T4.4）+ 远程降级与开关（T4.5）                       | ✅ 允许                 |
+// | `RoContent`     | 运行期内容通道（T5.4 的客户端一半）                             | ✅ 允许                 |
 // | `RoGoldenSupport` | golden runner 的可复用部分：JSON 解析 / 向量模型 / 输出格式  | ✅ 只读输入             |
 // | `RoGoldenRunner`| golden runner 可执行文件（scripts/GOLDEN-RUNNER-CONTRACT.md） | ✅ 允许（只读输入 + 写输出）|
 //
@@ -21,6 +25,10 @@
 // > 而 executable target **不能** 被 test target 依赖。
 // > 因此把「解析 + 格式 + 跑批」放进一个库 target，runner 与单测 **跑同一份代码**。
 // > 它 **不在** `products` 里 —— 不是对外发布的库，只是包内工具。
+// >
+// > ⚠️ `RoGovern` 也 **复用** 它的最小 JSON 解析器（`RoJSONParser`）：
+// > 远程策略的线格式必须能被完整解析，而本仓要求 **零第三方依赖**，
+// > 因此这里复用同一份实现，而不是再写一个（口径不一致比重复代码更危险）。
 //
 // > ⚠️ **`.windows` 平台刻意不声明**：CI 的 Swift job 跑在 macOS 上，
 // > 声明一个用不到的平台只会给老版本 SwiftPM 增加 manifest 解析风险，收益为零。
@@ -43,6 +51,14 @@ let package = Package(
         .library(name: "RoTelemetry", targets: ["RoTelemetry"]),
         // 宿主执行层：Unity / Cocos 的 iOS 壳层依赖它。
         .library(name: "RoCoreHost", targets: ["RoCoreHost"]),
+        // 触发源（T1.7）。
+        .library(name: "RoTrigger", targets: ["RoTrigger"]),
+        // 登录态来源抽象（T3.9）。
+        .library(name: "RoLogin", targets: ["RoLogin"]),
+        // 崩溃熔断（T4.4）+ 远程降级与开关（T4.5）。
+        .library(name: "RoGovern", targets: ["RoGovern"]),
+        // 运行期内容通道（T5.4 的客户端一半）。
+        .library(name: "RoContent", targets: ["RoContent"]),
         // golden runner。
         //
         // ⚠️ **产物名必须是 `ro-golden-runner`**：`scripts/check-golden.sh` 找的是
@@ -55,10 +71,23 @@ let package = Package(
         .target(name: "RoAdapter"),
         .target(name: "RoTelemetry"),
         .target(name: "RoCoreHost", dependencies: ["RoCore", "RoAdapter", "RoTelemetry"]),
+        // 触发源：需要 `RoOrchestrator`（编排器适配器），与 Kotlin 端同样依赖宿主层。
+        .target(name: "RoTrigger", dependencies: ["RoCore", "RoCoreHost"]),
+        // 登录态：条件超时计时用遥测子系统的双时钟。
+        .target(name: "RoLogin", dependencies: ["RoCore", "RoTelemetry"]),
+        // 熔断 / 远程策略：SHA-256 复用宿主层的纯 Swift 实现，
+        // JSON 解析复用包内的最小解析器（`RoGoldenSupport`）。
+        .target(name: "RoGovern", dependencies: ["RoCore", "RoTelemetry", "RoCoreHost", "RoGoldenSupport"]),
+        // 内容通道：过期判断用遥测子系统的双时钟。
+        .target(name: "RoContent", dependencies: ["RoTelemetry"]),
         .target(name: "RoGoldenSupport", dependencies: ["RoCore"]),
         .executableTarget(name: "RoGoldenRunner", dependencies: ["RoCore", "RoGoldenSupport"]),
         .testTarget(name: "RoCoreTests", dependencies: ["RoCore", "RoGoldenSupport"]),
         .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry"]),
         .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost"]),
+        .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoCoreHost", "RoTrigger"]),
+        .testTarget(name: "RoLoginTests", dependencies: ["RoCore", "RoTelemetry", "RoLogin"]),
+        .testTarget(name: "RoGovernTests", dependencies: ["RoCore", "RoTelemetry", "RoGovern"]),
+        .testTarget(name: "RoContentTests", dependencies: ["RoTelemetry", "RoContent"]),
     ]
 )

@@ -124,6 +124,12 @@ CASES = (
         "// =============================================================================",
         "using System;",
     ),
+    (
+        "C13",
+        "Runtime/Core/RoAction.cs",
+        "    public struct RoAction\n    {",
+        "    public struct RoAction\n    {\n        public void Broken() {",
+    ),
 )
 
 

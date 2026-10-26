@@ -54,7 +54,7 @@
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 静态检查（C1–C12）
+      - name: 静态检查（C1–C13）
         run: python core/bindings/unity/tools/check_unity_conformance.py
       - name: 检查器自检
         run: python core/bindings/unity/tools/selftest_conformance.py
