@@ -17,9 +17,11 @@
 #   3. assert-no-hardcoded-decisions.sh 断言 ②  硬门禁
 #   4. 「私有仓复扫」脚本                断言 ④  硬门禁（无产物时 SKIP）
 #   5. check-spec-consistency.sh        规范一致性  硬门禁
-#   6. check-golden.sh                  跨端 golden 一致性  硬门禁（实现未齐备时 SKIP）
-#   7. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
-#   8. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
+#   6. check-swift-static.sh             Swift 侧静态自洽  硬门禁
+#   7. check-telemetry-wire.sh           遥测线格式三方对账  硬门禁
+#   8. check-golden.sh                  跨端 golden 一致性  硬门禁（实现未齐备时 SKIP）
+#   9. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
+#  10. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
 #
 # 退出码
 # ------
@@ -80,6 +82,8 @@ run_one "assert-no-hardcoded-decisions.sh" "断言 ② · 无硬编码经验判�
 # 断言 ④ 的脚本名不含私有仓名，可直接引用。
 run_one "assert-private-rescan.sh" "断言 ④ · 发布产物复扫"
 run_one "check-spec-consistency.sh" "规范一致性"
+run_one "check-swift-static.sh" "Swift 侧静态自洽"
+run_one "check-telemetry-wire.sh" "遥测线格式三方对账"
 run_one "check-golden.sh" "跨端 golden 一致性"
 run_one "perf-gate.sh" "性能闸门"
 

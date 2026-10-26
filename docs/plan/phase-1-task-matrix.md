@@ -25,7 +25,7 @@
 > `受阻（需真机或客户）` 是**环境限制**，不是"做不了"——这些任务的设计是成立的，
 > 只是**验收证据必须来自真机、客户或 CI runner**，本环境拿不到就不标完成。
 
-**分布**：已实现 12 · 已实现·待 CI 验证 3 · 部分实现 14 · 未开始 1 · 受阻 17。
+**分布**：已实现 12 · 已实现·待 CI 验证 3 · 部分实现 15 · 未开始 1 · 受阻 16（合计 47）。
 
 ---
 
@@ -57,7 +57,7 @@
 | T1.4 | Golden vectors 套件（跨端共享，≥60 用例） | M1 | T1.2 | `golden/core/vectors.json`（**26 向量 / 64 用例**）；id 按数组位置单调 v001–v026 + 生成器位置守卫；覆盖 4 trigger / 门闩 4 态 / 条件依赖 / 顺序依赖 / 超时 / 预算 / 空 plan / 非法 plan；两端共用同一份文件 | **已实现** |
 | T1.5 | 宿主执行层：读 `plan.bin` → 装配 → 转发事件 | M1 | T1.1 | `core/kotlin/.../host/{PlanLoader,PlanHeader,HostExecutor,RoOrchestrator}.kt`、`core/swift/Sources/RoCoreHost/`；ABI 不匹配 → **整份计划拒绝**（fail-safe 降级），Kotlin / Swift / Unity 三端一致 | **已实现** |
 | T1.6 | 宿主执行层：线程调度 + 主线程切换 + 超时中断 + 异常隔离 | M1 | T1.5 | `core/kotlin/.../host/{BudgetExecutor,HealthGuard}.kt`、`core/swift/Sources/RoCoreHost/{RoScheduler,BudgetExecutor,HealthGuard}.swift` | **已实现** |
-| T1.7 | 触发源：`firstFrame`（Choreographer / CADisplayLink）/ `consent` / `manual` / `idle` | M1 | T1.5 | Kotlin：`core/kotlin/.../trigger/`（`TriggerSource`/`TriggerSink` + 4 个来源 + `RoTriggers` 门面 + 平台钩子接口）；Swift：`core/swift/Sources/RoTrigger/` | **部分实现**（Kotlin 已完整；**「100 次启动的帧时间戳断言」需真机**） |
+| T1.7 | 触发源：`firstFrame`（Choreographer / CADisplayLink）/ `consent` / `manual` / `idle` | M1 | T1.5 | Kotlin：`core/kotlin/.../trigger/`（`TriggerSource`/`TriggerSink` + 4 个来源 + `RoTriggers` 门面 + 平台钩子接口）；Swift：`core/swift/Sources/RoTrigger/`（**对等移植**，由 `check_platform_parity.py` 锁定） | **部分实现**（两端组件齐备；**「100 次启动的帧时间戳断言」需真机**；**Swift 代码本机未编译**） |
 | T1.8 | Telemetry 端上子系统（8 事件 / 双时钟 / 会话上下文 / 去重 / 分级队列 / outbox / 幂等键 / 传输层 + `variant_id`） | M1 | T1.6 | `spec/telemetry-spec.md`（`spec_version = 1.1`，31 字段闭集）+ Kotlin `core/kotlin/.../telemetry/` + Swift `core/swift/Sources/RoTelemetry/`；跨仓字段一致性由 `ro-cloud/services/collector/spec_consistency_test.go` 逐字比对 | **部分实现**（**归因误差 ≤±10ms 需与真机测量对比**） |
 | T1.9 | 服务端 Collector：幂等去重 + 时序对齐 + `seq` 完整性校验 + 冲突提示 | M1 | T1.8 | **产物在私有仓** `ro-cloud/services/collector/`：重复 `event_id` 只落一条、跨 SDK 同 id 只标记不丢弃、`(session_id, seq)` 自然键兜底、闭集外字段丢弃并点名、整批校验、按 `variant_id` 切分三类编排指标 | **已实现** |
 | T1.10 | 性能与体积基线（AAR ≤120KB / 二进制 ≤150KB / 冷启动 ≤8ms p95 / 20 台设备） | M1 | T1.8 | `harness/`（测量内核与阈值就位） | **受阻（需真机或客户）** |
@@ -89,7 +89,7 @@
 | T3.6 | Firebase Analytics 适配器 | M3 | T3.1 | `adapters/adapters/ro-adapter-firebase-analytics-android/`、`.../ro-adapter-firebase-analytics-ios/`（代码已就位） | **受阻（需真机或客户）** |
 | T3.7 | 适配器规范文档 + 适配器 SDK 模板工程（新增一个 ≤2 人天） | M3 | T3.3–T3.6 | `spec/adapter-interface.md`、`adapters/adapter-sdk/`（模板工程）、`adapters/conformance/`（行为一致性套件）、`adapters/testkit/` | **部分实现**（**「≤2 人天实测」未实测**） |
 | T3.8 | 双端真机兼容测试（低配机优先：Android ≤4GB RAM / iPhone ≤iPhone XR 档） | M3 | T3.3–T3.6 | 测试脚本与报告，**不入公开仓** | **受阻（需真机或客户）** |
-| T3.9 | 登录态来源抽象（`onLoginChanged(state)`，≥3 种来源可注入） | M3 | T1.5,T2.1,T2.2 | Kotlin：`core/kotlin/.../login/`（`RoLoginSource` push + 客户回调 / token 存在性 / 宿主轮询 3 种形态 + `RoLoginCoordinator` 归一化 / 转发 / 条件超时）；Swift：`core/swift/Sources/RoLogin/`；形态档案 `docs/client-profiles.md` | **部分实现** |
+| T3.9 | 登录态来源抽象（`onLoginChanged(state)`，≥3 种来源可注入） | M3 | T1.5,T2.1,T2.2 | Kotlin：`core/kotlin/.../login/`（`RoLoginSource` push + 客户回调 / token 存在性 / 宿主轮询 3 种形态 + `RoLoginCoordinator` 归一化 / 转发 / 条件超时）；Swift：`core/swift/Sources/RoLogin/`（**对等移植**）；形态档案 `docs/client-profiles.md` | **部分实现**（两端组件齐备 + 对等门禁锁定；**Swift 代码本机未编译**） |
 
 ---
 
@@ -100,8 +100,8 @@
 | T4.1 | 运行时预算执行器：init 累计预算 + 单项超时 + 预算耗尽降级 | M4 | T1.5 | `core/kotlin/.../host/BudgetExecutor.kt`、`core/swift/Sources/RoCoreHost/BudgetExecutor.swift` | **已实现** |
 | T4.2 | CI 性能闸门：`ro-cli perf-gate` 子命令 + 阈值判定 + CI 门禁（冷启动 / 包体 / 内存） | M4 | T0.4,T0.5 | `crates/ro-cli/src/cmd_perf.rs`、`scripts/perf-gate.sh`、`harness/PERF-REPORT-SCHEMA.md`、`harness/{android,ios}/thresholds.yaml`；失败余量 + 绝对阈值 + 方差判定 | **部分实现**（**需真机产出的 `perf-report.json` 才能真正触发判定**） |
 | T4.3 | Health Guard：Java/OC 异常隔离 + 单 SDK 熔断 + 降级动作 | M4 | T1.3 | `core/kotlin/.../host/HealthGuard.kt`、`core/swift/Sources/RoCoreHost/HealthGuard.swift` | **已实现** |
-| T4.4 | Native crash 熔断：检测 + 上报 + 下次启动禁用该 SDK | M4 | T4.3 | Kotlin：`core/kotlin/.../govern/`（`CrashSignal` / `CrashStateStore` / `CrashCircuitBreaker` / `RoStackDigest` / `RoAlertSink`）+ `host/SdkDisableGate.kt`；Swift：`core/swift/Sources/RoGovern/` | **部分实现**（**native 信号处理器需 NDK / `libunwind`**——状态机、持久化、跨启动禁用、永久熔断、摘要与告警均已就位） |
-| T4.5 | 远程降级与开关（云端下发 kill-switch，≤60s 生效） | M4 | T1.5 | 端上：Kotlin `core/kotlin/.../govern/RemotePolicy*.kt` + `SdkDisableRegistry.kt`；Swift `core/swift/Sources/RoGovern/`；下发服务：**私有仓** `ro-cloud/services/dispatch/`（静态段不可变守卫 + 动态段 4 旋钮白名单 + 越权 409 + 审计 + 60s 轮询契约 + 离线兜底） | **部分实现**（**「≤60s 实际生效」需真机**） |
+| T4.4 | Native crash 熔断：检测 + 上报 + 下次启动禁用该 SDK | M4 | T4.3 | Kotlin：`core/kotlin/.../govern/`（`CrashSignal` / `CrashStateStore` / `CrashCircuitBreaker` / `RoStackDigest` / `RoAlertSink`）+ `host/SdkDisableGate.kt`；Swift：`core/swift/Sources/RoGovern/`（**对等移植**） | **部分实现**（**native 信号处理器需 NDK / `libunwind`**——状态机、持久化、跨启动禁用、永久熔断、摘要与告警均已就位） |
+| T4.5 | 远程降级与开关（云端下发 kill-switch，≤60s 生效） | M4 | T1.5 | 端上：Kotlin `core/kotlin/.../govern/RemotePolicy*.kt` + `SdkDisableRegistry.kt`；Swift `core/swift/Sources/RoGovern/`（**对等移植**）；下发服务：**私有仓** `ro-cloud/services/dispatch/`（静态段不可变守卫 + 动态段 4 旋钮白名单 + 越权 409 + 审计 + 60s 轮询契约 + 离线兜底） | **部分实现**（**「≤60s 实际生效」需真机**） |
 
 ---
 
@@ -112,7 +112,7 @@
 | T5.1 | 2–3 个真实游戏接入 RO（试点，跑通完整发版周期） | M5 | T3.3–T3.9,T4.1–T4.5 | 客户工程，**不入公开仓** | **受阻（需真机或客户）** |
 | T5.2 | 效果归因报告：试点接入前 vs 接入后对比（p50 / p95 / 包体 / crash-free） | M5 | T5.1 | 报告含客户数据，**不入公开仓** | **受阻（需真机或客户）** |
 | T5.3 | 接入文档：5 分钟快速接入指南 + API 参考 + 故障排查 + 客户侧签名校验片段 | M5 | T5.1 | `docs/onboarding/quickstart-5min.md`、`docs/onboarding/README.md`、`docs/onboarding/unity.md`、`docs/client-profiles.md` | **部分实现**（**「没参与开发的工程师 ≤1 小时接入」需实测**） |
-| T5.4 | 云端控制台 v0：策略下发 + 性能看板 + 告警 + 运行期内容通道客户端接口 | M5 | T1.5,T4.5 | 私有仓 `ro-cloud/services/console/`（每 SDK 耗时 / 时机 / 结果 + 告警页 + 审计 + 策略下发转发）+ 端上内容通道接口 `core/kotlin/.../content/RoContentChannel.kt`；Swift `core/swift/Sources/RoContent/` | **部分实现**（**「≥1 个试点客户主动打开看板 ≥3 次/周」需客户**） |
+| T5.4 | 云端控制台 v0：策略下发 + 性能看板 + 告警 + 运行期内容通道客户端接口 | M5 | T1.5,T4.5 | 私有仓 `ro-cloud/services/console/`（每 SDK 耗时 / 时机 / 结果 + 告警页 + 审计 + 策略下发转发）+ 端上内容通道接口 `core/kotlin/.../content/RoContentChannel.kt`；Swift `core/swift/Sources/RoContent/`（**对等移植**） | **部分实现**（**「≥1 个试点客户主动打开看板 ≥3 次/周」需客户**） |
 | T5.5 | 定价模型与商务材料（1 页定价说明） | M5 | T5.4 | **含商务信息，不入公开仓** | **受阻（需真机或客户）** |
 | T5.6 | v1 复盘 + v2 范围确定（哪些假设被证伪、v2 是否做多商店出包编排） | M5 | T5.1–T5.5 | 复盘文档，**含内部信息，不入公开仓** | **未开始** |
 
@@ -167,6 +167,14 @@
 | 适配器 SPI 只有一份定义 | `crates/ro-scan/tests/spi_uniqueness.rs` | `com.ro.adapter` 全仓唯一，且全部位于 `adapters/adapter-api/` |
 | 语料与清单一致 | `crates/ro-scan/tests/fixture_corpus.rs` | manifest 逐条断言，且**没有未登记的 fixture** |
 | 跨端 golden 一致 | `scripts/check-golden.sh` | Kotlin 与 Swift 输出逐字节相同（Swift 侧缺编译器时用 Python 镜像，并打印「镜像不证明 Swift 能编译」） |
+| Swift 模块依赖自洽 | `core/swift/tools/check_swift_imports.py` | 读 `Package.swift` 拿每个 target 的依赖表；`import` 了未声明的模块 → 失败（16 target / 59 文件） |
+| Swift 分隔符配平 | `core/swift/tools/check_swift_braces.py` | 剥掉字符串与注释后括号是否配平（61 文件） |
+| 跨端组件对等 | `core/swift/tools/check_platform_parity.py` | Kotlin 组件层每有一个类型，Swift 就必须有一个（4 包 / 52 类型 / 52 已对应） |
+| **遥测线格式三方对账** | `scripts/lib/telemetry_wire.py`（由 `scripts/check-telemetry-wire.sh` 包装） | 规范 §3 字段字典 ↔ Kotlin `TelemetryPayload` 属性类型 ↔ Swift `payload.set` 实参形态，逐字段比对（31/31/31）；**未知实参形态一律判失败**，绝不静默放过 |
+| Unity 绑定静态一致性 | `core/bindings/unity/tools/check_unity_conformance.py` | 13 项检查 / 170 条断言；`selftest_conformance.py` 注入缺陷自检 **13/13 全部抓到** |
+
+> 这几道门禁**每一道都做过变异验证**：故意注入缺陷 → 必须报红 → 回滚 → 必须报绿。
+> 一道没被变异验证过的门禁，不能算门禁——它可能只是永远返回 0 的空壳。
 
 ---
 

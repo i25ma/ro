@@ -145,11 +145,12 @@ public final class RoTelemetry {
         attempt: UInt32 = 1
     ) {
         var payload = basePayload(for: .sdkInitBegin)
-        payload.set(.sdkId, sdkId)
-        payload.set(.trigger, trigger)
-        payload.set(.priority, priority)
+        payload.set(.sdkId, UInt64(sdkId))
+        // `trigger` 是 **字符串枚举**（telemetry-spec §3）——写成数字会被服务端整条拒收。
+        payload.set(.trigger, RoTelemetryNames.trigger(trigger))
+        payload.set(.priority, UInt64(priority))
         payload.set(.requiresConsent, requiresConsent)
-        payload.set(.attempt, attempt)
+        payload.set(.attempt, UInt64(attempt))
         emit(.sdkInitBegin, sdkId: sdkId, payload: payload)
     }
 
@@ -161,7 +162,7 @@ public final class RoTelemetry {
         resultDetail: String?
     ) {
         var payload = basePayload(for: .sdkInitEnd)
-        payload.set(.sdkId, sdkId)
+        payload.set(.sdkId, UInt64(sdkId))
         payload.set(.durationMs, UInt64(durationMs))
         payload.set(.result, result)
         if let resultDetail = resultDetail {
@@ -177,8 +178,9 @@ public final class RoTelemetry {
         consentState: String?
     ) {
         var payload = basePayload(for: .sdkInitSkipped)
-        payload.set(.sdkId, sdkId)
-        payload.set(.reason, reason)
+        payload.set(.sdkId, UInt64(sdkId))
+        // `reason` 是 **字符串枚举**（telemetry-spec §3）——写成数字会被服务端整条拒收。
+        payload.set(.reason, RoTelemetryNames.reason(reason))
         if let consentState = consentState {
             payload.set(.consentState, consentState)
         }
@@ -193,7 +195,7 @@ public final class RoTelemetry {
         stackDigest: String?
     ) {
         var payload = basePayload(for: .sdkCircuitOpen)
-        payload.set(.sdkId, sdkId)
+        payload.set(.sdkId, UInt64(sdkId))
         payload.set(.consecutiveFailures, UInt64(consecutiveFailures))
         payload.set(.faultDomain, faultDomain)
         if let stackDigest = stackDigest {
@@ -220,7 +222,7 @@ public final class RoTelemetry {
         payload.set(.actual, UInt64(actual))
         payload.set(.limit, UInt64(limit))
         if let sdkId = sdkId {
-            payload.set(.sdkId, sdkId)
+            payload.set(.sdkId, UInt64(sdkId))
         }
         emit(.budgetExceeded, sdkId: sdkId ?? RoEventId.noSdkId, payload: payload)
     }
@@ -329,7 +331,9 @@ public final class RoTelemetry {
         let seq = session.allocateSeq()
         finalPayload.set(.seq, UInt64(seq))
         // `variant_id` 只在 **提供器返回非 nil** 时出现；否则 **字段缺席**（不是空串）。
-        if type.supportsVariantId, let provider = variantProvider, let variant = provider() {
+        // 类型标注是必需的：线格式检查器（scripts/lib/telemetry_wire.py）靠它静态判定
+        // `variant_id` 是字符串而不是数字。
+        if type.supportsVariantId, let provider = variantProvider, let variant: String = provider() {
             finalPayload.set(.variantId, variant)
         }
 

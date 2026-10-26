@@ -166,6 +166,10 @@ jobs:
         run: bash scripts/assert-private-rescan.sh
       - name: 规范一致性（错误码 / 枚举表 / golden vectors）
         run: bash scripts/check-spec-consistency.sh
+      - name: Swift 侧静态自洽（模块依赖 / 分隔符 / 跨端组件对等）
+        run: bash scripts/check-swift-static.sh
+      - name: 遥测线格式三方对账（规范 ↔ Kotlin ↔ Swift）
+        run: bash scripts/check-telemetry-wire.sh
 
   # ---------------------------------------------------------------------------
   # 5. 跨平台确定性：同一份 YAML → 三平台产出同一份 plan.bin

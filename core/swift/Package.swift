@@ -69,7 +69,7 @@ let package = Package(
     targets: [
         .target(name: "RoCore"),
         .target(name: "RoAdapter"),
-        .target(name: "RoTelemetry"),
+        .target(name: "RoTelemetry", dependencies: ["RoCore"]),
         .target(name: "RoCoreHost", dependencies: ["RoCore", "RoAdapter", "RoTelemetry"]),
         // 触发源：需要 `RoOrchestrator`（编排器适配器），与 Kotlin 端同样依赖宿主层。
         .target(name: "RoTrigger", dependencies: ["RoCore", "RoCoreHost"]),
@@ -85,8 +85,8 @@ let package = Package(
         .testTarget(name: "RoCoreTests", dependencies: ["RoCore", "RoGoldenSupport"]),
         .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry"]),
         .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost"]),
-        .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoCoreHost", "RoTrigger"]),
-        .testTarget(name: "RoLoginTests", dependencies: ["RoCore", "RoTelemetry", "RoLogin"]),
+        .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoAdapter", "RoCoreHost", "RoTrigger"]),
+        .testTarget(name: "RoLoginTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoLogin"]),
         .testTarget(name: "RoGovernTests", dependencies: ["RoCore", "RoTelemetry", "RoGovern"]),
         .testTarget(name: "RoContentTests", dependencies: ["RoTelemetry", "RoContent"]),
     ]

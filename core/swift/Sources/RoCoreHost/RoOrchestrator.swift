@@ -183,10 +183,31 @@ public final class RoOrchestrator {
     ///
     /// 宿主的职责：先把新的同意状态 **写进 `state`**，再调 Core
     /// （事件的语义就是「`state.consent_state` 已更新」，core-abi §4.1）。
+    ///
+    /// ## 门闩回升（core-abi.md §5.2.1 / spec/gate-semantics.md §6）
+    ///
+    /// 同意状态从「不可初始化」（unknown / denied）迁移到 `granted` 时，
+    /// **必须清空整个 `state.skippedMask`**。
+    ///
+    /// 不清空的后果：`skippedMask` 是幂等的（core-abi.md §5.1 第 b2 步），
+    /// 「用户先拒绝 → 后同意」的那个 SDK 在本会话内**永远不会被初始化**——
+    /// 「用户在设置里改选后热生效（无需重启）」这条验收标准直接落空。
+    ///
+    /// 为什么清空**整个**掩码：掩码里只可能有「同意门闩直接跳过」（reason 1/2）
+    /// 和「连带跳过」（reason 7）两类位，两者都因同意回升而失效；
+    /// `enabled: false` 的 SDK 根本不产生 skip 动作，不会在掩码里留下位。
+    /// 详见 core-abi.md §5.2.1。
+    ///
+    /// `executedMask` **不受影响**——已初始化过的 SDK 仍不会二次初始化。
     public func onConsentChanged(state: RoConsentState) {
         let source = consentSourceName()
         lock.lock()
+        let wasBlocked = self.state.consentState != RoConsentState.granted.rawValue
         self.state.consentState = state.rawValue
+        if wasBlocked && state == RoConsentState.granted {
+            // 门闩回升：清空整个 skipped_mask（core-abi.md §5.2.1）。
+            self.state.skippedMask = 0
+        }
         lock.unlock()
         telemetry?.emitConsentState(
             state: consentStateName(state),

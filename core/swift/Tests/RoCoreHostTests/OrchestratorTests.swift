@@ -125,6 +125,52 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertEqual(adapters[0].initCount, 0, "被跳过的 SDK 不得初始化")
     }
 
+    // MARK: - 门闩回升（core-abi §5.2.1）
+
+    /// 先拒绝 → 后同意：`skippedMask` 必须清空，SDK 重新初始化（热生效）。
+    ///
+    /// 不清空的话，「用户在设置里改选后**热生效（无需重启）**」这条验收标准
+    /// 在 iOS 上就是落空的——`skippedMask` 是幂等的，没清空就永远不会再初始化。
+    /// 详见 core-abi.md §5.2.1。
+    func testGateRecoveryClearsSkippedMaskWhenConsentIsGrantedLater() {
+        let plan = RoPlan(entries: [
+            RoSdkEntry(sdkId: 0, trigger: RoTrigger.consent.rawValue, requiresConsent: 1),
+        ])
+        let (orchestrator, adapters) = makeOrchestrator(plan: plan, adapters: [FakeAdapter(sdkId: 0)])
+
+        // 1. 先拒绝 → 跳过
+        orchestrator.onConsentChanged(state: .denied)
+        XCTAssertEqual(adapters[0].initCount, 0, "同意被拒时不得初始化")
+        XCTAssertEqual(orchestrator.snapshot().skippedMask, 0b1, "skippedMask 应当被更新")
+
+        // 2. 再同意 → 门闩回升：skippedMask 清空，该 SDK 重新初始化
+        orchestrator.onConsentChanged(state: .granted)
+        XCTAssertEqual(orchestrator.snapshot().skippedMask, 0, "同意后 skippedMask 必须被清空")
+        XCTAssertEqual(adapters[0].initCount, 1, "同意后必须重新初始化（热生效）")
+        XCTAssertEqual(orchestrator.snapshot().executedMask, 0b1, "executedMask 应当被更新")
+
+        // 3. 幂等：再次同意不得重复初始化
+        orchestrator.onConsentChanged(state: .granted)
+        XCTAssertEqual(adapters[0].initCount, 1, "同一个 SDK 不应被重复初始化")
+    }
+
+    /// 门闩回升**不得**动 `executedMask`——已初始化过的 SDK 仍然不会二次初始化。
+    func testGateRecoveryDoesNotClearTheExecutedMask() {
+        let plan = RoPlan(entries: [
+            RoSdkEntry(sdkId: 0, trigger: RoTrigger.consent.rawValue, requiresConsent: 1),
+        ])
+        let (orchestrator, adapters) = makeOrchestrator(plan: plan, adapters: [FakeAdapter(sdkId: 0)])
+
+        orchestrator.onConsentChanged(state: .granted)
+        XCTAssertEqual(adapters[0].initCount, 1)
+
+        // 同意状态被撤回再恢复：skippedMask 会清空，但 executedMask 必须保留。
+        orchestrator.onConsentChanged(state: .denied)
+        orchestrator.onConsentChanged(state: .granted)
+        XCTAssertEqual(orchestrator.snapshot().executedMask, 0b1, "executedMask 不得被门闩回升清空")
+        XCTAssertEqual(adapters[0].initCount, 1, "已初始化过的 SDK 不得被二次初始化")
+    }
+
     // MARK: - 幂等
 
     func testRepeatedEventsDoNotInitialiseTwice() {

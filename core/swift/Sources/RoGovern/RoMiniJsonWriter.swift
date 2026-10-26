@@ -25,21 +25,16 @@ enum RoMiniJsonWriter {
         var out = ""
         out.reserveCapacity(value.count)
         for scalar in value.unicodeScalars {
-            switch scalar {
-            case "\"":
-                out += "\\\""
-            case "\\":
-                out += "\\\\"
-            case "\n":
-                out += "\\n"
-            case "\r":
-                out += "\\r"
-            case "\t":
-                out += "\\t"
-            case "\u{08}":
-                out += "\\b"
-            case "\u{0C}":
-                out += "\\f"
+            // 按 **码位** 分派（不用字符串字面量匹配 `Unicode.Scalar`——
+            // 那种写法在不同 Swift 版本上表现不一致，这里只依赖 `UInt32` 比较）。
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            case 0x08: out += "\\b"
+            case 0x0C: out += "\\f"
             default:
                 if scalar.value < 0x20 {
                     out += String(format: "\\u%04x", scalar.value)

@@ -406,4 +406,67 @@ final class RoTelemetryTests: XCTestCase {
         XCTAssertEqual(transport.sentBatches.count, 2)
         XCTAssertEqual(transport.sentBatches[1].count, 5)
     }
+
+    // MARK: - 线格式（枚举字段必须是字符串）
+
+    /// `trigger` 必须是 **字符串枚举**，不能是数字。
+    ///
+    /// 服务端把 `trigger` 解进 `Trigger string`（服务端 Collector 的事件模型），
+    /// Go 的 `encoding/json` **不会**把 JSON 数字解进 string 字段——它会报
+    /// `cannot unmarshal number into Go struct field ... of type string`，
+    /// **整条事件（乃至整批）被拒收**。所以这不是「格式差异」，是「iOS 遥测一条都进不去」。
+    func testTriggerIsSentAsAStringEnum() throws {
+        let store = InMemoryRoTelemetryStore()
+        let telemetry = makeTelemetry(store: store)
+
+        telemetry.emitSdkInitBegin(sdkId: 0, trigger: 1, priority: 10, requiresConsent: true)
+        let records = try store.all()
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(
+            records[0].fields[RoTelemetryField.trigger.rawValue],
+            .string("first_frame"),
+            "trigger 必须是字符串枚举，且连字符风格由规范固定"
+        )
+        XCTAssertEqual(
+            records[0].fields[RoTelemetryField.requiresConsent.rawValue],
+            .bool(true),
+            "requires_consent 是 bool，不是数字"
+        )
+    }
+
+    /// `reason` 必须是 **字符串枚举**，不能是数字（理由同上）。
+    func testReasonIsSentAsAStringEnum() throws {
+        let store = InMemoryRoTelemetryStore()
+        let telemetry = makeTelemetry(store: store)
+
+        telemetry.emitSdkInitSkipped(sdkId: 0, reason: 1, consentState: "denied")
+        let records = try store.all()
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(
+            records[0].fields[RoTelemetryField.reason.rawValue],
+            .string("consent_denied"),
+            "reason 必须是字符串枚举（恒等映射 1 ↔ consent_denied）"
+        )
+    }
+
+    /// 四个 trigger 的名字映射都要对上规范（telemetry-spec §3）。
+    func testTriggerNamesMatchTheSpec() {
+        XCTAssertEqual(RoTelemetryNames.trigger(0), "consent")
+        XCTAssertEqual(RoTelemetryNames.trigger(1), "first_frame")
+        XCTAssertEqual(RoTelemetryNames.trigger(2), "idle")
+        XCTAssertEqual(RoTelemetryNames.trigger(3), "manual")
+        XCTAssertEqual(RoTelemetryNames.trigger(99), "unknown", "未知值不得 trap，也不得省略")
+    }
+
+    /// 七个 reason 的名字映射都要对上规范（恒等映射 1..7）。
+    func testReasonNamesMatchTheSpec() {
+        XCTAssertEqual(RoTelemetryNames.reason(1), "consent_denied")
+        XCTAssertEqual(RoTelemetryNames.reason(2), "consent_unknown")
+        XCTAssertEqual(RoTelemetryNames.reason(3), "login_pending")
+        XCTAssertEqual(RoTelemetryNames.reason(4), "budget")
+        XCTAssertEqual(RoTelemetryNames.reason(5), "circuit_open")
+        XCTAssertEqual(RoTelemetryNames.reason(6), "disabled")
+        XCTAssertEqual(RoTelemetryNames.reason(7), "depend_blocked")
+        XCTAssertEqual(RoTelemetryNames.reason(99), "none", "未知值不得 trap，也不得省略")
+    }
 }
