@@ -1,0 +1,115 @@
+import XCTest
+
+/// RO 冷启动测量内核（iOS）。
+///
+/// 职责边界（主计划 T0.5 / T4.2）：
+///  - **本 target 只产出数据**：JSON 报告。
+///  - **阈值判定与 CI 门禁在 `ro-cli perf-gate`**（T4.2），与本 target 是同一份实现的两个入口。
+///  - 输出 schema 见 `harness/PERF-REPORT-SCHEMA.md`（schema_version = 1)。
+///
+/// 前置条件：macOS + Xcode ≥ 14（`measure(metrics:iterations:)` 自 Xcode 13 起可用）。
+/// 真机与模拟器的口径差异见 README §4。
+
+final class ColdStartLaunchTests: XCTestCase {
+
+    /// 主计划 T0.5：与 Android 侧同为 30 次。
+    private static let iterations = 30
+
+    /// 丢弃前 N 次（首次安装 / dyld 缓存 / 预热噪声）；samples 仍为 30 条。
+    private static let discardFirst = 3
+
+    /// 被测 App 的 bundle identifier；CI 通过环境变量 `RO_APP_BUNDLE_ID` 覆盖。
+    private var bundleId: String {
+        ProcessInfo.processInfo.environment["RO_APP_BUNDLE_ID"] ?? "com.example.game"
+    }
+
+    /// 报告落盘目录；CI 取走这个文件交给 `ro-cli perf-gate`。
+    private var outputDirectory: URL {
+        let env = ProcessInfo.processInfo.environment["RO_PERF_OUT"]
+        return URL(fileURLWithPath: env ?? NSTemporaryDirectory(), isDirectory: true)
+    }
+
+    /// 冷启动：连续 30 次。
+    ///
+    /// - `XCTApplicationLaunchMetric` 记录从进程创建到应用变为可交互的时间，
+    ///   是 iOS 侧唯一能与 Android `StartupTimingMetric` 对齐的指标。
+    /// - `measure(metrics:iterations:)` 的 `iterations` 参数给出固定次数，与 Android 侧严格对齐。
+    func testColdStartLaunchPerformance() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-RO_PERF_RUN", "1"]
+
+        let metric = XCTApplicationLaunchMetric()
+
+        // 每次迭代前杀掉 App → 回到「冷启动」状态
+        measure(metrics: [metric], iterations: Self.iterations) {
+            app.terminate()
+            app.launch()
+        }
+
+        // 逐次值通过 .xcresult 取回：CI 用 `xcodebuild test -resultBundlePath ...`
+        // 产出 result bundle，再由 `xcrun xcresulttool` 导出逐次 measurement（单位：秒），
+        // 这里统一换算成毫秒，与 Android 侧口径一致。
+        let samples = try loadSamplesFromResultBundle()
+        XCTAssertGreaterThanOrEqual(
+            samples.count,
+            Self.iterations - Self.discardFirst,
+            "样本数不足：\(samples.count)"
+        )
+
+        let report = PerfReportWriter(
+            platform: "ios",
+            device: PerfReportWriter.DeviceInfo(
+                model: DeviceInfo.modelName(),
+                osVersion: UIDevice.current.systemVersion,
+                ramClass: DeviceInfo.ramClass()
+            ),
+            metric: "cold_start_p95_ms",
+            samples: samples
+        ).write()
+
+        let out = outputDirectory.appendingPathComponent("perf-ios.json")
+        try FileManager.default.createDirectory(
+            at: outputDirectory,
+            withIntermediateDirectories: true
+        )
+        try report.write(to: out, atomically: true, encoding: .utf8)
+    }
+
+    /// 从 `.xcresult` 包里取出逐次启动耗时（毫秒）。
+    ///
+    /// 没有 result bundle 时返回空数组——此时说明测量链路没接好，
+    /// **不应该**悄悄退化成"用一条样本凑数"，而应该让调用方看到样本不足。
+    private func loadSamplesFromResultBundle() throws -> [Double] {
+        guard let path = ProcessInfo.processInfo.environment["RO_XCRESULT_PATH"] else {
+            return []
+        }
+        return try ResultBundleLoader.launchSamplesSeconds(xcresultPath: path)
+            .map { $0 * 1000.0 }
+    }
+}
+
+/// 设备信息采集（与 Android 侧 `BuildInfo` 对齐）。
+///
+/// `device` 是看板横向比较的分桶键，**取不到就填 "unknown"，不要瞎猜**——
+/// 假的设备维度比没有设备维度更糟（会让基线对比失真）。
+enum DeviceInfo {
+
+    static func modelName() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let machine = withUnsafePointer(to: &systemInfo.machine) { ptr in
+            String(cString: UnsafeRawPointer(ptr).assumingMemoryBound(to: CChar.self))
+        }
+        return machine.isEmpty ? "unknown" : machine
+    }
+
+    static func ramClass() -> String {
+        let bytes = ProcessInfo.processInfo.physicalMemory
+        switch bytes {
+        case 6_000_000_000...: return "8gb"
+        case 4_000_000_000..<6_000_000_000: return "6gb"
+        case 2_000_000_000..<4_000_000_000: return "4gb"
+        default: return "unknown"
+        }
+    }
+}

@@ -1,0 +1,11 @@
+# RO 适配器层的行尾约定
+#
+# Windows 批处理必须用 CRLF：cmd.exe 按字节偏移读取 .cmd 文件，
+# LF-only 的批处理会被解析成乱码（表现为「'x' is not recognized as an internal or external command」）。
+*.cmd text eol=crlf
+
+# 脚本与源码保持 LF
+*.sh text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.md text eol=lf

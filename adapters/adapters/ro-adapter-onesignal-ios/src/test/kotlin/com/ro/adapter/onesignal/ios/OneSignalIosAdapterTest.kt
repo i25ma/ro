@@ -1,0 +1,73 @@
+@file:JvmName("OneSignalIosAdapterTest")
+
+package com.ro.adapter.onesignal.ios
+
+import com.ro.adapter.RoAdapterException
+import com.ro.adapter.RoContext
+import com.ro.adapter.testkit.RoAssert
+import com.ro.adapter.testkit.RoTestSuite
+import com.ro.stub.ios.onesignal.OneSignal
+
+/** OneSignal iOS 契约锚点的单元测试。 */
+fun main() {
+    val suite = RoTestSuite("OneSignal · iOS（契约锚点）")
+    val adapter = OneSignalIosAdapter()
+    val context = RoContext(appContext = Any())
+
+    suite.test("sdkId == 2（spec/sdk-enum.json）") {
+        RoAssert.assertEquals(2, adapter.sdkId, "sdkId 与 spec/sdk-enum.json 不一致")
+    }
+
+    suite.test("adapterId == 5（spec/adapter-enum.json）") {
+        RoAssert.assertEquals(5, adapter.adapterId, "adapterId 与 spec/adapter-enum.json 不一致")
+    }
+
+    suite.test("artifact 命名符合 ro-adapter-<sdk>-<platform>") {
+        RoAssert.assertEquals("ro-adapter-onesignal-ios", adapter.artifactName, "artifact 名不对")
+    }
+
+    suite.test("requiresMainThread == false") {
+        RoAssert.assertFalse(adapter.requiresMainThread, "OneSignal(iOS) 初始化不应占用主线程")
+    }
+
+    suite.test("Swift 侧入口与 sdk-enum.json 的 iOS 锚点一致") {
+        RoAssert.assertEquals("OneSignal", adapter.swiftSymbol, "swiftSymbol 不对")
+        RoAssert.assertEquals("initialize(_:pushNotification:)", adapter.swiftEntryPoint, "swiftEntryPoint 不对")
+    }
+
+    suite.test("init() 确实调用了 SDK 的初始化锚点") {
+        OneSignal.reset()
+        adapter.init(context, timeoutMs = 1_000)
+        RoAssert.assertTrue(
+            OneSignal.calls.contains("initialize"),
+            "stub 没记录到 initialize 调用，实际：${OneSignal.calls}",
+        )
+    }
+
+    suite.test("init() 没有调用 SDK 之外的任何入口") {
+        OneSignal.reset()
+        adapter.init(context, timeoutMs = 1_000)
+        RoAssert.assertEquals(listOf("initialize"), OneSignal.calls.toList(), "只应调用 initialize 入口")
+    }
+
+    suite.test("SDK 抛出的异常能穿出适配器（宿主可隔离）") {
+        OneSignal.reset()
+        OneSignal.failure = IllegalStateException("sdk boom")
+        val thrown = RoAssert.assertThrows("应当抛出异常") { adapter.init(context, 1_000) }
+        RoAssert.assertTrue(thrown is RoAdapterException, "异常应被包装成 RoAdapterException，实际：$thrown")
+        RoAssert.assertCauseChainContains(
+            IllegalStateException::class.java,
+            thrown,
+            "cause 链里应保留 SDK 原始异常",
+        )
+    }
+
+    suite.test("重复 init 不崩（C7）") {
+        OneSignal.reset()
+        adapter.init(context, 1_000)
+        adapter.init(context, 1_000)
+        RoAssert.assertEquals(2, OneSignal.calls.count { it == "initialize" }, "应记录两次调用")
+    }
+
+    suite.exit()
+}

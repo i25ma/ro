@@ -1,0 +1,1005 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Unity 绑定的静态一致性检查 —— 「在 Unity 里会静默炸掉」的那些坑。
+
+为什么要有这个脚本
+------------------
+Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在真机上炸：
+
+  * C# 里的 `DllImport(EntryPoint = "ro_unity_xxx")` 与 `.mm` 里的 `extern "C"`
+    名字对不上 → 真机运行时抛 `EntryPointNotFoundException`；
+  * C# 里的 `AndroidJavaClass.CallStatic("xxx")` 与 `.java` 里的方法名对不上
+    → 真机运行时抛 `AndroidJavaException`；
+  * 托管异常从 JNI / P/Invoke 边界逃出去 → **直接杀进程**；
+  * 在工作线程里调用 `UnityEngine.*` → 抛「只能在主线程调用」，随机崩溃；
+  * 漏掉 `[RuntimeInitializeOnLoadMethod]` → 编排器根本没挂上，游戏照常跑，
+    **但 RO 静默失效**（最危险的一种：不报错，只是没用）。
+
+这些都不是「Unity Editor 测试」能可靠覆盖的——Editor 里根本没有 Android VM，
+也没有 iOS 运行时。所以本脚本做 **源码级** 的静态检查，在 CI 上 **不需要 Unity**。
+
+检查项
+------
+  C1  C# 名字表 ↔ Java 方法名 ↔ Java 方法元数，逐个对应
+  C2  C# 名字表 ↔ `.mm` 的 `extern "C"` 符号 ↔ `DllImport` 的 `EntryPoint`，逐个对应
+  C3  `.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的 `@objc(...)` 选择器，逐个对应
+  C4  `CallStatic` / `Call` 的方法名必须在 `.java` 里存在，且实参数一致
+  C5  `[RuntimeInitializeOnLoadMethod]` 的方法必须是 `static`，且至少有一个 `AfterSceneLoad`
+  C6  `Runtime/Core/**` 不得引用 `UnityEngine`（纯程序集的机器可判定约束）
+  C7  工作线程体（`new Thread` / `Task.Run` / `QueueUserWorkItem`）不得调用 `UnityEngine.*`
+  C8  原生边界不得有托管异常逃逸（`try` 必有 `catch`，且不得 `throw;` 重抛）
+  C9  不得有 TODO / FIXME / `NotImplementedException` / 空方法体
+  C10 `.asmdef` 合法、引用可解析、Core 程序集 `noEngineReferences`
+  C11 `package.json` 合法
+  C12 每个 `.cs` 都被某个 `.asmdef` 覆盖；每个 `.cs` 都有文件头注释
+
+用法
+----
+    python tools/check_unity_conformance.py            # 检查本包
+    python tools/check_unity_conformance.py --verbose  # 附带明细
+
+退出码：0 = 全部通过；1 = 有违规；2 = 用法 / IO 错误。
+
+约束：仅使用 Python 3 标准库（与 `ro/scripts/lib/*` 一致）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except AttributeError:  # pragma: no cover - Python < 3.7
+    pass
+
+# ---------------------------------------------------------------------------
+# 路径
+# ---------------------------------------------------------------------------
+
+REL_CS_NAMES_ANDROID = "Runtime/Interop/RoNativeNames.Android.cs"
+REL_CS_NAMES_IOS = "Runtime/Interop/RoNativeNames.iOS.cs"
+REL_CS_BRIDGE_ANDROID = "Runtime/Interop/RoNativeBridge.Android.cs"
+REL_CS_BRIDGE_IOS = "Runtime/Interop/RoNativeBridge.iOS.cs"
+REL_JAVA = "Plugins/Android/RoUnityBridge.java"
+REL_MM = "Plugins/iOS/RoUnityBridge.mm"
+REL_SWIFT = "Plugins/iOS/RoUnityBridgeSwift.swift"
+REL_PACKAGE_JSON = "package.json"
+
+REL_CORE_DIR = "Runtime/Core"
+REL_INTEROP_DIR = "Runtime/Interop"
+
+# 工作线程里允许出现的 UnityEngine API（Unity 官方保证线程安全的那几个）。
+WORKER_SAFE_UNITY_PREFIXES = (
+    "UnityEngine.Debug.Log",
+)
+
+
+# ---------------------------------------------------------------------------
+# 通用工具
+# ---------------------------------------------------------------------------
+
+
+def read_text(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+def strip_comments(text: str) -> str:
+    """去掉 C 系语言的注释，**保留行数与列位置**（用空格替换）。
+
+    自己写状态机而不是用正则，是因为正则分不清字符串里的 `//` 与注释里的 `"`。
+    """
+    out = []
+    i = 0
+    n = len(text)
+    state = "code"
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if state == "code":
+            if ch == "/" and nxt == "/":
+                out.append("  ")
+                i += 2
+                state = "line"
+                continue
+            if ch == "/" and nxt == "*":
+                out.append("  ")
+                i += 2
+                state = "block"
+                continue
+            if ch == '"':
+                out.append(ch)
+                i += 1
+                state = "string"
+                continue
+            if ch == "'":
+                out.append(ch)
+                i += 1
+                state = "char"
+                continue
+            out.append(ch)
+            i += 1
+            continue
+
+        if state == "line":
+            if ch == "\n":
+                out.append("\n")
+                state = "code"
+            else:
+                out.append(" ")
+            i += 1
+            continue
+
+        if state == "block":
+            if ch == "*" and nxt == "/":
+                out.append("  ")
+                i += 2
+                state = "code"
+                continue
+            out.append("\n" if ch == "\n" else " ")
+            i += 1
+            continue
+
+        if state == "string":
+            out.append(ch)
+            i += 1
+            if ch == "\\" and i < n:
+                out.append(text[i])
+                i += 1
+            elif ch == '"':
+                state = "code"
+            continue
+
+        if state == "char":
+            out.append(ch)
+            i += 1
+            if ch == "\\" and i < n:
+                out.append(text[i])
+                i += 1
+            elif ch == "'":
+                state = "code"
+            continue
+
+    return "".join(out)
+
+
+def line_of(text: str, index: int) -> int:
+    return text.count("\n", 0, index) + 1
+
+
+def split_top_level(text: str) -> list:
+    """按顶层逗号切分（忽略括号 / 方括号 / 尖括号内的逗号）。"""
+    parts = []
+    depth = 0
+    current = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "([{<":
+            depth += 1
+        elif ch in ")]}>":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            i += 1
+            continue
+        current.append(ch)
+        i += 1
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def match_brace(text: str, open_index: int) -> int:
+    """给定 `{` 的下标，返回配对的 `}` 的下标；找不到返回 -1。"""
+    depth = 0
+    i = open_index
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+# ---------------------------------------------------------------------------
+# 名字表解析
+# ---------------------------------------------------------------------------
+
+CS_CONST_RE = re.compile(r"internal\s+const\s+string\s+(\w+)\s*=\s*\"([^\"]+)\"\s*;")
+
+
+def parse_cs_name_table(text: str) -> dict:
+    """解析 `RoNativeNames.*.cs`：{操作名: 原生方法名}。"""
+    table = {}
+    for match in CS_CONST_RE.finditer(strip_comments(text)):
+        table[match.group(1)] = match.group(2)
+    return table
+
+
+# ---------------------------------------------------------------------------
+# Java 解析
+# ---------------------------------------------------------------------------
+
+JAVA_METHOD_RE = re.compile(
+    r"public\s+static\s+(?:final\s+)?([\w<>\[\].]+)\s+(\w+)\s*\(", re.M
+)
+
+
+def parse_java_methods(text: str) -> dict:
+    """解析 `.java`：{方法名: 参数个数}。"""
+    code = strip_comments(text)
+    methods = {}
+    for match in JAVA_METHOD_RE.finditer(code):
+        name = match.group(2)
+        args = parse_java_param_count(code, match.end() - 1)
+        if name not in methods:
+            methods[name] = args
+    return methods
+
+
+def parse_java_param_count(code: str, open_paren_index: int) -> int:
+    """从 `(` 处数出参数个数（按顶层逗号切分）。"""
+    depth = 0
+    i = open_paren_index
+    n = len(code)
+    body_start = None
+    while i < n:
+        ch = code[i]
+        if ch == "(":
+            depth += 1
+            if depth == 1:
+                body_start = i + 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                body = code[body_start:i].strip()
+                if not body:
+                    return 0
+                return len(split_top_level(body))
+        i += 1
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# ObjC++ / Swift 解析
+# ---------------------------------------------------------------------------
+
+OBJC_EXTERN_RE = re.compile(r"extern\s+\"C\"\s*\{", re.M)
+
+
+def parse_objc_extern_symbols(text: str) -> dict:
+    """解析 `.mm` 的 `extern "C"` 块：{符号名: 参数个数}。"""
+    code = strip_comments(text)
+    start = OBJC_EXTERN_RE.search(code)
+    if not start:
+        return {}
+
+    open_brace = code.index("{", start.start())
+    close_brace = match_brace(code, open_brace)
+    if close_brace < 0:
+        return {}
+
+    block = code[open_brace:close_brace]
+    symbols = {}
+    # 形如：  int64_t ro_unity_create_session(const void *bytes, int32_t length) {
+    pattern = re.compile(
+        r"(?:^|\n)\s*(?:const\s+)?[\w]+\s+\*?\s*(ro_unity_\w+)\s*\(", re.M
+    )
+    for match in pattern.finditer(block):
+        name = match.group(1)
+        args = count_call_args(block, match.end() - 1)
+        if name not in symbols:
+            symbols[name] = args
+    return symbols
+
+
+def count_call_args(text: str, open_paren_index: int) -> int:
+    depth = 0
+    i = open_paren_index
+    n = len(text)
+    body_start = None
+    while i < n:
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+            if depth == 1:
+                body_start = i + 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                body = text[body_start:i].strip()
+                if not body:
+                    return 0
+                return len(split_top_level(body))
+        i += 1
+    return 0
+
+
+OBJC_SELECTOR_RE = re.compile(r"^\s*[-+]\s*\([^)]*\)\s*([^;{]+);", re.M)
+
+# ObjC 里这些关键字后面跟的 `{}` 是控制流块，不是方法体。
+OBJC_CONTROL_KEYWORDS = (
+    "catch", "if", "for", "foreach", "while", "switch", "lock", "using",
+    "fixed", "else", "do", "synchronized",
+)
+
+
+def parse_objc_protocol_selectors(text: str) -> dict:
+    """解析 `.mm` 的 `@protocol` 块：{选择器: 参数个数}。"""
+    code = strip_comments(text)
+    match = re.search(r"@protocol\s+RoUnityBridgeShim\s*<[^>]*>(.*?)@end", code, re.S)
+    if not match:
+        return {}
+
+    selectors = {}
+    for decl in OBJC_SELECTOR_RE.finditer(match.group(1)):
+        tail = decl.group(1).strip()
+        labels = re.findall(r"(\w+)\s*:", tail)
+        if labels:
+            selector = "".join(label + ":" for label in labels)
+            selectors[selector] = len(labels)
+        else:
+            # 无参方法：`- (NSString *)roLastError;`
+            selector = tail.split()[0] if tail.split() else ""
+            if selector:
+                selectors[selector] = 0
+    return selectors
+
+
+# 只认 **方法** 上的 `@objc(...)`；类上的 `@objc(RoUnityBridgeSwift)` 要排除。
+SWIFT_OBJC_RE = re.compile(
+    r"@objc\(([A-Za-z_][A-Za-z0-9_:]*)\)\s*"
+    r"(?:(?:public|private|internal|fileprivate|open|final|static|@discardableResult)\s*)*func\b"
+)
+
+
+def parse_swift_selectors(text: str) -> dict:
+    """解析 Swift 薄壳的 `@objc(...)` 选择器：{选择器: 参数个数}。"""
+    code = strip_comments(text)
+    selectors = {}
+    for match in SWIFT_OBJC_RE.finditer(code):
+        selector = match.group(1)
+        if selector in selectors:
+            continue
+        # 参数个数 = 选择器里的冒号数（无参选择器为 0）。
+        selectors[selector] = selector.count(":")
+    return selectors
+
+
+# ---------------------------------------------------------------------------
+# C# 解析
+# ---------------------------------------------------------------------------
+
+CS_DLLIMPORT_RE = re.compile(
+    r"\[DllImport\(\s*\"__Internal\"\s*,\s*EntryPoint\s*=\s*\"([^\"]+)\"\s*\)\]"
+)
+# `CallStatic<T>("名字", ...)` 或 `CallStatic<T>(RoNativeNames.名字, ...)`。
+# 方法名可以是 **字符串字面量**，也可以是 **名字表里的常量**——两种都要认。
+CS_CALL_RE = re.compile(
+    r"\bCall(?:Static)?(?:<[^>]*>)?\s*\(\s*(\"[^\"]+\"|[\w]+(?:\.[\w]+)*)"
+)
+
+
+def parse_cs_dllimports(text: str) -> dict:
+    """解析 `[DllImport("__Internal", EntryPoint = "X")]`：{X: 出现次数}。"""
+    code = strip_comments(text)
+    found = {}
+    for match in CS_DLLIMPORT_RE.finditer(code):
+        found[match.group(1)] = found.get(match.group(1), 0) + 1
+    return found
+
+
+def parse_cs_calls(text: str) -> list:
+    """解析 `CallStatic<T>(...)` / `Call<T>(...)` 调用点。
+
+    返回 (方法名原始记号, 实参个数, 行号)；**实参个数不含方法名本身**。
+    """
+    code = strip_comments(text)
+    results = []
+    for match in CS_CALL_RE.finditer(code):
+        raw = match.group(1)
+        # 找到这一整个调用的记号个数。
+        open_paren = code.index("(", match.start())
+        total = count_call_args(code, open_paren)
+        # 第 1 个记号是方法名，其余才是真实实参。
+        results.append((raw, max(0, total - 1), line_of(code, match.start())))
+    return results
+
+
+CS_EXTERN_DECL_RE = re.compile(
+    r"(?:private|public|internal)?\s*static\s+extern\s+([\w*]+)\s+(\w+)\s*\(([^)]*)\)"
+)
+
+
+def parse_cs_extern_decls(text: str) -> dict:
+    """解析 P/Invoke 的 `static extern` 声明：{方法名: 参数个数}。"""
+    code = strip_comments(text)
+    decls = {}
+    for match in CS_EXTERN_DECL_RE.finditer(code):
+        name = match.group(2)
+        params = match.group(3).strip()
+        count = 0 if not params else len(split_top_level(params))
+        decls[name] = count
+    return decls
+
+
+# ---------------------------------------------------------------------------
+# 检查项
+# ---------------------------------------------------------------------------
+
+
+class Report:
+    def __init__(self) -> None:
+        self.findings = []
+        self.passes = 0
+
+    def fail(self, check: str, where: str, message: str) -> None:
+        self.findings.append("%s\t%s\t%s" % (check, where, message))
+
+    def ok(self) -> None:
+        self.passes += 1
+
+
+def check_c1_android_names(root: str, report: Report) -> None:
+    """C# 名字表 ↔ Java 方法名 ↔ 参数个数。"""
+    cs_path = os.path.join(root, REL_CS_NAMES_ANDROID)
+    java_path = os.path.join(root, REL_JAVA)
+    if not (os.path.isfile(cs_path) and os.path.isfile(java_path)):
+        report.fail("C1", REL_CS_NAMES_ANDROID, "文件缺失")
+        return
+
+    table = parse_cs_name_table(read_text(cs_path))
+    methods = parse_java_methods(read_text(java_path))
+
+    if not table:
+        report.fail("C1", REL_CS_NAMES_ANDROID, "没有解析到任何名字常量")
+        return
+
+    for op, native in sorted(table.items()):
+        if native not in methods:
+            report.fail("C1", REL_JAVA, "Java 缺少方法 %s（对应操作 %s）" % (native, op))
+        else:
+            report.ok()
+
+    # 反向：Java 里不应有名字表之外的 public static 方法。
+    for name in sorted(methods):
+        if name not in table.values():
+            report.fail("C1", REL_JAVA, "Java 方法 %s 不在 C# 名字表里" % name)
+
+
+def check_c2_ios_names(root: str, report: Report) -> None:
+    """C# 名字表 ↔ `.mm` 的 extern "C" 符号 ↔ DllImport 的 EntryPoint。"""
+    cs_path = os.path.join(root, REL_CS_NAMES_IOS)
+    mm_path = os.path.join(root, REL_MM)
+    bridge_path = os.path.join(root, REL_CS_BRIDGE_IOS)
+    if not (os.path.isfile(cs_path) and os.path.isfile(mm_path) and os.path.isfile(bridge_path)):
+        report.fail("C2", REL_CS_NAMES_IOS, "文件缺失")
+        return
+
+    table = parse_cs_name_table(read_text(cs_path))
+    symbols = parse_objc_extern_symbols(read_text(mm_path))
+    imports = parse_cs_dllimports(read_text(bridge_path))
+
+    if not table:
+        report.fail("C2", REL_CS_NAMES_IOS, "没有解析到任何名字常量")
+        return
+
+    for op, native in sorted(table.items()):
+        if native not in symbols:
+            report.fail("C2", REL_MM, "缺少 extern \"C\" 符号 %s（对应操作 %s）" % (native, op))
+        else:
+            report.ok()
+
+    for op, native in sorted(table.items()):
+        if native not in imports:
+            report.fail("C2", REL_CS_BRIDGE_IOS, "缺少 [DllImport] EntryPoint=%s（操作 %s）" % (native, op))
+        else:
+            report.ok()
+
+    # 反向：`.mm` 里不应有名字表之外的符号；`DllImport` 不应指向不存在的符号。
+    for name in sorted(symbols):
+        if name not in table.values():
+            report.fail("C2", REL_MM, "extern \"C\" 符号 %s 不在 C# 名字表里" % name)
+
+    for name in sorted(imports):
+        if name not in symbols:
+            report.fail("C2", REL_CS_BRIDGE_IOS, "DllImport EntryPoint=%s 在 .mm 里不存在" % name)
+
+
+def check_c3_swift_selectors(root: str, report: Report) -> None:
+    """`.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的 `@objc(...)` 选择器。"""
+    mm_path = os.path.join(root, REL_MM)
+    swift_path = os.path.join(root, REL_SWIFT)
+    if not (os.path.isfile(mm_path) and os.path.isfile(swift_path)):
+        report.fail("C3", REL_SWIFT, "文件缺失")
+        return
+
+    protocol = parse_objc_protocol_selectors(read_text(mm_path))
+    swift = parse_swift_selectors(read_text(swift_path))
+
+    if not protocol:
+        report.fail("C3", REL_MM, "没有解析到 @protocol RoUnityBridgeShim 的方法")
+        return
+
+    for selector in sorted(protocol):
+        if selector not in swift:
+            report.fail("C3", REL_SWIFT, "Swift 薄壳缺少 @objc(%s)" % selector)
+        else:
+            report.ok()
+
+    for selector in sorted(swift):
+        if selector not in protocol:
+            report.fail("C3", REL_SWIFT, "@objc(%s) 不在 .mm 的 @protocol 里" % selector)
+
+
+def check_c4_android_calls(root: str, report: Report) -> None:
+    """C# 的 `CallStatic` 调用 ↔ Java 方法名与实参数。"""
+    cs_path = os.path.join(root, REL_CS_BRIDGE_ANDROID)
+    java_path = os.path.join(root, REL_JAVA)
+    names_path = os.path.join(root, REL_CS_NAMES_ANDROID)
+    if not (os.path.isfile(cs_path) and os.path.isfile(java_path) and os.path.isfile(names_path)):
+        report.fail("C4", REL_CS_BRIDGE_ANDROID, "文件缺失")
+        return
+
+    methods = parse_java_methods(read_text(java_path))
+    table = parse_cs_name_table(read_text(names_path))
+
+    calls = parse_cs_calls(read_text(cs_path))
+    if not calls:
+        report.fail("C4", REL_CS_BRIDGE_ANDROID, "没有解析到任何 CallStatic 调用（检查器本身有问题）")
+        return
+
+    for raw, arg_count, lineno in calls:
+        if raw.startswith('"'):
+            name = raw[1:-1]
+        else:
+            # 名字表里的常量（可能是 `RoNativeNames.CreateSession`）：解析成真正的原生方法名。
+            constant = raw.split(".")[-1]
+            name = table.get(constant)
+            if name is None:
+                report.fail("C4", "%s:%d" % (REL_CS_BRIDGE_ANDROID, lineno),
+                            "调用点引用了未知的名字常量 %s" % raw)
+                continue
+
+        where = "%s:%d" % (REL_CS_BRIDGE_ANDROID, lineno)
+        if name not in methods:
+            report.fail("C4", where, "CallStatic(\"%s\") 在 Java 里不存在" % name)
+            continue
+
+        java_count = methods[name]
+        if java_count != arg_count:
+            report.fail("C4", where,
+                        "CallStatic(\"%s\") 传了 %d 个实参，Java 方法有 %d 个参数"
+                        % (name, arg_count, java_count))
+        else:
+            report.ok()
+
+
+def check_c5_bootstrap(root: str, report: Report) -> None:
+    """`[RuntimeInitializeOnLoadMethod]` 的方法必须是 static，且有 AfterSceneLoad。"""
+    found_any = False
+    found_after_scene = False
+    for rel in collect_cs_files(root):
+        text = strip_comments(read_text(os.path.join(root, rel)))
+        for match in re.finditer(
+            r"\[RuntimeInitializeOnLoadMethod\s*\(\s*RuntimeInitializeLoadType\.(\w+)\s*\)\]"
+            r"\s*(?:\[[^\]]*\]\s*)*((?:public|private|internal|protected|static|\s)*?)"
+            r"([\w<>\[\]]+)\s+(\w+)\s*\(",
+            text,
+        ):
+            found_any = True
+            load_type = match.group(1)
+            modifiers = match.group(2) or ""
+            name = match.group(4)
+            where = "%s:%d" % (rel, line_of(text, match.start()))
+            if "static" not in modifiers:
+                report.fail("C5", where, "[RuntimeInitializeOnLoadMethod] 方法 %s 必须是 static" % name)
+            else:
+                report.ok()
+            if load_type == "AfterSceneLoad":
+                found_after_scene = True
+
+    if not found_any:
+        report.fail("C5", "<package>", "没有任何 [RuntimeInitializeOnLoadMethod] 入口")
+    if not found_after_scene:
+        report.fail("C5", "<package>", "缺少 RuntimeInitializeLoadType.AfterSceneLoad 入口")
+
+
+def check_c6_pure_core(root: str, report: Report) -> None:
+    """`Runtime/Core/**` 不得引用 `UnityEngine`（纯程序集的机器可判定约束）。"""
+    core_dir = os.path.join(root, REL_CORE_DIR)
+    if not os.path.isdir(core_dir):
+        report.fail("C6", REL_CORE_DIR, "目录缺失")
+        return
+
+    for rel in collect_cs_files(core_dir):
+        text = read_text(os.path.join(core_dir, rel))
+        code = strip_comments(text)
+        for match in re.finditer(r"\bUnityEngine\b", code):
+            report.fail("C6", "%s/%s:%d" % (REL_CORE_DIR, rel, line_of(code, match.start())),
+                        "纯逻辑程序集不得引用 UnityEngine")
+            break
+        else:
+            report.ok()
+
+
+THREAD_SITE_RE = re.compile(
+    r"(?:new\s+Thread\s*\(|Task\.Run\s*\(|ThreadPool\.QueueUserWorkItem\s*\()"
+)
+
+
+def check_c7_worker_threads(root: str, report: Report) -> None:
+    """工作线程体里不得调用 `UnityEngine.*`（除 `Debug.Log*`）。"""
+    for rel in collect_cs_files(root):
+        path = os.path.join(root, rel)
+        text = read_text(path)
+        code = strip_comments(text)
+        for match in THREAD_SITE_RE.finditer(code):
+            open_paren = code.index("(", match.start())
+            body = extract_delegate_body(code, open_paren, text)
+            if body is None:
+                continue
+            where = "%s:%d" % (rel, line_of(code, match.start()))
+            for token in re.finditer(r"\bUnityEngine\.[A-Za-z_][A-Za-z0-9_.]*", body):
+                name = token.group(0)
+                if name.startswith(WORKER_SAFE_UNITY_PREFIXES):
+                    continue
+                report.fail("C7", where,
+                            "工作线程体里出现了 %s（只能在主线程调用）" % name)
+                break
+            else:
+                report.ok()
+
+
+def extract_delegate_body(code: str, open_paren_index: int, raw: str):
+    """取出线程体：委托字面量的大括号体，或方法组参数指向的方法体。"""
+    depth = 0
+    i = open_paren_index
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                arg = code[open_paren_index + 1:i].strip()
+                break
+        i += 1
+    else:
+        return None
+
+    if arg.startswith("delegate") or "=>" in arg:
+        brace = code.find("{", open_paren_index)
+        if brace < 0:
+            return None
+        end = match_brace(code, brace)
+        if end < 0:
+            return None
+        return code[brace:end + 1]
+
+    # 方法组：new Thread(WorkerLoop)
+    name_match = re.match(r"^(\w+)\s*$", arg)
+    if not name_match:
+        return None
+    method = name_match.group(1)
+    signature = re.search(
+        r"[\w<>\[\]]+\s+" + re.escape(method) + r"\s*\([^)]*\)\s*\{", code
+    )
+    if not signature:
+        return None
+    brace = code.index("{", signature.start())
+    end = match_brace(code, brace)
+    if end < 0:
+        return None
+    return code[brace:end + 1]
+
+
+def check_c8_no_exception_escape(root: str, report: Report) -> None:
+    """原生边界：每个 `try` 都要有 `catch`，且不得 `throw;` 重抛。"""
+    for rel in (REL_CS_BRIDGE_ANDROID, REL_CS_BRIDGE_IOS):
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            report.fail("C8", rel, "文件缺失")
+            continue
+        code = strip_comments(read_text(path))
+
+        for match in re.finditer(r"\btry\b", code):
+            brace = code.find("{", match.end())
+            if brace < 0:
+                continue
+            end = match_brace(code, brace)
+            if end < 0:
+                continue
+            body = code[brace:end + 1]
+            where = "%s:%d" % (rel, line_of(code, match.start()))
+
+            # `catch` 在 try 块的 **后面** —— 必须往后看，不能只在块里找。
+            tail = code[end + 1:]
+            next_token = tail.lstrip()[:16]
+            if not next_token.startswith("catch"):
+                report.fail("C8", where, "try 块没有 catch：托管异常会逃出原生边界")
+            else:
+                report.ok()
+
+            if re.search(r"\bthrow\s*;", body):
+                report.fail("C8", where, "catch 里出现 throw;（重抛）：托管异常会逃出原生边界")
+
+
+def check_c9_no_todo(root: str, report: Report) -> None:
+    """不得有 TODO / FIXME / NotImplementedException / 空方法体。"""
+    forbidden = (
+        ("TODO", "TODO"),
+        ("FIXME", "FIXME"),
+        ("NotImplementedException", "NotImplementedException"),
+        ("HACK", "HACK"),
+    )
+
+    for rel in collect_source_files(root):
+        # 本脚本自身包含这些 token 的 **字面量**（检查规则表），排除自己。
+        if rel.endswith("check_unity_conformance.py"):
+            continue
+
+        # `tools/` 是开发期工具：它的自检脚本必须 **故意** 造出这些 token
+        # 来验证本检查器，所以不对它做 token 扫描。
+        if rel.startswith("tools/"):
+            continue
+
+        text = read_text(os.path.join(root, rel))
+        for token, label in forbidden:
+            for match in re.finditer(re.escape(token), text):
+                report.fail("C9", "%s:%d" % (rel, line_of(text, match.start())),
+                            "出现了 %s（不得留待办）" % label)
+                break
+
+        if not rel.endswith(".cs"):
+            continue
+
+        # 空方法体：只针对 **方法**（控制流的 `{}` 不算），
+        # 且允许「有意为之的空实现」——即方法体里带注释说明。
+        empty_body_re = re.compile(r"\)\s*\{\s*(//[^\n]*\s*)*\}")
+        for match in empty_body_re.finditer(text):
+            open_paren = text.rfind("(", 0, match.start())
+            if open_paren < 0:
+                continue
+            name_match = re.search(r"(\w+)\s*$", text[:open_paren])
+            if not name_match:
+                continue
+            name = name_match.group(1)
+            if name in OBJC_CONTROL_KEYWORDS:
+                continue
+            # 方法体里带注释 = 有意为之的空实现（例如「无会话可销毁」）。
+            if "//" in text[match.start():match.end()]:
+                continue
+            report.fail("C9", "%s:%d" % (rel, line_of(text, match.start())),
+                        "空方法体（占位实现）：%s" % name)
+
+
+def check_c10_asmdefs(root: str, report: Report) -> None:
+    """`.asmdef` 合法、引用可解析、Core 程序集 `noEngineReferences`。"""
+    asmdefs = {}
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            if name.endswith(".asmdef"):
+                full = os.path.join(dirpath, name)
+                rel = os.path.relpath(full, root).replace(os.sep, "/")
+                try:
+                    data = json.loads(read_text(full))
+                except ValueError as exc:
+                    report.fail("C10", rel, "JSON 非法: %s" % exc)
+                    continue
+                asmdefs[rel] = data
+
+    if not asmdefs:
+        report.fail("C10", "<package>", "没有任何 .asmdef")
+        return
+
+    names = set()
+    for rel, data in asmdefs.items():
+        name = data.get("name")
+        if not name:
+            report.fail("C10", rel, "缺少 name")
+            continue
+        names.add(name)
+        if "references" not in data:
+            report.fail("C10", rel, "缺少 references")
+        else:
+            report.ok()
+
+    for rel, data in asmdefs.items():
+        for ref in data.get("references", []):
+            if ref in names:
+                continue
+            if ref.startswith("Unity"):
+                # Unity 内置程序集（TestRunner 等）。
+                continue
+            report.fail("C10", rel, "引用了不存在的程序集 %s" % ref)
+
+    core_asmdef = None
+    for rel, data in asmdefs.items():
+        if data.get("name") == "RoUnity.Core":
+            core_asmdef = (rel, data)
+            break
+
+    if core_asmdef is None:
+        report.fail("C10", "<package>", "缺少 RoUnity.Core 程序集定义")
+    else:
+        rel, data = core_asmdef
+        if data.get("noEngineReferences") is not True:
+            report.fail("C10", rel, "RoUnity.Core 必须设置 noEngineReferences: true")
+        else:
+            report.ok()
+
+    editor_found = False
+    for rel, data in asmdefs.items():
+        if data.get("name") == "RoUnity.Editor":
+            editor_found = True
+            if data.get("includePlatforms") != ["Editor"]:
+                report.fail("C10", rel, "RoUnity.Editor 必须限制 includePlatforms 为 [Editor]")
+            else:
+                report.ok()
+
+    if not editor_found:
+        report.fail("C10", "<package>", "缺少 RoUnity.Editor 程序集定义")
+
+
+def check_c11_package_json(root: str, report: Report) -> None:
+    """`package.json` 合法。"""
+    path = os.path.join(root, REL_PACKAGE_JSON)
+    if not os.path.isfile(path):
+        report.fail("C11", REL_PACKAGE_JSON, "文件缺失")
+        return
+
+    try:
+        data = json.loads(read_text(path))
+    except ValueError as exc:
+        report.fail("C11", REL_PACKAGE_JSON, "JSON 非法: %s" % exc)
+        return
+
+    for key in ("name", "version", "displayName", "unity"):
+        if key not in data:
+            report.fail("C11", REL_PACKAGE_JSON, "缺少字段 %s" % key)
+        else:
+            report.ok()
+
+    name = data.get("name", "")
+    if not re.match(r"^[a-z0-9][a-z0-9\-.]*$", name):
+        report.fail("C11", REL_PACKAGE_JSON, "name 必须是 UPM 允许的小写形式: %s" % name)
+
+    unity = str(data.get("unity", ""))
+    if not re.match(r"^\d{4}\.\d+", unity):
+        report.fail("C11", REL_PACKAGE_JSON, "unity 字段应是版本号形式: %s" % unity)
+
+
+def check_c12_file_cover(root: str, report: Report) -> None:
+    """每个 `.cs` 都被某个 `.asmdef` 覆盖，且都有文件头注释。"""
+    asmdef_dirs = set()
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            if name.endswith(".asmdef"):
+                asmdef_dirs.add(os.path.abspath(dirpath))
+
+    for rel in collect_cs_files(root):
+        full = os.path.join(root, rel)
+        covered = False
+        current = os.path.abspath(os.path.dirname(full))
+        root_abs = os.path.abspath(root)
+        while current.startswith(root_abs):
+            if current in asmdef_dirs:
+                covered = True
+                break
+            if current == root_abs:
+                break
+            current = os.path.dirname(current)
+
+        if not covered:
+            report.fail("C12", rel, "没有任何 .asmdef 覆盖这个文件")
+        else:
+            report.ok()
+
+        text = read_text(full)
+        first = text.lstrip().split("\n", 1)[0] if text.strip() else ""
+        if not first.startswith("//"):
+            report.fail("C12", rel, "缺少文件头注释")
+        else:
+            report.ok()
+
+
+# ---------------------------------------------------------------------------
+# 文件收集
+# ---------------------------------------------------------------------------
+
+
+def collect_cs_files(root: str) -> list:
+    result = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in (".git", "build", "obj"))
+        for name in sorted(filenames):
+            if name.endswith(".cs"):
+                result.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    return result
+
+
+def collect_source_files(root: str) -> list:
+    result = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in (".git", "build", "obj"))
+        for name in sorted(filenames):
+            if name.endswith((".cs", ".java", ".mm", ".swift", ".json", ".yml", ".asmdef", ".py")):
+                result.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 入口
+# ---------------------------------------------------------------------------
+
+CHECKS = (
+    ("C1  Android 名字表 ↔ Java 方法", check_c1_android_names),
+    ("C2  iOS 名字表 ↔ extern C ↔ DllImport", check_c2_ios_names),
+    ("C3  ObjC 协议 ↔ Swift 选择器", check_c3_swift_selectors),
+    ("C4  CallStatic ↔ Java 方法与实参", check_c4_android_calls),
+    ("C5  RuntimeInitializeOnLoadMethod 入口", check_c5_bootstrap),
+    ("C6  纯逻辑程序集不依赖 UnityEngine", check_c6_pure_core),
+    ("C7  工作线程不调用 UnityEngine", check_c7_worker_threads),
+    ("C8  原生边界不逃逸托管异常", check_c8_no_exception_escape),
+    ("C9  无 TODO / 占位实现", check_c9_no_todo),
+    ("C10 asmdef 合法与可解析", check_c10_asmdefs),
+    ("C11 package.json 合法", check_c11_package_json),
+    ("C12 文件被 asmdef 覆盖且有文件头", check_c12_file_cover),
+)
+
+
+def resolve_root(explicit: str) -> str:
+    if explicit:
+        return os.path.abspath(explicit)
+    here = os.path.abspath(os.path.dirname(__file__))
+    return os.path.abspath(os.path.join(here, ".."))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="RO Unity 绑定的静态一致性检查")
+    parser.add_argument("--root", default=None, help="Unity 包根目录（默认是本脚本的上级目录）")
+    parser.add_argument("--verbose", action="store_true", help="打印明细")
+    args = parser.parse_args(argv)
+
+    root = resolve_root(args.root)
+    if not os.path.isdir(root):
+        sys.stderr.write("Unity 包根目录不存在: %s\n" % root)
+        return 2
+
+    report = Report()
+    for title, func in CHECKS:
+        before = len(report.findings)
+        func(root, report)
+        status = "OK" if len(report.findings) == before else "FAIL"
+        if args.verbose:
+            print("CHECK\t%s\t%s" % (status, title))
+
+    for finding in report.findings:
+        print("HIT\t%s" % finding)
+
+    print(
+        "SUMMARY\tchecks=%d\tpassed=%d\tviolations=%d"
+        % (len(CHECKS), report.passes, len(report.findings))
+    )
+    return 1 if report.findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

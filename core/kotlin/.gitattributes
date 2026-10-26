@@ -1,0 +1,6 @@
+# RO 端上 Core（Kotlin）模块的行尾约定
+#
+# 源文件统一 LF（跨平台一致，避免 CRLF 混进 diff / golden 输出）；
+# 只有 Windows 批处理脚本用 CRLF。
+* text=auto eol=lf
+*.bat text eol=crlf

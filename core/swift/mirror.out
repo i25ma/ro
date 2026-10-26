@@ -1,0 +1,64 @@
+v001_consent_gate/consent granted -> init appsflyer: 1,0,8
+v001_consent_gate/consent denied -> skip with reason consent_denied: 2,0,1
+v001_consent_gate/consent unknown -> skip with reason consent_unknown (safe default): 2,0,2
+v001_consent_gate/already executed -> no action (idempotent):
+v001_consent_gate/already skipped -> no action (skip is not re-reported):
+v002_first_frame_and_idle/firstFrame -> init onesignal then appsflyer (array order), firebase still pending: 1,2,9 | 1,0,9
+v002_first_frame_and_idle/idle -> init firebase only: 1,3,10
+v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet:
+v003_login_pending/login unknown -> pending (no action):
+v003_login_pending/login granted later -> init even though firstFrame latched earlier: 1,1,9
+v004_logout/logout -> no action:
+v004_logout/logout after already executed -> no action:
+v005_depend_same_pass/dependency satisfied within the same pass -> both init: 1,0,9 | 1,1,9
+v006_depend_pending/dependency pending (consent trigger not fired) -> both pending:
+v006_depend_pending/dependency satisfied -> both init, dependency first: 1,0,8 | 1,1,9
+v007_depend_skipped_cascade/consent denied -> dependency skipped then dependent skipped (cascade): 2,0,1 | 2,1,7
+v007_depend_skipped_cascade/already skipped -> no repeated skip actions:
+v008_disabled_and_manual/disabled sdk produces nothing; enabled sdk inits on manual: 1,3,11
+v009_trigger_matrix/only trigger 0 latched -> sdk_id 0 inits (reason 8): 1,0,8
+v009_trigger_matrix/only trigger 1 latched -> sdk_id 1 inits (reason 9): 1,1,9
+v009_trigger_matrix/only trigger 2 latched -> sdk_id 2 inits (reason 10): 1,2,10
+v009_trigger_matrix/only trigger 3 latched -> sdk_id 3 inits (reason 11): 1,3,11
+v010_consent_states/consent granted -> init: 1,0,8
+v010_consent_states/consent denied -> skip (reason 1): 2,0,1
+v010_consent_states/consent unknown -> skip (reason 2, safe default): 2,0,2
+v010_consent_states/consent revoked (host reports denied) -> skip (reason 1): 2,0,1
+v011_condition_timeout_downgrade/login unknown -> pending:
+v011_condition_timeout_downgrade/login granted -> init: 1,1,9
+v011_condition_timeout_downgrade/host signalled timeout (logged_out) + init_anyway -> init, trigger check skipped: 1,1,9
+v011_condition_timeout_downgrade/timeout downgrade with the trigger never latched -> still inits (init_anyway skips the trigger check): 1,1,9
+v012_login_pending/login unknown -> pending:
+v012_login_pending/logged out -> pending (a logout must not skip it either: the user may log in later):
+v012_login_pending/logged in -> init: 1,1,9
+v013_dependency_chain/chain fully satisfied in one pass -> three inits in topological order: 1,0,8 | 1,1,9 | 1,2,9
+v013_dependency_chain/only the first trigger latched -> the chain stays pending: 1,0,8
+v014_skip_cascade_chain/consent denied -> the whole chain is skipped, reason 1 then 7 then 7: 2,0,1 | 2,1,7 | 2,2,7
+v014_skip_cascade_chain/already skipped -> nothing is re-reported:
+v015_idempotence/executed -> no action:
+v015_idempotence/skipped -> no action:
+v015_idempotence/neither -> init: 1,0,9
+v015_idempotence/executed and skipped -> no action:
+v016_empty_plan/empty plan -> no action:
+v017_illegal_entry_count/entry_count exceeds 32 -> no action, no crash:
+v018_too_many_entries/more than 32 entries -> no action, no crash:
+v019_trigger_latch/before the first frame -> pending:
+v019_trigger_latch/after the first frame -> init: 1,0,9
+v019_trigger_latch/a later event -> no action (already executed):
+v020_consent_beats_login/consent denied + login granted -> skip (consent wins): 2,1,1
+v020_consent_beats_login/consent unknown + login unknown -> skip (consent is checked first): 2,1,2
+v020_consent_beats_login/consent granted + login pending -> pending (not a skip):
+v020_consent_beats_login/consent granted + login granted -> init: 1,1,9
+v021_disabled_dependency/the dependency is disabled -> the dependent stays pending (never inits):
+v022_output_order/output order == entries order, never re-sorted by priority: 1,2,9 | 1,0,9 | 1,1,9
+v023_mixed_plan/first frame -> sdk 2 inits and its dependent sdk 3 follows in the same pass; the consent gated and the idle ones stay pending: 1,2,9 | 1,3,9
+v023_mixed_plan/consent granted later -> sdk 0 joins in; the idle one still waits: 1,0,8
+v023_mixed_plan/idle -> the last one initialises: 1,1,10
+v024_multiple_triggers/idle alone -> only the idle-triggered sdk inits: 1,1,10
+v024_multiple_triggers/idle + first frame -> both inits, entries order preserved: 1,0,9 | 1,1,10
+v025_gate_is_per_sdk/consent granted -> both inits: 1,0,9 | 1,1,9
+v025_gate_is_per_sdk/consent denied -> only the consent gated one is skipped, the other still inits: 2,0,1 | 1,1,9
+v025_gate_is_per_sdk/consent unknown -> the gated one is skipped with reason 2, the other inits: 2,0,2 | 1,1,9
+v026_three_dimensions/nothing satisfied -> sdk 0 is skipped (consent unknown), sdk 1 waits for login, sdk 2 waits for its dependency: 2,0,2
+v026_three_dimensions/consent granted only -> sdk 0 inits, sdk 1 waits for login, sdk 2 waits for its dependency: 1,0,8
+v026_three_dimensions/consent granted and logged in -> all three init in topological order: 1,0,8 | 1,1,9 | 1,2,9

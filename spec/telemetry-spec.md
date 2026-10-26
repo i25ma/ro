@@ -1,0 +1,332 @@
+# RO Telemetry Spec v1.1（`spec_version = 1.1`）
+
+> **本文件是 RO 端上遥测的公开合同附件。** 客户按它可验证「你们的 SDK 报了什么、没报什么」——
+> 直接支撑 ADR-006 的「可证明的边界」。
+>
+> 规范级别：v1（随端上 SDK 版本发布）。事件目录的变更必须走 [§7 兼容性](#7-兼容性)。
+>
+> **本规范只描述"报什么"（事件与字段），不描述"怎么报"（传输细节）**——传输见 [§5](#5-传输与可靠性)，
+> 但只描述行为契约，不绑定具体 HTTP 客户端实现。
+
+---
+
+## 1. 命名空间与所有权
+
+事件命名空间：`ro.<domain>.<name>`，全小写下划线。
+
+| 命名空间 | 归属 | 谁产生 |
+|---|---|---|
+| `ro.session.*` | RO | RO 独占 |
+| `ro.sdk.*` | RO | RO 独占 |
+| `ro.consent.*` | RO | RO 独占 |
+| `ro.budget.*` | RO | RO 独占 |
+| 任何业务语义（`install` / `purchase` / `revenue` / `ad_impression` / `level_up` …） | **业务侧或对应 SDK** | **RO 严禁上报** |
+
+### 1.1 所有权条款（越界即违约）
+
+1. RO **不上报任何业务语义事件**，不代业务侧转述、不聚合、不推断。
+2. RO **不修改任何第三方 SDK 的上报时机**、不拦截、不重试、不合并其事件。
+3. RO **不做业务归因**（install 归因、revenue 归因属 MMP 职责）。
+4. RO 的事件与业务事件若在语义上重叠（例如 `ro.sdk.init.end` 与业务侧自报的「SDK 初始化完成」），
+   **由 RO 负责去重**：RO 侧按 [§4](#4-去重规则) 抑制；业务侧自报的事件**不属于 RO 的管辖范围**，
+   但会在接入文档中提示客户自行去除。
+5. 服务端 Collector **只做去重 / 时序对齐 / 完整性校验 / 冲突提示**，**不做事件合并决策**。
+
+> **第 5 条是硬约束**：Collector 的实现里不允许出现"合并两条事件"的代码路径。
+> 它只能标记，不能决策。
+
+---
+
+## 2. 事件目录（封闭集合，8 个）
+
+> **封闭集合** = 除下表 8 个之外，RO 不得产生任何 `ro.*` 事件。
+> 新增事件类型必须升规范版本号（见 [§7](#7-兼容性)）。
+
+| event_type | severity | 触发时机 | 必填字段 | 可选字段 |
+|---|---|---|---|---|
+| `ro.session.start` | info | 会话上下文建立后 | `session_id`, `seq`, `t_mono`, `t_wall`, `platform`, `app_version` | `cold_start`, `device_class`, `variant_id` |
+| `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id` |
+| `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id` |
+| `ro.sdk.init.skipped` | warn | 决定不初始化 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id` |
+| `ro.sdk.circuit.open` | error | 熔断打开 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `consecutive_failures`, `fault_domain` | `stack_digest` |
+| `ro.consent.state` | info | 同意状态变更 | `session_id`, `seq`, `t_mono`, `t_wall`, `state`, `source` | `reason` |
+| `ro.budget.exceeded` | warn | 预算超限 | `session_id`, `seq`, `t_mono`, `t_wall`, `budget_kind`, `actual`, `limit` | `sdk_id` |
+| `ro.session.end` | info | 会话上下文销毁前 | `session_id`, `seq`, `t_mono`, `t_wall`, `total_init_ms`, `sdk_count` | `deferred_count`, `partial` |
+
+### 2.1 severity 的含义
+
+| severity | 端上行为 | 服务端行为 |
+|---|---|---|
+| `info` | 常规上报 | 常规入库 |
+| `warn` | 常规上报 | 常规入库 + 计数告警 |
+| `error` | **P0 优先级，立即发送** | 常规入库 + 触发熔断告警流程 |
+
+### 2.2 `result` 与 `reason` 的关系
+
+- `result` 只出现在 `ro.sdk.init.end`，描述 **init 调用本身的结果**：
+  `ok` / `timeout` / `exception` / `native_crash`。
+- `reason` 只出现在 `ro.sdk.init.skipped`，描述 **为什么没初始化**：
+  `consent_denied` / `consent_unknown` / `login_pending` / `budget` / `circuit_open` / `disabled` / `depend_blocked`。
+- 两者**不同时出现**：要么 init 了（报 begin/end），要么没 init（报 skipped）。
+
+> **`reason` 与 Core ABI 的 reason 码一一对应**——见 [`core-abi.md`](core-abi.md) §4.3。
+> Core 产出的 reason 数值直接映射为本节的小写枚举名，映射表是**恒等映射**（数值 1 ↔ `consent_denied`，……，数值 7 ↔ `depend_blocked`）。
+
+---
+
+## 3. 字段字典（31 个字段，闭集）
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `session_id` | string(36) | 本次会话唯一 ID，**不跨会话复用** |
+| `seq` | uint32 | 会话内**全局单调序号**，从 0 递增，不跳号 |
+| `t_mono` | uint64 | 单调时钟（进程启动后 ms）——会话内排序用 |
+| `t_wall` | uint64 | UTC wall clock（ms）——跨会话/跨设备关联用 |
+| `sdk_id` | uint32 | SDK 枚举编号（与 [`sdk-enum.json`](sdk-enum.json) 一致） |
+| `trigger` | enum | `consent` / `first_frame` / `idle` / `manual` |
+| `priority` | uint32 | 调度优先级（0–999）；仅用于解释排序，**不表示执行时刻** |
+| `requires_consent` | bool | 该 SDK 是否声明了 `requires: [consent]`（**声明值**，非当时的同意结果） |
+| `attempt` | uint32 | 第几次尝试初始化（首次为 1；**当前实现恒为 1**，为重试机制预留） |
+| `duration_ms` | uint32 | init 调用耗时（毫秒） |
+| `result` | enum | `ok` / `timeout` / `exception` / `native_crash` |
+| `result_detail` | string(128) | `result` 非 `ok` 时的**简短补充说明**（如异常类名）；`ok` 时不上报 |
+| `reason` | enum | `consent_denied` / `consent_unknown` / `login_pending` / `budget` / `circuit_open` / `disabled` / `depend_blocked` |
+| `consent_state` | enum | 当时的同意状态，取值同 `state`（`granted` / `denied` / `revoked` / `unknown`） |
+| `state` | enum | `granted` / `denied` / `revoked` / `unknown` |
+| `source` | enum | `att` / `cmp` / `manual` |
+| `fault_domain` | enum | `java` / `objc` / `native` |
+| `consecutive_failures` | uint32 | 连续失败次数（熔断判定依据） |
+| `stack_digest` | string(64) | 崩溃堆栈的**哈希摘要**（**仅摘要，不含原始堆栈**） |
+| `budget_kind` | enum | `init_total` / `cold_start` / `size` / `memory` |
+| `actual` | uint32 | 实际值（毫秒 / KB / 字节，按 `budget_kind` 解释） |
+| `limit` | uint32 | 预算上限（同上） |
+| `total_init_ms` | uint32 | 本次会话累计初始化耗时 |
+| `sdk_count` | uint32 | 本次会话成功初始化的 SDK 数量 |
+| `deferred_count` | uint32 | 本次会话结束时**仍处于 pending**（未初始化）的 SDK 数量 |
+| `partial` | bool | 本次会话数据是否**不完整**（`seq` 有空洞 / 有事件未能补报） |
+| `platform` | enum | `android` / `ios` / `web` / `pc` |
+| `app_version` | string(32) | App 版本号 |
+| `cold_start` | bool | 本次会话是否为冷启动 |
+| `device_class` | string(32) | 设备档位分档（**不含任何设备标识**） |
+| `variant_id` | string(64) | **实验变体标识**（如 `exp_2026q3_sku_b`）。⚠️ 必须是**分组名**，**不得包含用户标识，也不得是用户 id 的哈希**（否则等同于采集用户标识，违反 §6）。未参与实验时**不上报此字段** |
+
+> **字段闭集是本规范作为合同附件的前提**：本表覆盖全部 31 个字段，与 [§6](#6-隐私与合规)
+> 的采集清单**一一对应**。不允许出现"字典里有、采集清单里没有"或反之的字段。
+>
+> **新增字段 = 规范版本 minor+1**（见 [§7](#7-兼容性)），**不允许在不改版本号的情况下新增字段**。
+
+---
+
+## 4. 时序与时间基准
+
+### 4.1 双时间戳是强制项
+
+| 时钟 | 定义 | 用途 | 为什么必须有 |
+|---|---|---|---|
+| `t_mono` | 进程启动后的单调毫秒（Android: `SystemClock.uptimeMillis()`；iOS: `mach_absolute_time` 换算） | **同一会话内**事件排序 | 不受用户改系统时间影响；同毫秒内用 `seq` 定序 |
+| `t_wall` | UTC wall clock 毫秒 | **跨会话 / 跨设备**关联 | 唯一的跨会话可比基准 |
+
+> ⚠️ **只允许报一个时间戳的实现不合规。** 只报 wall clock → 改系统时间即破坏排序；
+> 只报 mono → 跨会话无法与业务 SDK 的事件关联。
+
+**双时钟的唯一归属**：时钟基准属于 **Telemetry 子系统**（主计划 T1.8），
+宿主执行层（T1.5）**不得**再实现一套时钟——两处实现必然漂移。
+
+### 4.2 排序规则（服务端与客户端统一）
+
+1. 同一 `session_id` 内：先按 `t_mono` 升序；`t_mono` 相同时按 `seq` 升序。
+2. `seq` 在**同一会话内严格连续**，客户端保证不跳号、不复用。
+3. `t_wall` **仅用于跨会话聚合**，不用于会话内排序。
+
+### 4.3 `seq` 连续性 = 数据完整性
+
+- 服务端检测到 `seq` 空洞 → 该会话标记 `partial = true`，并记录缺失区间。
+- `ro.session.end` 的 `partial` 字段汇总本次会话是否完整。
+- **客户可查询「数据完整率」**——这是本规范的对外承诺项。
+
+### 4.4 会话上下文的唯一归属
+
+`session_id` + 全局 `seq` 的生成与持有属于 **Telemetry 子系统**（主计划 T1.8），
+宿主执行层**只负责把动作转发过去**。宿主不得自行分配 `seq`——否则两处序号空间会冲突。
+
+---
+
+## 5. 去重规则
+
+| 层 | 机制 | 规则 | 实现要求 |
+|---|---|---|---|
+| **L1 语义** | 命名空间隔离 | RO 只产生 `ro.*`；业务事件由业务侧/对应 SDK 产生 | 规范硬约束，不可配置 |
+| **L2 协议** | **确定性幂等键** | `event_id = hash(session_id ∥ sdk_id ∥ event_type ∥ seq)` | **禁止随机 UUID**（重试会生成新 ID，去重失效） |
+| **L3 运行时** | 状态机 | 同一 `session_id` 内，同一 `sdk_id` 的 `init` **只执行一次、只上报一次**；被竞争 trigger 抢占时只发 `ro.sdk.init.skipped`（`reason=disabled`），**不发** `init.begin` | 状态存于内存，随会话销毁 |
+
+### 5.1 重试语义
+
+- 传输失败 → 用**同一个 `event_id`** 重试。
+- 服务端按 `event_id` 唯一索引幂等落库，重复直接丢弃。
+- 客户端 outbox 中一条记录在发送确认前**不得被覆盖**。
+
+### 5.2 服务端冲突提示（非合并）
+
+- Collector 检测到不同 SDK 在时间窗内上报了语义重叠的业务事件 → 在会话元数据上标
+  `possible_duplicate: [{sdk_a, sdk_b, window_ms}]`。
+- **Collector 不做合并、不做去重决策**——合并口径属业务决策。
+
+---
+
+## 6. 传输与可靠性
+
+### 6.1 分级队列
+
+| 级别 | 事件 | 发送时机 | 落盘 |
+|---|---|---|---|
+| **P0** | `ro.sdk.circuit.open` | **立即** | ✅ 必须 |
+| **P1** | `ro.sdk.init.*` | 攒够 **5 条** 或 **10 秒**（先到者） | ✅ 必须 |
+| **P2** | `ro.session.start` / `ro.session.end` / `ro.consent.state` / `ro.budget.exceeded` | 会话末 flush | ✅ 必须 |
+
+> `ro.sdk.init.skipped` 归 **P1**（与 `ro.sdk.init.*` 同级）——它是 `init` 的一个结局，
+> 不是会话级事件。
+
+### 6.2 持久化 outbox（必需，不是优化项）
+
+- Android 进程随时可能被系统回收 → 纯内存队列必然丢数据。
+- 实现：固定大小**环形缓冲**（建议 4KB），事件按序追加。
+- 发送顺序：**先落盘 → 满足条件才发 → 收到确认才清**。
+- **下次启动时先补报**未发事件（携带原 `session_id` 与原 `seq`）。
+- 补报时 `session.partial` 依据补报结果回填。
+
+### 6.3 传输层（可插拔）
+
+| 模式 | 说明 |
+|---|---|
+| `http`（默认） | 批量 POST + gzip；失败指数退避重试；携带 `event_id` 保证幂等 |
+| `endpoint`（私有化） | 客户自有端点；证书由客户自管；数据不出境 |
+| `off` | `RO_TELEMETRY=off` 或构建期开关；**SDK 功能完全不受影响**，仅失去云端数据 |
+
+### 6.4 离线与弱网
+
+- 无网络时事件留在 outbox，不做特殊处理。
+- 缓冲满时**按优先级丢弃**（先丢 P2，再丢 P1，**P0 永不丢**），并在下次 `ro.session.start`
+  携带 `dropped_count`。
+
+> ⚠️ **`dropped_count` 是本规范 v1.1 的一个已知缺口**：它出现在 §6.4 的行为描述里，
+> 但**不在 §3 的 31 字段字典中**，因此端上**不得**上报该字段。
+> 它是 v1.2 的候选字段——**在规范升版前，实现里必须注释掉相关代码路径**。
+
+---
+
+## 7. 隐私与合规
+
+### 7.1 采集字段总清单（**除以下之外不得采集任何其他字段**）
+
+| 类别 | 字段 |
+|---|---|
+| 会话 | `session_id`, `seq` |
+| 时间 | `t_mono`, `t_wall` |
+| 编排 | `sdk_id`, `trigger`, `priority`, `requires_consent`, `attempt`, `duration_ms`, `result`, `result_detail`, `reason`, `consent_state`, `budget_kind`, `actual`, `limit`, `total_init_ms`, `sdk_count`, `deferred_count`, `partial` |
+| 上下文 | `platform`, `app_version`, `cold_start`, `device_class`, `state`, `source` |
+| 故障 | `fault_domain`, `consecutive_failures`, `stack_digest`（**仅哈希摘要，不含原始堆栈**） |
+| 实验 | `variant_id`（**仅在客户注入 `variantProvider` 且返回非 null 时上报**） |
+
+> 本清单与 [§3](#3-字段字典31-个字段闭集) 的字段字典一一对应。**字段集合不闭合 = 合同条款缺失。**
+
+### 7.2 明确禁止采集
+
+- ❌ 用户标识：`user_id` / `account_id` / `device_id` / `advertising_id` / `IDFA` / `GAID` / `OAID`
+- ❌ IP 地址（传输层可由网关记录，**SDK 侧不得携带**）
+- ❌ 位置、通讯录、短信、通话记录
+- ❌ 原始崩溃堆栈（只允许 `stack_digest` 哈希）
+
+### 7.3 商店申报义务
+
+- 接入文档提供 checklist：RO 采集字段需填入 **App Store Privacy 问卷** 与 **Google Play Data Safety 表**。
+- 「SDK 列表」本身通常不构成个人信息，但**必须在隐私政策中披露**（它反映 App 的技术栈，审核会问）。
+- 提供 `off` 模式供隐私敏感客户使用。
+
+### 7.4 数据驻留
+
+- 公有云：按区域路由，采集端点与存储同区。
+- 私有化：数据完全不出客户环境。
+
+---
+
+## 8. 实验变体（A/B）规范（v1.1 新增）
+
+**RO 能做的是「编排方案 A/B」**：同一个版本内，不同变体下发**不同的 SDK 编排方案**
+（哪些 SDK、什么时机、什么预算），从而对比「变现方案 × 冷启动 × 留存」的权衡。
+
+> 例：变体 A = MAX 延迟到 `idle`；变体 B = Unity Ads 延迟到 `firstFrame` → 对比两组的
+> 广告收入、ARPU、冷启动 p95、次日留存。
+>
+> **这是 Firebase Remote Config 等实验平台做不到的**——它们改数值与开关，但**不接管 SDK 生命周期**。
+
+### 8.1 分工边界（不可越界）
+
+| 谁做 | 做什么 |
+|---|---|
+| **客户侧**（Firebase 条件实验 / 灯塔 / Statsig / DataTester / 自研） | **分桶（把用户分到变体）+ 统计显著性** |
+| **RO** | **按变体下发不同的编排方案** + **产出按变体切分的编排指标** |
+
+> **RO 绝不内置任何实验平台集成**（不对接 Firebase 条件实验 / 灯塔 / Statsig / DataTester 的 API）。
+> 客户自行用**一个回调**把分组结果注入 RO 即可（3 行代码）。
+> 理由：对接每家实验平台是持续的维护债，而客户那 3 行代码本来就要写。
+
+### 8.2 端上接口
+
+```kotlin
+// 客户自行实现：把"当前用户属于哪个变体"告诉 RO
+Orchestrator.setVariantProvider {
+    myExperimentPlatform.currentVariantFor(userId)   // 返回 "exp_2026q3_sku_b" 或 null
+}
+```
+
+- 回调**只读、可选、惰性调用**；未设置或返回 null → 不上报 `variant_id`。
+- **RO 不做分桶**，也**不缓存分桶结果**——每次需要时问客户，避免与客户平台口径漂移。
+
+### 8.3 两条硬性正确性要求
+
+1. **分组稳定性由客户保证**：同一用户每次启动必须落在同一组。
+   → 因为 RO 的配置影响 **SDK 初始化时机**；若分组漂移，同一用户这次广告 SDK 早 init、
+   下次晚 init，**收入差异无法归因到变体，实验直接失效**。
+   → 客户侧须基于稳定标识（user id 哈希）分桶；**RO 侧只消费结果，绝不自建分桶**。
+2. **变体标识不得含用户标识或可反推身份的哈希**（见 §7.2 与 §3 的 `variant_id` 条目）。
+
+### 8.4 实验设计的统计陷阱
+
+变体之间若冷启动相差 80ms，留存差异会**污染**实验结论——你测的「换 SDK 值不值」，
+实际同时测到了「慢 80ms 掉多少留存」。
+
+→ RO 同时产出**变体维度的收入指标**与**变体维度的冷启动 / 崩溃归因指标**，能把两个效应分开看。
+
+---
+
+## 9. 兼容性
+
+| 变更类型 | 允许 | 版本号 |
+|---|---|---|
+| 新增**可选**字段（如 v1.1 的 `variant_id`） | ✅ | minor |
+| 新增事件类型 | ✅（需更新本规范的事件目录） | minor |
+| **删除**字段或事件 | ❌ | —— |
+| 修改字段语义 / 枚举值含义 | ❌ | —— |
+| 修改事件触发时机 | ❌ | —— |
+
+**弃用流程**：字段标记 deprecated → 保留 ≥2 个 minor 版本 → 标注 `deprecated: true` 继续上报 → 到期移除。
+
+### 9.1 端上 / 服务端版本协商
+
+- 端上 SDK 上报 `spec_version`（如 `1.1`）。
+- 服务端按版本解析；遇到未知字段**忽略而非报错**（前向兼容）。
+- 端上支持的最低服务端版本写在发布说明中。
+
+---
+
+## 10. 机器可读产物
+
+本规范的机器可读形式：
+
+| 文件 | 内容 |
+|---|---|
+| [`orchestrator.schema.json`](orchestrator.schema.json) | 计划文件 schema（**不是**遥测 schema） |
+| 私有仓内 `services/collector/schema/telemetry-event.schema.json` | **遥测事件 JSON Schema**（Collector 消费） |
+
+> 遥测事件的 JSON Schema 位于**私有仓**而非公开仓——它是 Collector 的服务端契约，
+> 与端上 SDK 的实现无关。公开仓只冻结**行为契约**（本文件）。

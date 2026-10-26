@@ -1,0 +1,312 @@
+# RO Adapter Interface v1（`adapter_interface_version = 1`）
+
+> **本文件是 RO 与第三方 SDK 之间唯一的适配契约。**
+> 一个 adapter 把「某个 SDK 的初始化」包成 RO 能统一编排的一次调用；
+> RO 不认识任何具体 SDK，只认识本接口。
+>
+> **v1 的范围**：适配器只负责 **init / 生命周期**。
+> 归因回调、推送回调、事件上报**不在本接口内**——那属于业务侧或对应 SDK 自己的职责（ADR-006）。
+
+---
+
+## 1. 为什么需要适配器
+
+| 问题 | 没有适配器 | 有适配器 |
+|---|---|---|
+| RO 怎么知道 `AppsFlyerLib.init()` 要传什么参数？ | 猜 → 编译不过 | 适配器封装 |
+| 不同 SDK 的 init 耗时差异巨大，怎么排序？ | 无从得知 | 端上实测，回报给云端 |
+| SDK init 崩了怎么办？ | 整个 App 崩 | 适配器抛异常，宿主隔离 |
+| SDK 要在主线程 init？ | 靠约定 | 适配器声明 `requiresMainThread` |
+
+> **关键性质：适配器是一个独立 artifact（一个 AAR / 一个 XCFramework）。**
+> 未使用的 SDK **不会进入游戏包体**——这是 RO「包体增量 ≤120KB」承诺的实现基础。
+
+---
+
+## 2. 身份与编号
+
+| 概念 | 取值来源 | 说明 |
+|---|---|---|
+| `sdk_id` | [`sdk-enum.json`](sdk-enum.json) | 被编排的第三方 SDK 的编号 |
+| `adapter_id` | [`adapter-enum.json`](adapter-enum.json) | 适配器 artifact 的编号，**写进 `plan.bin`** |
+| `artifact` | `ro-adapter-<sdk>-<platform>` | 适配器 artifact 名，**出现在 `orchestrator.yaml`** |
+
+**规则（由 CI 校验）**：
+
+1. `adapter_id` **只增不改**，**已有编号永不复用**——否则老 `plan.bin` 的数值会静默错位。
+2. **一个 sdk 在一个平台上只有一个 adapter**（`one_adapter_per_sdk_per_platform`）。
+3. `adapter_id ∈ [0, 31]`——与 `sdk_id` 共享 32 位编号空间（`deps_mask` 是位掩码）。
+4. 适配器名必须与 `adapter-enum.json` 完全一致，否则构建期报 `E010 ADAPTER_MISSING`。
+
+---
+
+## 3. 接口定义
+
+### 3.0 SPI 的**唯一真源**（构建拓扑约束）
+
+`com.ro.adapter` 包下的类型（`RoAdapter` / `RoContext` / `RoAdapterException` /
+`RoAdapterFactory` / `RoAdapterRegistry` / `RoAdapterDeclaration` / `RoConsentHook` /
+`RoIosPlatformGuard`）**全仓只允许存在一份定义**。
+
+| 事实 | 说明 |
+|---|---|
+| **真源位置** | `ro/adapters/adapter-api/`（artifact `com.ro.adapters:adapter-api`） |
+| **消费方** | 8 个适配器模块、conformance 套件、适配器模板工程，以及**运行时**（`ro/core/kotlin`） |
+| **运行时如何拿到它** | Gradle **composite build**：`ro/core/kotlin/settings.gradle.kts` 里 `includeBuild("../../adapters")` |
+
+**为什么这条是硬约束**：同一 classpath 上出现**同包同名**的两份定义，
+JVM 会抛 `NoSuchMethodError` / `ClassFormatError` —— 而且报错点离原因十万八千里
+（往往表现为某个毫不相干的 SDK 方法「莫名其妙不存在」），极难排查。
+
+**两种常见做法都是错的**：
+
+| 做法 | 后果 |
+|---|---|
+| 在运行时侧**复制一份**源码 | 运行时 jar 与 adapter jar 各带一份 `com.ro.adapter.RoAdapter` → 重复类 |
+| 在运行时侧用 `srcDir` **内嵌** SPI 源码 | 效果一样糟：SPI 被再打进运行时 jar，重复问题原封不动 |
+
+所以运行时必须**依赖那个 artifact**，让重复在构建期就不可能发生。
+
+> **CI 保障**：`ro/crates/ro-scan` 与 Kotlin 构建都会扫描 `com.ro.adapter` 的重复定义；
+> 任何一方重新引入第二份拷贝，构建即失败。
+
+### 3.1 Kotlin / Android
+
+```kotlin
+package com.ro.adapter
+
+/**
+ * RO 适配器接口 v1。
+ *
+ * 约束：
+ *  - init() 必须是**可抛异常**的：宿主据此做异常隔离（主计划 T4.3）
+ *  - init() 不得自行决定「要不要初始化」——那是 RO 的门闩职责
+ *  - init() 不得读取系统时钟来做业务判断（RO 负责时间基准）
+ */
+interface RoAdapter {
+
+    /** 适配器对应的 sdk_id（与 spec/sdk-enum.json 一致）。 */
+    val sdkId: Int
+
+    /**
+     * 是否必须在主线程初始化。
+     * 为 true 时宿主保证在主线程调用；为 false 时宿主可放到工作线程。
+     */
+    val requiresMainThread: Boolean
+
+    /**
+     * 执行初始化。
+     *
+     * @param context Android Context（由宿主提供，保证非空）
+     * @param timeoutMs 本次调用的超时预算（宿主据此中断）
+     * @throws Exception 初始化失败——宿主捕获、隔离、上报，不让游戏崩溃
+     */
+    fun init(context: Context, timeoutMs: Int)
+}
+```
+
+### 3.2 Swift / iOS
+
+```swift
+public protocol RoAdapter {
+    /// 适配器对应的 sdk_id（与 spec/sdk-enum.json 一致）。
+    var sdkId: Int { get }
+
+    /// 是否必须在主线程初始化。
+    var requiresMainThread: Bool { get }
+
+    /// 执行初始化。失败时抛出错误，由宿主捕获、隔离、上报。
+    func initialize(timeoutMs: Int) throws
+}
+```
+
+> **两端字段语义一致即可，物理形态不要求一致**——这与 Core ABI 的处理原则相同
+> （见 [`core-abi.md`](core-abi.md) §2）。
+
+---
+
+## 4. 生命周期
+
+```
+宿主执行层
+  │
+  ├─ 1. 从 plan.bin 装配出 RoPlan（entries 已按拓扑序）
+  │
+  ├─ 2. Core.ro_on_event(...) 产出动作序列（纯函数）
+  │
+  ├─ 3. 对每个 ACTION_INIT_SDK：
+  │      ├─ 查 adapter 工厂 → 拿到 RoAdapter 实例
+  │      ├─ 超时预算 = min(entry.timeout_ms, 剩余 init 预算)
+  │      ├─ 若 adapter.requiresMainThread → 切主线程；否则 → 工作线程
+  │      ├─ try { adapter.init(...) }
+  │      │    ├─ 成功 → executed_mask |= bit(sdk_id)，上报 ro.sdk.init.end(result=ok)
+  │      │    ├─ 超时 → 中断，上报 ro.sdk.init.end(result=timeout)
+  │      │    └─ 抛异常 → 捕获，上报 ro.sdk.init.end(result=exception)，该 SDK 本会话不再重试
+  │      └─ 无论成败 → 累加 init 预算；预算耗尽 → 上报 ro.budget.exceeded
+  │
+  └─ 4. ACTION_SKIP_SDK → 不调用适配器，只上报 ro.sdk.init.skipped(reason)
+```
+
+### 4.1 宿主必须保证的三件事
+
+| 事项 | 原因 |
+|---|---|
+| **异常必须被捕获** | 一个 SDK 崩了不能带崩游戏（T4.3） |
+| **必须设置超时并可中断** | 单 SDK 超时不能吃掉整个 init 预算（T4.1） |
+| **主线程切换由宿主做** | 适配器只声明需求，不自己切线程 |
+
+> **适配器不得自行调用别的 SDK**。适配器之间没有依赖关系——
+> SDK 之间的先后顺序由 `dependsOn` 表达，由 **RO 的 Core** 决定，不由适配器决定。
+
+---
+
+## 5. 门闩与适配器的边界（**不可越界**）
+
+这是本规范最重要的一节。
+
+| 谁做 | 做什么 |
+|---|---|
+| **RO Core** | 决定「这个 SDK 现在该不该初始化」——门闩、依赖、预算、trigger |
+| **RO 宿主** | 执行动作：切线程、超时、异常隔离、遥测 |
+| **适配器** | 只做「怎么初始化这个 SDK」——参数怎么填、调用哪个入口 |
+| **第三方 SDK** | 它自己的一切行为 |
+
+### 5.1 适配器**禁止**做的事
+
+1. ❌ **不得自行判断同意状态**。「用户没同意就不 init」是 RO 的职责，
+   适配器里再写一遍就出现了**第二个门闩**，而第二个门闩不会有统一的撤销/重试语义。
+2. ❌ **不得在 init 之外触发网络请求**。适配器只允许调 SDK 的 init 入口。
+   （例外：SDK 的 init 本身必然可能发网络请求——那是 SDK 的行为，不是适配器额外做的。）
+3. ❌ **不得读取系统时钟做业务判断**。
+4. ❌ **不得持有跨会话的可变状态**（除非是明确的崩溃计数，见 §6）。
+
+> **第 1 条是硬红线。** `ro-cli bypass-scan` 的白名单规则就是按这条划的：
+> **「经过 RO 门闩的 init 调用」才合规**；适配器内部自己再判一次同意 → 属于绕过。
+
+### 5.2 `ro-cli bypass-scan` 的白名单语义
+
+扫描器判定「合规」的条件：**该 init 调用发生在 RO 门闩保护的路径上**。
+具体到源码层：
+
+| 形态 | 判定 |
+|---|---|
+| 适配器内部直接调 SDK init（适配器源码里的 init 调用点） | ✅ 合规——适配器**就是**被门闩保护的那一层 |
+| 业务代码直接调 SDK init（`AppsFlyerLib.getInstance().init(...)` 在业务 `onCreate` 里） | ❌ **绕过** |
+| 注释里、字符串字面量里的 init 调用 | ✅ 不算（不是调用） |
+| 业务代码调了 `RoOrchestrator` / `ROOrchestrator` 的公开 API | ✅ 合规 |
+| 业务代码在**同意状态判定**（`isConsentGranted()` / `RoConsent.GRANTED` / `.granted`）之后调 init | ✅ 合规 |
+| 业务代码只在**拒绝方向**判定（`RoConsent.DENIED`）附近调 init | ❌ **绕过**——白名单只认放行方向 |
+| 附近只有**泛化**门闩词（`gate`） | ⚠️ **可疑**，需人工确认 |
+
+> **规则表的唯一真源是 [`gate-whitelist.json`](gate-whitelist.json)**（机器可读，
+> `bypass-scan` 直接消费）；行为解释与分层理由见
+> [`gate-semantics.md`](gate-semantics.md) §8。
+> 本表只是**摘要**——两者冲突时以 JSON 为准。
+
+> **扫描器是文本级的**（ADR-006：v1 没有字节码级能力）。
+> 它能发现「明显的直连 init」，但**证明不了「没有绕过」**——
+> 动态调用、反射、间接封装都能骗过文本扫描。这条边界必须写进客户交付物。
+
+---
+
+## 6. 崩溃与熔断
+
+| 概念 | 归属 | 说明 |
+|---|---|---|
+| 连续失败计数 | **宿主** | 宿主捕获异常后累加，**跨会话持久化** |
+| 熔断打开 | **宿主** | 达到阈值 → 后续事件中该 SDK 直接产出 `ACTION_SKIP_SDK(reason=circuit_open)` |
+| native crash 熔断 | **宿主 + 平台** | 下次启动读取上次的 crash 记录 → 禁用该 SDK |
+| **适配器** | 只负责抛异常 | **不自己计数、不自己熔断** |
+
+> **适配器不持有跨会话状态**——因为适配器实例的生命周期由宿主决定，
+> 让它存熔断计数会导致「换了宿主就丢状态」。熔断计数属于宿主的持久化层。
+
+---
+
+## 7. 注册与发现
+
+适配器通过**构建期生成**的注册表被宿主发现：
+
+```kotlin
+// ro-adapter-<sdk>-<platform> 内的自动注册（KSP/注解处理器或手写）
+class AppsFlyerAdapter : RoAdapter {
+    override val sdkId: Int = 0
+    override val requiresMainThread: Boolean = false
+    override fun init(context: Context, timeoutMs: Int) {
+        AppsFlyerLib.getInstance().init(
+            AppsFlyerConversionConfig(context, ...), null
+        )
+    }
+}
+```
+
+宿主侧的工厂（由构建期生成，**运行时零反射**）：
+
+```kotlin
+// runtime-generated: RoAdapterRegistry.kt
+object RoAdapterRegistry {
+    fun create(sdkId: Int, adapterId: Int): RoAdapter? = when (adapterId) {
+        0 -> AppsFlyerAdapter()   // ro-adapter-appsflyer-android
+        2 -> MaxAdapter()
+        4 -> OneSignalAdapter()
+        6 -> FirebaseAnalyticsAdapter()
+        else -> null
+    }
+}
+```
+
+> **零反射**是硬要求：反射会让「未使用的 SDK 是否真的不进包」变得不可验证，
+> 而且反射本身会引入类加载开销（直接吃掉 RO 的 8ms 冷启动预算）。
+
+**未注册的 `adapter_id`** → 宿主上报 `ro.sdk.init.end(result=exception, result_detail="adapter_not_found")`，
+**不崩溃**。
+
+---
+
+## 8. conformance 套件（`adapters/conformance/`）
+
+每个适配器必须通过同一套一致性测试。测试项：
+
+| # | 检查 | 通过标准 |
+|---|---|---|
+| C1 | `sdkId` 与 `adapter-enum.json` 一致 | 完全相等 |
+| C2 | `requiresMainThread` 声明 | 与该 SDK 的实际约束一致（**由人评审确认**） |
+| C3 | init 可抛异常 | 用一个必抛异常的假实现验证异常能穿出适配器 |
+| C4 | init 不自行判断同意状态 | **人工评审**：适配器源码里不得出现同意状态判断 |
+| C5 | init 不读系统时钟做业务判断 | 人工评审 + 静态扫描 |
+| C6 | init 内不调其它 SDK | 人工评审 |
+| C7 | 重复 init 安全 | 宿主保证只调一次；适配器重复调用不得崩溃 |
+
+> **C4/C5/C6 无法自动化**（它们是语义约束，不是行为约束）。
+> 自动化只能覆盖 C1/C2/C3/C7 ——这一点必须写在 conformance README 里，
+> 不能让人误以为「过了 conformance 就没有绕过风险」。
+
+---
+
+## 9. 新增一个适配器的流程
+
+主计划 T3.7 的验收标准是「新增一个适配器 ≤2 人天」。流程：
+
+1. 在 [`sdk-enum.json`](sdk-enum.json) 追加 SDK（**只增不改**，拿新 `sdk_id`）。
+2. 在 [`adapter-enum.json`](adapter-enum.json) 追加两个 adapter（android + ios），拿新 `adapter_id`。
+3. 复制 `adapters/adapter-sdk/` 模板 → 填 `init()` 实现。
+4. 写 conformance 测试。
+5. 在 `orchestrator.yaml` 里加一条 `sdks[]` 记录。
+6. `ro-cli validate` → `ro-cli build` → 真机验证。
+
+**预计耗时**：步骤 1–2 共 10 分钟，步骤 3–4 约 1.5 人天，步骤 5–6 约 0.5 人天。
+
+---
+
+## 10. 版本与兼容性
+
+| 变更 | 允许 | `adapter_interface_version` |
+|---|---|---|
+| 新增可选方法 | ✅（带默认实现） | minor |
+| 新增事件类型 | ✅ | minor |
+| 改变 `init()` 语义 | ❌ | —— |
+| 改变 `sdkId` 语义 | ❌ | —— |
+| 改变「适配器不得判断同意状态」这条约束 | ❌ | —— |
+
+`adapter_interface_version` 与 `core_abi_version` **相互独立**——
+新增一个 SDK 不需要改 Core ABI，但改 Core 调度语义不需要改适配器接口。

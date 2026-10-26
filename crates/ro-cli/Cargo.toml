@@ -1,0 +1,25 @@
+[package]
+name = "ro-cli"
+description = "Runtime Orchestrator CLI: init / validate / build / diff / apply / bypass-scan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ro-cli"
+path = "src/main.rs"
+
+[dependencies]
+ro-build = { workspace = true }
+ro-scan = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+anyhow = { workspace = true }
+sha2 = { workspace = true }
+# `upload` needs a real HTTP client (the protocol mandates HTTPS). ureq is
+# pure Rust and pulls no C dependencies, so the release binary stays static.
+ureq = { workspace = true }

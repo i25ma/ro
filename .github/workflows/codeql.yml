@@ -1,0 +1,40 @@
+# =============================================================================
+# CodeQL 静态分析（Rust）
+#
+# 可选项：保持最小 —— 只做编译型语言分析，不加额外 query。
+# 与 CI 主门禁独立运行，失败不影响 PR 合并策略（由分支保护规则决定）。
+# =============================================================================
+name: CodeQL
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # 每周一 03:27 UTC 跑一次
+    - cron: '27 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (rust)
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write   # 上传分析结果
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: 初始化 CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: rust
+      - name: 自动构建
+        uses: github/codeql-action/autobuild@v3
+      - name: 分析
+        uses: github/codeql-action/analyze@v3

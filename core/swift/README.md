@@ -1,0 +1,223 @@
+# RO —— Swift / iOS 端实现
+
+> RO（Runtime Orchestrator）是一个 **移动端 SDK 初始化编排器**：
+> 它把 AppsFlyer / MAX / OneSignal / Firebase Analytics 等 SDK 的初始化
+> **延后并排序**，以缩短冷启动时间。
+>
+> 本目录是 RO 的 **Swift 端**，与 Android 端（`ro/core/kotlin/`）共享
+> **同一份行为契约**（`ro/spec/core-abi.md` + `ro/golden/core/vectors.json`）。
+
+---
+
+## 1. 目录结构
+
+```
+core/swift/
+├── Package.swift              # SwiftPM 清单（零第三方依赖）
+├── README.md                  # 本文件
+├── PARITY.md                  # ★ Core 与 core-abi.md §5.1 的逐行对照（主要验证证据）
+├── Sources/
+│   ├── RoCore/                # ★ 纯函数调度器（零 I/O / 零线程 / 零时钟 / 零分配）
+│   │   ├── RoEnums.swift      #   冻结枚举（UInt32 raw value）
+│   │   ├── RoSdkEntry.swift   #   ABI 类型
+│   │   ├── RoPlan.swift       #   ABI 类型
+│   │   ├── RoState.swift      #   ABI 类型
+│   │   ├── RoAction.swift     #   ABI 类型
+│   │   └── RoCore.swift       #   ★ 唯一入口 onEvent + §5.1 算法本体
+│   ├── RoAdapter/             # 适配器协议（adapter-interface.md §3.2）+ 零反射注册表
+│   ├── RoTelemetry/           # 遥测子系统：事件 / 会话 / 双时钟 / 幂等键 / outbox / 传输
+│   ├── RoCoreHost/            # 宿主执行层：plan.bin 解码 / 调度 / 线程 / 超时 / 熔断 / 预算
+│   ├── RoGoldenSupport/       # golden runner 的可复用部分（JSON 解析 + 向量模型 + 输出格式）
+│   └── RoGoldenRunner/        # golden runner 可执行文件
+├── Tests/
+│   ├── RoCoreTests/           # 行为 + 纯净性扫描 + 冻结向量 + runner 格式
+│   ├── RoTelemetryTests/      # seq / 幂等 / 补报 / 丢弃策略 / off 模式 / variant_id / 字段闭集
+│   └── RoCoreHostTests/       # SHA-256 / plan.bin 解码 / 编排器 / 执行器
+└── tools/
+    ├── core_mirror.py         # Core 算法的 Python 镜像（本地无 Swift 工具链时的验证替身）
+    └── sha256_mirror.py       # SHA-256 的 Python 镜像（与 hashlib 对拍）
+```
+
+### 职责边界
+
+| 模块 | 干什么 | **不**干什么 |
+|---|---|---|
+| `RoCore` | 「这个 SDK 现在该不该初始化」——门闩、依赖、trigger | 不读文件、不发网络、不起线程、不读时钟、不打日志、不分配中间对象 |
+| `RoCoreHost` | 「怎么执行」——切线程、超时、异常隔离、熔断、预算、遥测转发 | **不**判断业务门闩（那是 Core 的事） |
+| `RoTelemetry` | 「报什么」——事件目录、会话、双时钟、幂等键、outbox、传输 | **不**上报任何业务语义事件；不做分桶 |
+| `RoAdapter` | 「怎么初始化某个 SDK」 | **不**自行判断同意状态；不持有跨会话状态 |
+
+---
+
+## 2. 构建与测试
+
+> ⚠️ **本机没有 Swift 工具链**（见 §6），以下命令 **必须** 在 CI（macOS runner）上执行。
+
+```bash
+cd core/swift
+
+# 构建
+swift build                     # 默认 debug
+swift build -c release
+
+# 跑全部测试
+swift test
+
+# 只跑 Core 的测试
+swift test --filter RoCoreTests
+
+# 生成 golden runner（CI 的 check-golden.sh 找的就是这个路径）
+swift build -c debug
+# → .build/debug/ro-golden-runner
+
+# 手动跑一次 golden runner
+.build/debug/ro-golden-runner \
+  --vectors ../../golden/core/vectors.json \
+  --out /tmp/swift.out
+
+# 与 Kotlin 端逐字节比对（仓库根目录）
+bash scripts/check-golden.sh
+```
+
+> **产物名必须是 `ro-golden-runner`**：`scripts/check-golden.sh` 找的是
+> `core/swift/.build/debug/ro-golden-runner`。target 名叫 `RoGoldenRunner`（源码目录名），
+> **产物名由 Package.swift 里的 `.executable(name: "ro-golden-runner", …)` 决定**。
+
+### golden runner 的参数
+
+| 参数 | 含义 |
+|---|---|
+| `--vectors <path>` | `golden/core/vectors.json` 的路径（建议绝对路径） |
+| `--out <path>` | 规范化输出的写入路径 |
+| `--latch-event` | **默认关闭**。打开后 runner 会代劳宿主把 `bit(event)` 置入 `triggered_mask`（契约 §3 步骤 2 的字面口径）——**它与冻结向量冲突**，仅用于复现该口径 |
+
+stdout **不输出任何东西**；规范化结果写进 `--out`；差异信息写 stderr；
+有 mismatch 时退出码为 `1`。
+
+---
+
+## 3. Core 的硬约束，以及它们 **怎么被强制**
+
+`core-abi.md` §1 规定 Core 必须是：纯函数、零 I/O、零线程、零分配、零时钟、
+不修改入参、绝不崩溃、幂等。
+
+| 约束 | 怎么做到 | 怎么 **被强制** |
+|---|---|---|
+| 零 I/O | `RoCore` **连 `import Foundation` 都没有** | `CorePurityScanTests.testCoreTargetContainsNoForbiddenAPIs` + `testCoreTargetImportsNothing`（扫描源码，去掉注释与字符串后匹配禁用符号） |
+| 零线程 | 没有任何调度器/队列/Task | 同上（`DispatchQueue` / `Task` / `async` / `Thread` / `NSLock` …） |
+| 零时钟 | `nowMs` 由调用方传入；Core 不读任何时钟 | 同上（`Date(` / `DispatchTime` / `CFAbsoluteTime` / `Timer` …） |
+| 零分配 | 输出写进 **调用方** 的 `inout [RoAction]`；无中间数组/字典/字符串 | 代码结构 + 源码扫描（`String(` / `Data(` / `malloc` …） |
+| 不修改入参 | `RoState` 是 **struct 值类型**，以值传入 → 函数拿到的是拷贝 | `testCoreDoesNotMutateState` |
+| 绝不崩溃 | 非法输入 → `false` + 空动作集；所有移位/加法都有守卫 | `testNilPlanReturnsFalseWithNoActions` / `testOutOfRangeSdkIdDoesNotTrap` / `testOutOfRangeTriggerDoesNotTrap`；源码扫描禁止强解包（`!` 只能作为 `!=` 出现）与 `fatalError`/`precondition`/`abort` |
+| 幂等 | `executed_mask` / `skipped_mask` 双闸门 | `testIdempotenceOnExecutedAndSkipped` |
+
+> 扫描是 **源码级** 的（去注释 + 去字符串），并有一条测试断言扫描 **不是空转**
+> （`testScanIsNotVacuous`）——防止注释里提一句某个符号就误报，也防止路径写错导致空过。
+
+---
+
+## 4. 关键设计决定
+
+### 4.1 `trigger` 是 **闩锁**，不是瞬时事件匹配
+
+宿主在调用 Core **之前** 把 `bit(event)` 置入 `state.triggeredMask`；
+Core 只读它。闩锁一旦置位就永久成立 ——
+「首帧之后 + 登录之后才初始化」这个主用例就靠它成立。
+
+### 4.2 一次调用内的依赖满足用 **局部掩码**
+
+本次遍历中已产出 `init` 的 SDK 视为已满足依赖，
+因此「同一个事件里 init 的被依赖方」不必等到下一个事件。
+
+### 4.3 熔断与预算在 **宿主**，不在 Core
+
+`core-abi.md` §5.4 明确：`login_pending(3)` / `budget(4)` / `circuit_open(5)` 与
+`ACTION_REPORT(3)` **不由 Core 产出**。Core 的输出只有两种：**初始化** 或 **跳过**。
+`RoCoreBehaviourTests.testCoreNeverProducesHostSideReasonsOrReportAction`
+用 3×3×4×2 = 72 种状态组合穷举断言这条。
+
+### 4.4 `plan.bin` 是 **紧凑 u32 流**，不是 C 结构体
+
+`PlanLoader` 用显式字节偏移 + 小端逐字段读，**绝不** `unsafeBitCast` 一个 C struct
+（`spec/plan-layout.md` §1 明令禁止）。解码 **严格**：任何结构性问题都 **抛错**，
+绝不部分加载。
+
+### 4.5 遥测的 **双时钟与 seq 只有一个归属**
+
+时钟与会话上下文属于 `RoTelemetry`，宿主执行层 **不得** 再实现一套（spec §4.1 / §4.4）。
+幂等键是 **确定性** 的 `hash(session_id ∥ sdk_id ∥ event_type ∥ seq)`，
+**绝不** 用随机 UUID（随机 id 会让重试去重失效）。
+
+### 4.6 遥测字段字典是 **闭集**，而且是 **类型层面** 的
+
+`RoTelemetryPayload.set` **只接受 `RoTelemetryField`**（31 个），
+因此「字典外字段」在类型层面就 **写不进去**，
+不需要运行期检查，也不会被绕过。
+
+---
+
+## 5. 跨端一致性
+
+| 事项 | 约定 |
+|---|---|
+| 行为契约 | `ro/golden/core/vectors.json`（26 向量 / 64 用例）——**Swift 必须逐条复现** |
+| runner 输出格式 | `ro/scripts/GOLDEN-RUNNER-CONTRACT.md` §4 |
+| `triggered_mask` 口径 | runner **原样使用** 向量里的值（**不**代劳置位）；`--latch-event` 可切到字面口径，但会与冻结向量冲突 **2 条** |
+| 空动作行 | 冒号后为空，**行尾不留空格**（契约示例里的尾随空格与规则文字矛盾，两端统一按 **规则文字**） |
+| `plan.entry_count` | **必须原样取自 JSON**，不能用 `entries.count` 代替（`v017_illegal_entry_count` 靠它判定非法） |
+
+详见 [`PARITY.md`](PARITY.md)。
+
+---
+
+## 6. ⚠️ 本机 **没有 Swift 工具链** —— 验证到哪一步了
+
+| 事实 | 影响 |
+|---|---|
+| Swift 6.4.1 的 Windows 安装只注册了 **SDK 扩展组件**；`swift.exe` / `swiftc.exe` **不在磁盘上**，也不在 `PATH` | **Swift 代码从未在本地编译或运行过。** 编译期错误（类型、语法、重载解析）**本地无法发现** |
+| 无 macOS / Xcode / iOS SDK | `swift test`（XCTest）也跑不了 |
+| 本机只有 **JDK 8**（Kotlin 端要 JDK 17） | Kotlin golden runner **无法本地跑**，跨端逐字节比对只能由 CI 做 |
+| 本机有 **Python 3.14** | 可以做 **算法级** 的验证（见下） |
+
+### 已经实际跑过的验证
+
+| 验证 | 手段 | 结果 |
+|---|---|---|
+| 算法正确性 | `tools/core_mirror.py`（把 `RoCore.swift` 逐行复刻成 Python）跑全部 64 条冻结用例 | ✅ 64/64 吻合 |
+| runner 输出格式 | 同一镜像生成 `.out`，逐行校验格式与契约示例 | ✅ 吻合（空动作行无尾随空格） |
+| SHA-256 | `tools/sha256_mirror.py` 与 `hashlib` 对拍 | ✅ 8/8 一致 |
+| 源码结构 | 34 个 `.swift` 文件的括号配平、占位符扫描 | ✅ 无问题 |
+
+### CI 必须闭合的缺口
+
+1. `swift build` —— 证明 **能编译**（本机无法验证的一环）。
+2. `swift test` —— 证明单测全绿，其中包含：
+   - `CorePurityScanTests`：Core 的零 I/O / 零线程 / 零时钟 / 无强解包；
+   - `GoldenVectorsTests`：64 条冻结用例逐条复现 + runner 格式；
+   - `RoTelemetryTests`：seq 连续、幂等、补报、丢弃策略、off 模式、variant_id、字段闭集；
+   - `RoCoreHostTests`：SHA-256、plan.bin 严格解码、编排器、执行器。
+3. `scripts/check-golden.sh` —— Swift 与 Kotlin 的 runner 输出 **逐字节相同**。
+
+---
+
+## 7. 本目录 **没有** 做的事（明确清单）
+
+| 没做 | 原因 / 去处 |
+|---|---|
+| **没有** Swift 适配器实现（AppsFlyer / MAX / OneSignal / Firebase 的 iOS adapter） | 适配器是 **独立 artifact**（`ro/adapters/adapters/ro-adapter-*-ios/`），由 **别的 agent** 按 `spec/adapter-interface.md` 写；本目录只提供 **协议** 与 **零反射注册表** |
+| **没有** 打包成 XCFramework / CocoaPods / SPM 发行物 | 发行流程在 `ro/.github/workflows/release.yml` 与主计划里；本目录只出源码包 |
+| **没有** Unity / Cocos 的 C++ 胶水层 | `ro/core/bindings/` 由别的 agent 负责 |
+| **没有** gzip 压缩的 HTTP 传输 | spec §6.3 写的是「批量 POST + gzip」；gzip 需要压缩算法，而本仓要求 **零第三方依赖**。`RoTelemetryTransport` 是 **可插拔** 的，客户可自行实现带 gzip 的传输 |
+| **没有** plan.bin 的 **生成**（构建侧） | 构建侧在 Rust（`ro/crates/ro-build`）；本目录只 **解码** |
+| **没有** YAML 解析器 | plan 是 **二进制**；YAML 由构建侧消化（`PlanLoader` 里没有任何 YAML/JSON 解析） |
+| **没有** 业务语义事件上报 | spec §1.1 的所有权条款：RO 只报 `ro.*` 命名空间 |
+| **没有** 实验分桶 | spec §8.1：分桶是客户的事，RO 只消费结果（`setVariantProvider`） |
+| **没有** `plan_id`（uuidv5）的 **校验** | `spec/plan-layout.md` §2.1 的端上加载规则只要求校验 magic / format_version / core_abi_version / static_hash。`plan_id` 被 **读出并透出**，但没有重算比对（那需要 SHA-1） |
+| **没有** `.windows` 平台声明 | CI 的 Swift job 跑在 macOS；声明用不到的平台只会给老版本 SwiftPM 增加 manifest 解析风险。需要时加一行即可（代码只用 Foundation / Dispatch，Windows 上都可用） |
+| **没有** `ro-cloud/` 的任何引用 | 公开仓与私有仓严格隔离 |
+
+---
+
+## 8. 许可
+
+本目录属于 RO 公开仓，遵循 **Apache-2.0**（见仓库根目录的 `LICENSE` / `NOTICE`）。

@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    不依赖 Unity 的测试工程。
+
+    目的：`Runtime/Core/` 是 **纯程序集**（`noEngineReferences: true`），
+    不引用 `UnityEngine`。因此宿主执行层的逻辑（trigger 闩锁、掩码维护、
+    门闩回升、派发）可以在 **没有 Unity 的机器上** 用 `dotnet test` 直接跑。
+
+    做法：把 Unity 侧的那几个测试文件 **链接** 进来（不是复制），
+    所以两边跑的是 **同一份** 断言。
+
+    跑法：
+        cd core/bindings/unity/Tests/Standalone
+        dotnet test
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RootNamespace>RoUnity.Standalone</RootNamespace>
+    <AssemblyName>RoUnity.Standalone.Tests</AssemblyName>
+    <!-- Unity 侧的测试文件里没有用到 NUnit 的并行特性，保持串行。 -->
+    <NUnit.NumberOfTestWorkers>1</NUnit.NumberOfTestWorkers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 纯逻辑程序集（不依赖 UnityEngine）。 -->
+    <Compile Include="../../Core/**/*.cs" />
+    <!-- 与 Unity 侧共享的同一份测试与替身。 -->
+    <Compile Include="../FakeCoreBridge.cs" />
+    <Compile Include="../RoOrchestratorTests.cs" />
+    <Compile Include="../RoPlanHeaderTests.cs" />
+    <Compile Include="../RoIdleWatcherTests.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+
+</Project>

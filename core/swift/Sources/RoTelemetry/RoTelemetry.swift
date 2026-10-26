@@ -1,0 +1,454 @@
+import Foundation
+
+/// RO 遥测子系统（`spec/telemetry-spec.md`）。
+///
+/// ## 职责边界
+///
+/// - **会话上下文**（`session_id` + 全局 `seq`）与 **双时钟** 的唯一归属在这里
+///   （spec §4.1 / §4.4）——宿主执行层 **不得** 再实现一套；
+/// - 事件目录是 **封闭的 8 个**（spec §2），字段字典是 **封闭的 31 个**（spec §3）；
+/// - 幂等键是 **确定性** 的（spec §5 L2）：`hash(session_id ∥ sdk_id ∥ event_type ∥ seq)`，
+///   **绝不** 用随机 UUID；
+/// - 发送顺序恒为 **先落盘 → 满足条件才发 → 收到确认才清**（spec §6.2），
+///   下次启动先补报未发事件，**携带原 `session_id` 与原 `seq`**。
+///
+/// ## 分级
+///
+/// | 级别 | 事件 | 发送时机 |
+/// |---|---|---|
+/// | P0 | `ro.sdk.circuit.open` | **立即**，**永不丢弃** |
+/// | P1 | `ro.sdk.init.*` | 攒够 5 条 或 10 秒 |
+/// | P2 | 会话级事件 | 会话末 flush |
+public final class RoTelemetry {
+
+    // MARK: - 规则常量
+
+    /// P1 的攒批条数（spec §6.1）。
+    public static let p1BatchSize = 5
+
+    /// P1 的最长攒批时间（毫秒，spec §6.1）。
+    public static let p1MaxDelayMs: UInt64 = 10_000
+
+    /// outbox 的字节上限（环形缓冲，spec §6.2 建议 4KB）。
+    public static let defaultOutboxByteBudget = 4096
+
+    // MARK: - 依赖
+
+    private let clock: RoClock
+    private let store: RoTelemetryStore
+    private let transport: RoTelemetryTransport
+    private let session: SessionContext
+    private let outboxByteBudget: Int
+
+    // MARK: - 状态
+
+    private let lock = NSLock()
+
+    /// 待发送（尚未确认）的事件信封。
+    private var pending: [RoTelemetryEnvelope] = []
+
+    /// 当前 P1 批次里的条数。
+    private var p1Count = 0
+
+    /// 当前 P1 批次的第一条事件的时间（用于 10 秒规则）。
+    private var p1FirstAtMs: UInt64?
+
+    /// 被丢弃的事件数。
+    ///
+    /// > ⚠️ `dropped_count` 是 spec v1.1 的 **已知缺口**：它出现在 §6.4 的行为描述里，
+    /// > 但 **不在** §3 的 31 字段字典中，因此端上 **不得** 上报该字段。
+    /// > 规范升版前，这里只做内部计数，**绝不** 写进 payload。
+    private var droppedCount: UInt32 = 0
+
+    /// 客户注入的实验变体提供器（只读、可选、惰性调用、**不缓存**）。
+    private var variantProvider: (() -> String?)?
+
+    /// 累计被丢弃的事件数（**仅供调试**，不会出现在任何 payload 里）。
+    public var droppedEventCount: UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+        return droppedCount
+    }
+
+    // MARK: - 构造
+
+    /// - Parameters:
+    ///   - clock: 双时钟（**唯一归属**）。
+    ///   - store: 持久化 outbox 后端。
+    ///   - transport: 传输层。
+    ///   - session: 会话上下文（缺省新建一个）。
+    ///   - outboxByteBudget: outbox 字节上限。
+    public init(
+        clock: RoClock,
+        store: RoTelemetryStore,
+        transport: RoTelemetryTransport,
+        session: SessionContext = SessionContext(),
+        outboxByteBudget: Int = RoTelemetry.defaultOutboxByteBudget
+    ) {
+        self.clock = clock
+        self.store = store
+        self.transport = transport
+        self.session = session
+        self.outboxByteBudget = outboxByteBudget
+
+        // 下次启动先补报未发事件（携带原 session_id 与原 seq）。
+        // off 模式下什么都不做 —— **零副作用**。
+        if transport.mode != .off {
+            replayUnsent()
+        }
+    }
+
+    // MARK: - 开关
+
+    /// 遥测是否启用（`off` 模式下 **SDK 功能完全不受影响**）。
+    public var isEnabled: Bool { transport.mode != .off }
+
+    /// 注入实验变体提供器（spec §8.2）。
+    ///
+    /// - 回调 **只读、可选、惰性调用**；
+    /// - 未设置或返回 `nil` → **不** 上报 `variant_id`（**不是**上报空串）；
+    /// - RO **不做分桶**，也 **不缓存** 分桶结果——每次需要时问客户。
+    public func setVariantProvider(_ provider: @escaping () -> String?) {
+        lock.lock()
+        variantProvider = provider
+        lock.unlock()
+    }
+
+    /// 当前会话上下文。
+    public var sessionContext: SessionContext { session }
+
+    // MARK: - 事件发射
+
+    /// `ro.session.start`（会话上下文建立后）。
+    public func emitSessionStart(
+        platform: String,
+        appVersion: String,
+        coldStart: Bool,
+        deviceClass: String?
+    ) {
+        var payload = basePayload(for: .sessionStart)
+        payload.set(.platform, platform)
+        payload.set(.appVersion, appVersion)
+        payload.set(.coldStart, coldStart)
+        if let deviceClass = deviceClass {
+            payload.set(.deviceClass, deviceClass)
+        }
+        emit(.sessionStart, sdkId: RoEventId.noSdkId, payload: payload)
+    }
+
+    /// `ro.sdk.init.begin`（调用 SDK init **之前**）。
+    public func emitSdkInitBegin(
+        sdkId: UInt32,
+        trigger: UInt32,
+        priority: UInt32,
+        requiresConsent: Bool,
+        attempt: UInt32 = 1
+    ) {
+        var payload = basePayload(for: .sdkInitBegin)
+        payload.set(.sdkId, sdkId)
+        payload.set(.trigger, trigger)
+        payload.set(.priority, priority)
+        payload.set(.requiresConsent, requiresConsent)
+        payload.set(.attempt, attempt)
+        emit(.sdkInitBegin, sdkId: sdkId, payload: payload)
+    }
+
+    /// `ro.sdk.init.end`（SDK init **返回后**）。
+    public func emitSdkInitEnd(
+        sdkId: UInt32,
+        durationMs: UInt32,
+        result: String,
+        resultDetail: String?
+    ) {
+        var payload = basePayload(for: .sdkInitEnd)
+        payload.set(.sdkId, sdkId)
+        payload.set(.durationMs, UInt64(durationMs))
+        payload.set(.result, result)
+        if let resultDetail = resultDetail {
+            payload.set(.resultDetail, resultDetail)
+        }
+        emit(.sdkInitEnd, sdkId: sdkId, payload: payload)
+    }
+
+    /// `ro.sdk.init.skipped`（决定不初始化）。
+    public func emitSdkInitSkipped(
+        sdkId: UInt32,
+        reason: UInt32,
+        consentState: String?
+    ) {
+        var payload = basePayload(for: .sdkInitSkipped)
+        payload.set(.sdkId, sdkId)
+        payload.set(.reason, reason)
+        if let consentState = consentState {
+            payload.set(.consentState, consentState)
+        }
+        emit(.sdkInitSkipped, sdkId: sdkId, payload: payload)
+    }
+
+    /// `ro.sdk.circuit.open`（熔断打开）。
+    public func emitCircuitOpen(
+        sdkId: UInt32,
+        consecutiveFailures: UInt32,
+        faultDomain: String,
+        stackDigest: String?
+    ) {
+        var payload = basePayload(for: .sdkCircuitOpen)
+        payload.set(.sdkId, sdkId)
+        payload.set(.consecutiveFailures, UInt64(consecutiveFailures))
+        payload.set(.faultDomain, faultDomain)
+        if let stackDigest = stackDigest {
+            payload.set(.stackDigest, stackDigest)
+        }
+        emit(.sdkCircuitOpen, sdkId: sdkId, payload: payload)
+    }
+
+    /// `ro.consent.state`（同意状态变更）。
+    public func emitConsentState(state: String, source: String, reason: String?) {
+        var payload = basePayload(for: .consentState)
+        payload.set(.state, state)
+        payload.set(.source, source)
+        if let reason = reason {
+            payload.set(.reason, reason)
+        }
+        emit(.consentState, sdkId: RoEventId.noSdkId, payload: payload)
+    }
+
+    /// `ro.budget.exceeded`（预算超限）。
+    public func emitBudgetExceeded(budgetKind: String, actual: UInt32, limit: UInt32, sdkId: UInt32?) {
+        var payload = basePayload(for: .budgetExceeded)
+        payload.set(.budgetKind, budgetKind)
+        payload.set(.actual, UInt64(actual))
+        payload.set(.limit, UInt64(limit))
+        if let sdkId = sdkId {
+            payload.set(.sdkId, sdkId)
+        }
+        emit(.budgetExceeded, sdkId: sdkId ?? RoEventId.noSdkId, payload: payload)
+    }
+
+    /// `ro.session.end`（会话上下文销毁前）。
+    public func emitSessionEnd(
+        totalInitMs: UInt32,
+        sdkCount: UInt32,
+        deferredCount: UInt32,
+        partial: Bool
+    ) {
+        var payload = basePayload(for: .sessionEnd)
+        payload.set(.totalInitMs, UInt64(totalInitMs))
+        payload.set(.sdkCount, UInt64(sdkCount))
+        payload.set(.deferredCount, UInt64(deferredCount))
+        payload.set(.partial, partial)
+        emit(.sessionEnd, sdkId: RoEventId.noSdkId, payload: payload)
+    }
+
+    // MARK: - 发送
+
+    /// 发送待发事件。
+    ///
+    /// - Parameter force: `true` = 连 P2 一起发（会话末）；`false` = 只发 P0 / P1。
+    public func flush(force: Bool = false) {
+        lock.lock()
+        let selected = pending.filter { envelope in
+            force || envelope.record.tier <= RoTelemetryTier.p1.rawValue
+        }
+        let selectedIds = Set(selected.map { $0.eventId })
+        pending.removeAll { selectedIds.contains($0.eventId) }
+        // P1 批次已经发出 → 计数器归零，下一批重新从 0 数
+        // （否则每来一条 P1 就会立刻触发一次 flush）。
+        if selected.contains(where: { $0.record.tier == RoTelemetryTier.p1.rawValue }) {
+            p1Count = 0
+            p1FirstAtMs = nil
+        }
+        if force {
+            p1Count = 0
+            p1FirstAtMs = nil
+        }
+        lock.unlock()
+
+        guard !selected.isEmpty else { return }
+        transport.send(selected) { [weak self] acknowledged in
+            self?.handleAck(selected, acknowledged: acknowledged)
+        }
+    }
+
+    /// 心跳：由宿主周期调用，检查 P1 的 **10 秒** 规则（spec §6.1）。
+    public func tick() {
+        lock.lock()
+        let deadlineReached: Bool
+        if let firstAt = p1FirstAtMs {
+            deadlineReached = clock.monotonicMs >= firstAt && (clock.monotonicMs - firstAt) >= RoTelemetry.p1MaxDelayMs
+        } else {
+            deadlineReached = false
+        }
+        lock.unlock()
+
+        if deadlineReached {
+            flush(force: false)
+        }
+    }
+
+    /// 会话结束：上报 `ro.session.end` 并把 P2 一起冲掉。
+    public func endSession(
+        totalInitMs: UInt32,
+        sdkCount: UInt32,
+        deferredCount: UInt32,
+        partial: Bool
+    ) {
+        emitSessionEnd(
+            totalInitMs: totalInitMs,
+            sdkCount: sdkCount,
+            deferredCount: deferredCount,
+            partial: partial
+        )
+        flush(force: true)
+    }
+
+    // MARK: - 内部
+
+    /// 构造带公共字段（session_id / 双时钟）的 payload。
+    ///
+    /// > `seq` **不在这里分配**——它必须在 `off` 短路之后才分配，
+    /// > 否则 `off` 模式也会消耗序号（spec §6.3 要求 off 模式零副作用）。
+    private func basePayload(for type: RoTelemetryEventType) -> RoTelemetryPayload {
+        var payload = RoTelemetryPayload()
+        payload.set(.sessionId, session.sessionId)
+        payload.set(.tMono, clock.monotonicMs)
+        payload.set(.tWall, clock.wallMs)
+        return payload
+    }
+
+    /// 发射一条事件：落盘 → 入队 → 按分级决定何时发。
+    private func emit(_ type: RoTelemetryEventType, sdkId: UInt32, payload: RoTelemetryPayload) {
+        // off 模式：**零副作用**——不分配 seq、不落盘、不发送。
+        guard transport.mode != .off else { return }
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        var finalPayload = payload
+        // `seq` 在这里分配：会话内 **严格连续**，从 0 开始（spec §4.2）。
+        let seq = session.allocateSeq()
+        finalPayload.set(.seq, UInt64(seq))
+        // `variant_id` 只在 **提供器返回非 nil** 时出现；否则 **字段缺席**（不是空串）。
+        if type.supportsVariantId, let provider = variantProvider, let variant = provider() {
+            finalPayload.set(.variantId, variant)
+        }
+
+        let eventId = RoEventId.make(
+            sessionId: session.sessionId,
+            sdkId: sdkId,
+            eventType: type,
+            seq: seq
+        )
+
+        let record = RoTelemetryRecord(
+            eventId: eventId,
+            sessionId: session.sessionId,
+            seq: seq,
+            eventType: type.rawValue,
+            tier: type.tier.rawValue,
+            fields: finalPayload.fields
+        )
+
+        // ① 落盘（**先落盘**，spec §6.2）。
+        guard makeRoom(for: record) else {
+            // 缓冲满且无法腾挪 → 丢弃这条（**P0 永不丢**，见 makeRoom）。
+            droppedCount &+= 1
+            return
+        }
+        try? store.append(record)
+
+        let envelope = RoTelemetryEnvelope(eventId: eventId, record: record)
+        pending.append(envelope)
+
+        switch type.tier {
+        case .p0:
+            // ② P0 立即发送。
+            lock.unlock()
+            transport.send([envelope]) { [weak self] acknowledged in
+                self?.handleAck([envelope], acknowledged: acknowledged)
+            }
+            lock.lock()
+        case .p1:
+            p1Count += 1
+            if p1FirstAtMs == nil {
+                p1FirstAtMs = clock.monotonicMs
+            }
+            if p1Count >= RoTelemetry.p1BatchSize {
+                lock.unlock()
+                flush(force: false)
+                lock.lock()
+            }
+        case .p2:
+            break
+        }
+    }
+
+    /// 腾出空间：缓冲满时 **先丢 P2，再丢 P1，P0 永不丢**（spec §6.4）。
+    ///
+    /// - Returns: 这条记录是否可以落盘（P0 永远返回 `true`）。
+    private func makeRoom(for record: RoTelemetryRecord) -> Bool {
+        let incoming = estimateSize(record)
+        var total = (try? store.totalBytes()) ?? 0
+        guard total + incoming > outboxByteBudget else { return true }
+
+        let victims = (try? store.all()) ?? []
+        // 先丢 P2（最旧优先），再丢 P1（最旧优先）。**P0 永不被丢**。
+        for tier in [RoTelemetryTier.p2.rawValue, RoTelemetryTier.p1.rawValue] {
+            for victim in victims where victim.tier == tier {
+                if total + incoming <= outboxByteBudget { break }
+                try? store.remove(eventIds: [victim.eventId])
+                pending.removeAll { $0.eventId == victim.eventId }
+                // 用 max 夹住：估算口径不同可能导致减成负数（负数不会让 Int 溢出，但语义要清楚）。
+                total = max(0, total - estimateSize(victim))
+                droppedCount &+= 1
+            }
+            if total + incoming <= outboxByteBudget { break }
+        }
+
+        if total + incoming <= outboxByteBudget { return true }
+        // 只剩 P0 了：P0 **永不丢**（允许缓冲短暂超限），
+        // 而 P1 / P2 在缓冲满时被丢弃。
+        return record.tier == RoTelemetryTier.p0.rawValue
+    }
+
+    /// 记录大小的粗略估算（用于环形缓冲的容量判断）。
+    private func estimateSize(_ record: RoTelemetryRecord) -> Int {
+        var total = record.eventId.utf8.count + record.sessionId.utf8.count
+        total += record.eventType.utf8.count + 24
+        for (key, value) in record.fields {
+            total += key.utf8.count + 8
+            if case .string(let text) = value {
+                total += text.utf8.count
+            }
+        }
+        return total
+    }
+
+    /// 收到确认：清掉 outbox 里对应的记录；失败则放回 pending 等下次重试
+    /// （**重试用的是同一个 `event_id`**，spec §5.1）。
+    private func handleAck(_ batch: [RoTelemetryEnvelope], acknowledged: Bool) {
+        if acknowledged {
+            try? store.remove(eventIds: batch.map { $0.eventId })
+            lock.lock()
+            let acked = Set(batch.map { $0.eventId })
+            pending.removeAll { acked.contains($0.eventId) }
+            lock.unlock()
+        } else {
+            lock.lock()
+            pending.insert(contentsOf: batch, at: 0)
+            lock.unlock()
+        }
+    }
+
+    /// 补报：把 outbox 里已落盘但未确认的记录重新放进待发队列
+    /// （**携带原 `session_id` 与原 `seq`**，spec §6.2）。
+    private func replayUnsent() {
+        let records = (try? store.all()) ?? []
+        guard !records.isEmpty else { return }
+        lock.lock()
+        for record in records {
+            pending.append(RoTelemetryEnvelope(eventId: record.eventId, record: record))
+        }
+        lock.unlock()
+    }
+}

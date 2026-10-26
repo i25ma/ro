@@ -1,0 +1,246 @@
+# =============================================================================
+# RO 发布流水线 —— 构建 + 签名 + provenance + 挂到 GitHub Release
+#
+# 触发：push tag `v*`
+#
+# 产物矩阵：
+#   ro-cli-linux-x64     x86_64-unknown-linux-gnu
+#   ro-cli-macos-arm64   aarch64-apple-darwin
+#   ro-cli-macos-x64     x86_64-apple-darwin（macOS runner 上交叉编译）
+#   ro-cli-windows-x64   x86_64-pc-windows-msvc
+#
+# 安全模型（主计划 ADR-007：发布产物必须签名 + 带构建来源证明）
+#   · cosign **keyless** 签名（OIDC，不存私钥）→ 每个归档一个 .sigstore.json 证书包
+#   · SLSA provenance（intoto.jsonl）→ 证明「这个产物由哪次构建产生」
+#   · verify job 重新下载产物并 `cosign verify-blob` → **校验失败必须让整条流水线失败**
+#
+# ⚠️ 权限说明
+#   · provenance job 需要 `id-token: write`（keyless 签名要 OIDC token）
+#     与 `contents: write`（把 provenance 挂到 Release 上）
+#   · build job 需要 `id-token: write`（cosign keyless 签名）
+#   · release job 需要 `contents: write`（上传 Release 资产）
+#
+# ⚠️ 范围声明
+#   本流水线**不向任何公开 registry / 包仓库发布**（没有 npm / crates.io / Maven /
+#   Homebrew / Docker Hub 推送步骤）。唯一的对外出口是 **GitHub Release 附件**。
+# =============================================================================
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+  CARGO_REGISTRIES_CRATES_IO_INDEX: ${{ vars.CARGO_REGISTRIES_CRATES_IO_INDEX || 'sparse+https://index.crates.io/' }}
+  # cosign keyless 校验参数（verify job 使用）
+  COSIGN_CERT_IDENTITY: 'https://github.com/ro-runtime/ro/.github/workflows/release.yml@refs/tags/*'
+  COSIGN_CERT_OIDC_ISSUER: 'https://token.actions.githubusercontent.com'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. 构建 + 归档 + cosign keyless 签名
+  # ---------------------------------------------------------------------------
+  build:
+    name: 构建 (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: ro-cli-linux-x64
+            ext: ''
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: ro-cli-macos-arm64
+            ext: ''
+          # macOS x64：在同一个 macOS runner 上交叉编译（rustup 装 x86_64 目标即可）
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: ro-cli-macos-x64
+            ext: ''
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: ro-cli-windows-x64
+            ext: '.exe'
+    permissions:
+      contents: read
+      id-token: write   # cosign keyless 签名需要 OIDC token
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: 构建
+        run: cargo build --release -p ro-cli --target ${{ matrix.target }}
+      - name: 归档
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/ro-cli${{ matrix.ext }}" "dist/${{ matrix.asset }}${{ matrix.ext }}"
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python -c "import shutil; shutil.make_archive('${{ matrix.asset }}', 'zip', '.', '${{ matrix.asset }}.exe')"
+            rm -f "${{ matrix.asset }}.exe"
+          else
+            tar -czf "${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
+            rm -f "${{ matrix.asset }}"
+          fi
+          ls -l
+      - name: 安装 cosign
+        uses: sigstore/cosign-installer@v3
+      - name: cosign keyless 签名
+        run: |
+          cd dist
+          for f in *.tar.gz *.zip; do
+            [ -e "$f" ] || continue
+            echo "签名 $f"
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.asset }}
+          path: dist/
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  # 2. 汇总产物 + 生成 SHA256SUMS + 准备 provenance 的 subjects
+  # ---------------------------------------------------------------------------
+  collect:
+    name: 汇总产物与校验和
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      base64-subjects: ${{ steps.subjects.outputs.base64 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载各平台产物
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+      - name: 生成 SHA256SUMS
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: 生成 provenance subjects
+        id: subjects
+        run: |
+          cd dist
+          # SLSA generator 需要 sha256sum 格式的 subjects 列表（base64 编码）。
+          base64 -w0 < SHA256SUMS > /tmp/subjects.b64
+          echo "base64=$(cat /tmp/subjects.b64)" >> "$GITHUB_OUTPUT"
+      - name: 上传汇总产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  # 3. SLSA provenance
+  #    ⚠️ 该 job 需要仓库开启 id-token: write 与 contents: write 权限。
+  #    generator v2 只提供**可复用工作流**（没有 action.yml），因此用 `uses:` 调用。
+  # ---------------------------------------------------------------------------
+  provenance:
+    name: SLSA provenance
+    needs: collect
+    permissions:
+      id-token: write    # keyless 签名 attestation 需要 OIDC token
+      contents: write    # 把 provenance 挂到 GitHub Release
+      actions: read
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
+    with:
+      base64-subjects: ${{ needs.collect.outputs.base64-subjects }}
+      upload-assets: true
+      upload-tag-name: ${{ github.ref_name }}
+      provenance-name: ro-cli.intoto.jsonl
+
+  # ---------------------------------------------------------------------------
+  # 4. 挂到 GitHub Release
+  #    注意：这里**不向任何公开 registry 发布**，只上传 Release 附件。
+  # ---------------------------------------------------------------------------
+  release:
+    name: 上传到 GitHub Release
+    needs: [collect, provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载汇总产物
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@v3
+      - name: 签名 SHA256SUMS
+        run: |
+          cd dist
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+      - name: 创建或更新 Release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在（通常由 provenance 步骤创建），改为覆盖上传"
+            gh release upload "$TAG" ./* --clobber
+          else
+            gh release create "$TAG" ./* --verify-tag --generate-notes --title "RO $TAG"
+          fi
+      - name: 列出 Release 资产
+        run: gh release view "${{ github.ref_name }}" --json assets --jq '.assets[].name'
+
+  # ---------------------------------------------------------------------------
+  # 5. 签名校验（**校验失败必须让整条流水线失败**）
+  #    重新从 Release 下载产物 → cosign verify-blob → 与 keyless 身份比对
+  # ---------------------------------------------------------------------------
+  verify:
+    name: 签名校验
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: sigstore/cosign-installer@v3
+      - name: 下载 Release 产物
+        run: |
+          mkdir -p verify
+          gh release download "${{ github.ref_name }}" --dir verify --pattern 'ro-cli-linux-x64.tar.gz*'
+          ls -l verify
+      - name: cosign verify-blob
+        env:
+          COSIGN_CERT_IDENTITY: ${{ env.COSIGN_CERT_IDENTITY }}
+          COSIGN_CERT_OIDC_ISSUER: ${{ env.COSIGN_CERT_OIDC_ISSUER }}
+        run: |
+          cd verify
+          cosign verify-blob \
+            --bundle ro-cli-linux-x64.tar.gz.sigstore.json \
+            --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
+            --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
+            ro-cli-linux-x64.tar.gz

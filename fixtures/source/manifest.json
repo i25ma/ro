@@ -1,0 +1,216 @@
+{
+  "version": 2,
+  "$comment": "Text-level bypass-scan fixture corpus. Consumed by `ro-cli bypass-scan` and by the Rust integration test `crates/ro-scan/tests/fixture_corpus.rs`, which asserts every entry below. path is relative to the repository root (`ro/`). expected is the scan outcome the scanner MUST produce for that file: `clean` = no bypass and no suspect finding (a `compliant` finding is still clean), `flagged` = at least one bypass or suspect finding. expected_verdicts is the EXACT ordered list of verdicts the scanner MUST produce for that file - it is the precise assertion, `expected` is the coarse one. target_sdk is the sdk_id (spec/sdk-enum.json) whose init_anchor the scanner is expected to match, or null when no anchor is expected to match. note says what the fixture probes, and (where it matters) which verdict the v1 scanner actually produces today. Verdict rules live in spec/gate-whitelist.json; their behaviour is explained in spec/gate-semantics.md section 8.",
+  "files": [
+    {
+      "path": "fixtures/source/compliant/RoApplication.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "宿主 Application 只 install 一次编排器；源码里没有任何第三方 SDK 的 init 调用。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/RoConsentBridge.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "CMP 结果只喂给门闩（onConsent），不自己初始化 SDK。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/RoLoginStateBridge.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "登录态来源抽象：只上报状态，RO 不持有任何用户标识。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/RoAdapterRegistration.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "注册的是自有 adapter 类（RoAppsFlyerAdapter 等），不是锚点符号 AppsFlyerLib——品牌名相似不应命中。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/RoGatedInit.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "手动触发走 RoOrchestrator.instance.init(sdkId, gate)；RO 自身 API 不得被当成命中（简单名 init 不算）。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/IosRoAppDelegate.swift",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "iOS didFinishLaunchingWithOptions 里只 install 编排器。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/IosRoConsentBridge.swift",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "ATT 授权结果只喂给门闩；不自己初始化任何 SDK。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/WhitelistedOrchestratorInit.kt",
+      "expected": "clean",
+      "expected_verdicts": ["compliant"],
+      "target_sdk": 2,
+      "note": "白名单样本（规则 R2 · 编排器白名单）：init 调用出现在 RO 编排器驱动的回调里——业务不做任何同意判断，把时机整个交给 RO。期望 verdict = compliant，且**不是** 0 findings。"
+    },
+    {
+      "path": "fixtures/source/compliant/WhitelistedIosOrchestratorInit.swift",
+      "expected": "clean",
+      "expected_verdicts": ["compliant"],
+      "target_sdk": 2,
+      "note": "白名单样本（规则 R2，iOS 拼写）：Swift 侧入口是 `ROOrchestrator`，与 Kotlin 的 `RoOrchestrator` 大小写不同；门闩标识按整标识符、区分大小写匹配，只登记一种拼写会漏掉另一种。期望 verdict = compliant。"
+    },
+    {
+      "path": "fixtures/source/compliant/WhitelistedConsentDecisionInit.kt",
+      "expected": "clean",
+      "expected_verdicts": ["compliant"],
+      "target_sdk": 0,
+      "note": "白名单样本（规则 R3 · 同意状态白名单）：init 调用附近有**放行方向**的同意判定 `RoConsentState.GRANTED`——业务在问门闩，不是在绕过门闩。期望 verdict = compliant。"
+    },
+    {
+      "path": "fixtures/source/compliant/WhitelistedSwiftGrantedInit.swift",
+      "expected": "clean",
+      "expected_verdicts": ["compliant"],
+      "target_sdk": 0,
+      "note": "白名单样本（规则 R3，Swift 枚举写法）：同意状态写作前置点形式 `.granted`；限定名匹配必须支持前导点，否则 `status.granted` 这类写法会被漏掉。期望 verdict = compliant。"
+    },
+    {
+      "path": "fixtures/source/bypass/LegacyAppsFlyerApplication.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 0,
+      "note": "Application.onCreate 里裸调 AppsFlyerLib.getInstance().init(...)；同意状态未知时就初始化，且无法被审计。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/bypass/LegacyMaxInit.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 1,
+      "note": "Activity.onCreate 里裸调 AppLovinSdk.initializeSdk(this)；抢首帧且无法延迟到 idle。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/bypass/LegacyOneSignalInit.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 2,
+      "note": "Application.onCreate 里裸调 OneSignal.init(this, OneSignalPush());推送注册发生在同意之前。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/bypass/LegacyFirebaseAnalyticsInit.java",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 3,
+      "note": "Java 工程里裸调 FirebaseAnalytics.getInstance(this);该锚点的 method 是 getInstance 而非 init——规则表必须同时用 symbol+method。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/bypass/LegacyBrazeInit.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 6,
+      "note": "Application.onCreate 里裸调 Braze.initialize(...);覆盖 advisory SDK 的 Android 锚点。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/bypass/IosLegacyOneSignalDelegate.swift",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 2,
+      "note": "iOS 裸调 OneSignal.initialize(self)。verdict = **bypass**：类名 AppDelegate 里的 'gate' 子串**不**算门闩标识（整标识符匹配），因此不会被降级成 suspect。历史上的降级行为已由 edge/IosDelegateGateTokenQuirk.swift 锁定为回归护栏。"
+    },
+    {
+      "path": "fixtures/source/bypass/IosLegacyAppsFlyerDelegate.swift",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 0,
+      "note": "iOS 裸调 AppsFlyerLib.start(with:completionHandler:);ATT 弹窗前归因 SDK 已启动。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/bypass/IosLegacyMaxDelegate.swift",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 1,
+      "note": "iOS 裸调 ALSdk.startWithCompletionHandler({ ... })（带括号写法）。verdict = bypass。尾随闭包写法不被 v1 命中，见 edge/IosTrailingClosureMax.swift。"
+    },
+    {
+      "path": "fixtures/source/edge/CommentedOutInit.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "init 调用被注释掉（// 与 /* */ 两种）。注释不是代码，不应产生 finding；同时覆盖「只有 import 没有调用」。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/edge/StringLiteralInit.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "init 形态出现在字符串字面量里（诊断文案）。字符串不是调用——纯正则实现会在这里误报。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/edge/SameSimpleNameOtherPackage.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 2,
+      "note": "客户自己的同名类 com.example.push.OneSignal。v1 只按简单类名匹配 → 会被命中（verdict = bypass）。这是已知误报来源，「误报率 < 2%」必须用真实语料测量。"
+    },
+    {
+      "path": "fixtures/source/edge/KDocMention.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "KDoc 里提到 SDK 的 init 形态但代码没有调用；文档提及不是调用。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/edge/ImportOnlyAnchor.kt",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "只有 import 与 getInstance()，没有 init 调用；锚点要求 symbol+method 同时命中，import 行本身也不该命中。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/edge/WrapperDelegation.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 0,
+      "note": "init 调用被包了一层业务封装；封装不是豁免，否则门闩的可审计性失效。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/edge/DeprecatedStillCalled.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 2,
+      "note": "@Deprecated 的旧初始化路径仍在调用；deprecated 代码照样进包执行，不是豁免。verdict = bypass。"
+    },
+    {
+      "path": "fixtures/source/edge/IosTrailingClosureMax.swift",
+      "expected": "clean",
+      "expected_verdicts": [],
+      "target_sdk": null,
+      "note": "Swift 尾随闭包写法（方法名后无括号）——v1 锚点匹配要求 `.method(`，因此不命中。这是已知漏检来源，不是合规结论。期望 0 findings。"
+    },
+    {
+      "path": "fixtures/source/edge/IosDelegateGateTokenQuirk.swift",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 2,
+      "note": "**回归护栏**：AppDelegate / UIApplicationDelegate 里的 'gate' 子串**不是**门闩标识——整标识符匹配下它不命中，verdict 保持 bypass（历史上曾被裸子串匹配降级成 suspect，而默认 --fail-on bypass 不会因此失败，等于放过了一个真实的 iOS 绕过）。谁把门闩标识改回子串匹配，这条语料立刻失败。"
+    },
+    {
+      "path": "fixtures/source/edge/WeakGateWordOnly.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["suspect"],
+      "target_sdk": 2,
+      "note": "**弱信号样本**（规则 R4）：上方只有泛化门闩词 `gate`。泛化词证明不了初始化确实经过了 RO 门闩，因此判 suspect——既不误报成合规，也不误报成绕过。⚠️ 默认 --fail-on bypass 下 suspect 不会让 CI 失败，需要人工确认。"
+    },
+    {
+      "path": "fixtures/source/edge/DeniedDirectionIsNotExempt.kt",
+      "expected": "flagged",
+      "expected_verdicts": ["bypass"],
+      "target_sdk": 0,
+      "note": "**白名单反向护栏**：附近出现的是**拒绝方向**的判定 `RoConsentState.DENIED`。在「用户拒绝了」的分支里初始化 SDK 正是门闩要防的事——白名单只认放行方向。若白名单放宽成「附近有同意相关符号就豁免」，这条语料会变成 compliant，真正的绕过就被放过了。"
+    }
+  ]
+}

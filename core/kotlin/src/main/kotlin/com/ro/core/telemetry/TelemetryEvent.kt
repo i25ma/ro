@@ -1,0 +1,332 @@
+package com.ro.core.telemetry
+
+import com.ro.core.RoConsentMode
+import com.ro.core.RoConsentState
+import com.ro.core.RoReason
+import com.ro.core.RoTrigger
+import com.ro.json.MiniJson
+
+/**
+ * 遥测事件的 **封闭目录**（telemetry-spec.md §2，共 8 个）。
+ *
+ * > **封闭集合** = 除这 8 个之外，RO 不得产生任何 `ro.*` 事件。
+ * > 新增事件类型必须升规范版本号（telemetry-spec.md §9）。
+ */
+enum class TelemetryEventType(
+    /** 事件名（`ro.<domain>.<name>`，全小写下划线）。 */
+    val eventType: String,
+    /** 严重级别。 */
+    val severity: TelemetrySeverity,
+    /** 队列优先级。 */
+    val priority: TelemetryPriority,
+) {
+    /** 会话上下文建立后。 */
+    SESSION_START("ro.session.start", TelemetrySeverity.INFO, TelemetryPriority.P2),
+
+    /** 调用 SDK init **之前**。 */
+    SDK_INIT_BEGIN("ro.sdk.init.begin", TelemetrySeverity.INFO, TelemetryPriority.P1),
+
+    /** SDK init **返回后**。 */
+    SDK_INIT_END("ro.sdk.init.end", TelemetrySeverity.INFO, TelemetryPriority.P1),
+
+    /** 决定不初始化。 */
+    SDK_INIT_SKIPPED("ro.sdk.init.skipped", TelemetrySeverity.WARN, TelemetryPriority.P1),
+
+    /** 熔断打开。 */
+    SDK_CIRCUIT_OPEN("ro.sdk.circuit.open", TelemetrySeverity.ERROR, TelemetryPriority.P0),
+
+    /** 同意状态变更。 */
+    CONSENT_STATE("ro.consent.state", TelemetrySeverity.INFO, TelemetryPriority.P2),
+
+    /** 预算超限。 */
+    BUDGET_EXCEEDED("ro.budget.exceeded", TelemetrySeverity.WARN, TelemetryPriority.P2),
+
+    /** 会话上下文销毁前。 */
+    SESSION_END("ro.session.end", TelemetrySeverity.INFO, TelemetryPriority.P2),
+    ;
+
+    companion object {
+        /** 目录里全部事件名（供测试断言「恰好 8 个」）。 */
+        val ALL_EVENT_TYPES: List<String> = entries.map { it.eventType }
+    }
+}
+
+/** 严重级别（telemetry-spec.md §2.1）。 */
+enum class TelemetrySeverity(val wireName: String) {
+    /** 常规上报。 */
+    INFO("info"),
+
+    /** 常规上报 + 服务端计数告警。 */
+    WARN("warn"),
+
+    /** **P0 优先级，立即发送** + 服务端熔断告警流程。 */
+    ERROR("error"),
+}
+
+/** 队列优先级（telemetry-spec.md §6.1）。 */
+enum class TelemetryPriority {
+    /** 立即发送，**永不丢弃**。 */
+    P0,
+
+    /** 攒够 5 条或 10 秒（先到者）发送。 */
+    P1,
+
+    /** 会话末 flush。 */
+    P2,
+}
+
+/**
+ * 遥测事件的 **负载**（telemetry-spec.md §3 的字段字典，**31 个字段的闭集**）。
+ *
+ * > ⚠️ **字段字典是闭集**：不允许出现字典之外的任何字段。
+ * > 字段集合不闭合 = 合同条款缺失（telemetry-spec.md §7.1）。
+ *
+ * 四个必填字段（`session_id` / `seq` / `t_mono` / `t_wall`）由 [SessionContext] 填充；
+ * 其余 27 个按事件类型可选，**为 null 时一律不出现在 JSON 里**——
+ * 尤其是 `variant_id`：没有变体就 **完全不存在**，而不是空字符串。
+ *
+ * @property sessionId 会话唯一 ID（不跨会话复用）。
+ * @property seq 会话内全局单调序号（严格连续，不跳号）。
+ * @property tMono 单调时钟毫秒。
+ * @property tWall UTC wall clock 毫秒。
+ */
+data class TelemetryPayload(
+    val sessionId: String,
+    val seq: Long,
+    val tMono: Long,
+    val tWall: Long,
+    val sdkId: Int? = null,
+    val trigger: String? = null,
+    val priority: Int? = null,
+    val requiresConsent: Boolean? = null,
+    val attempt: Int? = null,
+    val durationMs: Int? = null,
+    val result: String? = null,
+    val resultDetail: String? = null,
+    val reason: String? = null,
+    val consentState: String? = null,
+    val state: String? = null,
+    val source: String? = null,
+    val faultDomain: String? = null,
+    val consecutiveFailures: Int? = null,
+    val stackDigest: String? = null,
+    val budgetKind: String? = null,
+    val actual: Int? = null,
+    val limit: Int? = null,
+    val totalInitMs: Int? = null,
+    val sdkCount: Int? = null,
+    val deferredCount: Int? = null,
+    val partial: Boolean? = null,
+    val platform: String? = null,
+    val appVersion: String? = null,
+    val coldStart: Boolean? = null,
+    val deviceClass: String? = null,
+    val variantId: String? = null,
+) {
+    companion object {
+
+        /**
+         * 字段字典（telemetry-spec.md §3）——**线上的字段名**，顺序即输出顺序。
+         *
+         * ⚠️ **闭集**：这张表就是「允许出现在 payload 里的全部字段」。
+         * 任何新增字段都必须先升规范版本（§9），否则测试会红。
+         */
+        val FIELD_NAMES: List<String> = listOf(
+            "session_id",
+            "seq",
+            "t_mono",
+            "t_wall",
+            "sdk_id",
+            "trigger",
+            "priority",
+            "requires_consent",
+            "attempt",
+            "duration_ms",
+            "result",
+            "result_detail",
+            "reason",
+            "consent_state",
+            "state",
+            "source",
+            "fault_domain",
+            "consecutive_failures",
+            "stack_digest",
+            "budget_kind",
+            "actual",
+            "limit",
+            "total_init_ms",
+            "sdk_count",
+            "deferred_count",
+            "partial",
+            "platform",
+            "app_version",
+            "cold_start",
+            "device_class",
+            "variant_id",
+        )
+
+        /**
+         * Kotlin 属性名 ↔ 线上字段名 的对照（测试用它断言 1:1 对应）。
+         */
+        val PROPERTY_TO_FIELD: Map<String, String> = mapOf(
+            "sessionId" to "session_id",
+            "seq" to "seq",
+            "tMono" to "t_mono",
+            "tWall" to "t_wall",
+            "sdkId" to "sdk_id",
+            "trigger" to "trigger",
+            "priority" to "priority",
+            "requiresConsent" to "requires_consent",
+            "attempt" to "attempt",
+            "durationMs" to "duration_ms",
+            "result" to "result",
+            "resultDetail" to "result_detail",
+            "reason" to "reason",
+            "consentState" to "consent_state",
+            "state" to "state",
+            "source" to "source",
+            "faultDomain" to "fault_domain",
+            "consecutiveFailures" to "consecutive_failures",
+            "stackDigest" to "stack_digest",
+            "budgetKind" to "budget_kind",
+            "actual" to "actual",
+            "limit" to "limit",
+            "totalInitMs" to "total_init_ms",
+            "sdkCount" to "sdk_count",
+            "deferredCount" to "deferred_count",
+            "partial" to "partial",
+            "platform" to "platform",
+            "appVersion" to "app_version",
+            "coldStart" to "cold_start",
+            "deviceClass" to "device_class",
+            "variantId" to "variant_id",
+        )
+
+        /**
+         * 序列化成 JSON 对象文本。
+         *
+         * **只输出非 null 的字段**——可选字段没值就 **不存在**，
+         * 不允许用空串冒充（否则会污染服务端的语义）。
+         */
+        fun toJson(payload: TelemetryPayload): String {
+            val sb = StringBuilder()
+            sb.append('{')
+            var first = true
+            fun put(name: String, value: Any?) {
+                if (value == null) return
+                if (!first) sb.append(',')
+                first = false
+                sb.append('"').append(name).append("\":")
+                MiniJson.writeTo(sb, value)
+            }
+            put("session_id", payload.sessionId)
+            put("seq", payload.seq)
+            put("t_mono", payload.tMono)
+            put("t_wall", payload.tWall)
+            put("sdk_id", payload.sdkId)
+            put("trigger", payload.trigger)
+            put("priority", payload.priority)
+            put("requires_consent", payload.requiresConsent)
+            put("attempt", payload.attempt)
+            put("duration_ms", payload.durationMs)
+            put("result", payload.result)
+            put("result_detail", payload.resultDetail)
+            put("reason", payload.reason)
+            put("consent_state", payload.consentState)
+            put("state", payload.state)
+            put("source", payload.source)
+            put("fault_domain", payload.faultDomain)
+            put("consecutive_failures", payload.consecutiveFailures)
+            put("stack_digest", payload.stackDigest)
+            put("budget_kind", payload.budgetKind)
+            put("actual", payload.actual)
+            put("limit", payload.limit)
+            put("total_init_ms", payload.totalInitMs)
+            put("sdk_count", payload.sdkCount)
+            put("deferred_count", payload.deferredCount)
+            put("partial", payload.partial)
+            put("platform", payload.platform)
+            put("app_version", payload.appVersion)
+            put("cold_start", payload.coldStart)
+            put("device_class", payload.deviceClass)
+            put("variant_id", payload.variantId)
+            sb.append('}')
+            return sb.toString()
+        }
+    }
+}
+
+/**
+ * 一条遥测事件 = **信封**（事件类型 / 幂等键 / 严重级别）+ **负载**（31 字段闭集）。
+ *
+ * @property type 事件类型（封闭目录里的 8 个之一）。
+ * @property eventId 确定性幂等键（telemetry-spec.md §5 的 L2 协议层）。
+ * @property payload 事件负载。
+ */
+data class TelemetryEvent(
+    val type: TelemetryEventType,
+    val eventId: String,
+    val payload: TelemetryPayload,
+) {
+    /** 序列化成信封 JSON（`event_type` / `event_id` / `severity` + `payload`）。 */
+    fun toJson(): String {
+        val sb = StringBuilder()
+        sb.append('{')
+        sb.append("\"event_type\":\"").append(type.eventType).append("\",")
+        sb.append("\"event_id\":\"").append(eventId).append("\",")
+        sb.append("\"severity\":\"").append(type.severity.wireName).append("\",")
+        sb.append("\"payload\":").append(TelemetryPayload.toJson(payload))
+        sb.append('}')
+        return sb.toString()
+    }
+}
+
+/**
+ * Core 的数值枚举 → 遥测的 **小写字符串枚举** 的映射（telemetry-spec.md §2.2 / §3）。
+ *
+ * - `reason` 是 **恒等映射**（数值 1 ↔ `consent_denied` …… 数值 7 ↔ `depend_blocked`）；
+ * - `trigger` 的连字符风格由规范固定：`first_frame` / `firstFrame` **不是一回事**。
+ */
+object TelemetryNames {
+
+    /** trigger 数值 → 字符串。 */
+    fun trigger(trigger: Int): String = when (trigger) {
+        RoTrigger.CONSENT -> "consent"
+        RoTrigger.FIRST_FRAME -> "first_frame"
+        RoTrigger.IDLE -> "idle"
+        RoTrigger.MANUAL -> "manual"
+        else -> "unknown"
+    }
+
+    /** reason 数值 → 字符串（恒等映射，1..7）。 */
+    fun reason(reason: Int): String = when (reason) {
+        RoReason.CONSENT_DENIED -> "consent_denied"
+        RoReason.CONSENT_UNKNOWN -> "consent_unknown"
+        RoReason.LOGIN_PENDING -> "login_pending"
+        RoReason.BUDGET -> "budget"
+        RoReason.CIRCUIT_OPEN -> "circuit_open"
+        RoReason.DISABLED -> "disabled"
+        RoReason.DEPEND_BLOCKED -> "depend_blocked"
+        else -> "none"
+    }
+
+    /** 同意状态数值 → 字符串。 */
+    fun consentState(state: Int): String = when (state) {
+        RoConsentState.GRANTED -> "granted"
+        RoConsentState.DENIED -> "denied"
+        else -> "unknown"
+    }
+
+    /** 同意来源数值 → 字符串。 */
+    fun consentSource(mode: Int): String = when (mode) {
+        RoConsentMode.ATT -> "att"
+        RoConsentMode.CMP -> "cmp"
+        else -> "manual"
+    }
+
+    /** init 结果字符串（规范固定枚举）。 */
+    const val RESULT_OK = "ok"
+    const val RESULT_TIMEOUT = "timeout"
+    const val RESULT_EXCEPTION = "exception"
+    const val RESULT_NATIVE_CRASH = "native_crash"
+}

@@ -1,0 +1,92 @@
+name: 缺陷报告
+description: 报告 ro-cli、端上 Core、adapter 或规范的问题
+title: '[缺陷] '
+labels:
+  - '类型/缺陷'
+  - '待分诊'
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认：
+
+        1. 已使用**最新版本**复现；
+        2. 同一份输入在**两个平台**上结果一致（如果是行为不一致，请重点标注）；
+        3. 本 issue 只描述**公开仓**内可复现的问题（规范、`ro-cli`、端上 Core、adapter）。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: 问题发生在哪一部分
+      options:
+        - ro-cli（init / validate / build / diff / apply / bypass-scan）
+        - 端上 Core（Kotlin）
+        - 端上 Core（Swift）
+        - 端上 Core（TypeScript）
+        - SDK adapter
+        - 规范（spec/）
+        - CI 流水线 / 门禁脚本
+        - 其它
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: ro-cli 版本 / spec_version / core_abi_version
+      placeholder: ro-cli 0.1.0 · spec_version 1.0 · core_abi_version 3
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 操作系统、语言运行时版本、是否在 CI 中复现
+      placeholder: ubuntu-24.04 + Rust 1.80 / Windows 11 + PowerShell 7 / macOS 14 + Xcode 15
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 尽量给出可直接复现的命令或最小输入
+      placeholder: |
+        1. ...
+        2. ...
+        3. 实际输出：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 依据哪一条规范（写清 spec 文件与章节最好）
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断输出
+      description: 建议贴 ro-cli validate --format json 的输出；请先移除其中的路径与凭据
+      render: shell
+
+  - type: checkboxes
+    id: boundary
+    attributes:
+      label: 提交前自检
+      options:
+        - label: 本 issue 不包含任何闭源云端服务的内部实现细节、地址或凭据
+          required: true
+        - label: 我已移除日志中的路径、令牌等敏感信息

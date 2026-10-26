@@ -1,0 +1,24 @@
+[package]
+name = "ro-scan"
+description = "Source-level scan kernel shared by `ro-cli init` and `ro-cli bypass-scan`. Text level only - no DEX / Mach-O parsing exists in this binary."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The SDK / adapter enum tables are the single source of truth for both the
+# builder and the scanner. Rather than duplicating the table parser (and
+# risking the two copies drifting), the scanner reuses the builder's loader.
+ro-build = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# build.rs prunes the prose keys out of spec/gate-whitelist.json before it is
+# embedded, so the shipped binary carries only the machine-readable rules.
+[build-dependencies]
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

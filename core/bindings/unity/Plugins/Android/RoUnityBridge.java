@@ -1,0 +1,386 @@
+// =============================================================================
+// RO Unity 绑定 —— Android 原生桥（JNI 侧）
+//
+// 放置位置：Assets/Plugins/Android/RoUnityBridge.java
+//
+// ## 调用链
+//
+//   C# AndroidJavaClass.CallStatic → 本类 → com.ro.core.RoCore / PlanLoader（Kotlin AAR）
+//
+// ## 契约（与 C# 侧一一对应）
+//
+// C# 的方法名表在 `Runtime/Interop/RoNativeNames.Android.cs`；
+// `tools/check_unity_conformance.py` 会把两边 **逐个比对**——改名必须同时改两处。
+//
+// ## 依赖
+//
+// 本类引用 `com.ro.core.*`（`ro-core` AAR）。客户必须把该 AAR 放进工程
+// （Assets/Plugins/Android/ 或通过 Gradle 模板引入），否则 Android 构建会失败。
+//
+// ## 三条铁律
+//
+// 1. **绝不向外抛异常**：JNI 调用的 Java 方法若抛出未捕获异常，Android 会直接
+//    杀掉进程。因此每个 public 方法都 `catch (Throwable)`，失败用返回值表达。
+// 2. **会话用 `long`**：0 = 未建立 / 已销毁。
+// 3. **掩码按位模式传递**：C# 的 `ulong` 在 JNI 里没有对应类型，统一转 `long`
+//    传 **位模式**，再用 `& 0xFFFFFFFFL` 还原成 32 位掩码
+//    （`core-abi.md` §5.5：高位必须为 0）。
+// =============================================================================
+
+package com.ro.unity;
+
+import com.ro.core.RoActionBuffer;
+import com.ro.core.RoCore;
+import com.ro.core.RoPlan;
+import com.ro.core.RoSdkEntry;
+import com.ro.core.RoState;
+import com.ro.core.host.PlanLoader;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * RO Unity 桥 —— Android 侧。
+ *
+ * <p>把 Kotlin 的 {@code PlanLoader} + {@code RoCore} 暴露成 C# 能调的静态方法。
+ * 调度算法 **不在这里**：本类只做「解码计划 + 调用纯函数 Core」。
+ */
+public final class RoUnityBridge {
+
+    /** 魔数与头部长度见 {@code spec/plan-layout.md} §2。 */
+    private static final int MAX_ENTRIES = 32;
+
+    /** 每条 entry 在桥接层占 6 个 int：sdk_id / adapter_id / trigger / requires_mask / on_main_thread / timeout_ms。 */
+    private static final int ENTRY_RECORD_INTS = 6;
+
+    /** 每次求值最多产出的动作条数。 */
+    private static final int MAX_ACTIONS = 32;
+
+    /** 会话表：句柄 → 会话。 */
+    private static final Map<Long, Session> SESSIONS = new ConcurrentHashMap<Long, Session>();
+
+    /** 句柄分配器（0 保留为「无效句柄」）。 */
+    private static final AtomicLong NEXT_HANDLE = new AtomicLong(1L);
+
+    /** 最近一次失败的原因（供 C# 读取）。 */
+    private static volatile String lastError = "";
+
+    /** 私有构造：纯静态门面。 */
+    private RoUnityBridge() {
+    }
+
+    /**
+     * 一个已解码的计划。
+     */
+    private static final class Session {
+        /** 逻辑计划。 */
+        final RoPlan plan;
+        /** 每个 entry 对应的 adapter_id（下标与 plan.entries 一一对应）。 */
+        final int[] adapterIds;
+        /** plan_id（十六进制文本）。 */
+        final String planId;
+        /** 同意模式。 */
+        final int consentMode;
+        /** init 总预算（毫秒）。 */
+        final int initBudgetMs;
+        /** 可复用的动作输出缓冲。 */
+        final RoActionBuffer buffer = new RoActionBuffer(MAX_ACTIONS);
+
+        Session(RoPlan plan, int[] adapterIds, String planId, int consentMode, int initBudgetMs) {
+            this.plan = plan;
+            this.adapterIds = adapterIds;
+            this.planId = planId;
+            this.consentMode = consentMode;
+            this.initBudgetMs = initBudgetMs;
+        }
+    }
+
+    /**
+     * 解码 {@code plan.bin} 并建立会话。
+     *
+     * @param planBytes {@code plan.bin} 的完整字节
+     * @return 会话句柄；失败返回 0
+     */
+    public static long createSession(byte[] planBytes) {
+        try {
+            if (planBytes == null || planBytes.length == 0) {
+                lastError = "plan bytes empty";
+                return 0L;
+            }
+
+            PlanLoader.PlanLoadResult result = PlanLoader.INSTANCE.load(planBytes);
+            if (!(result instanceof PlanLoader.PlanLoadResult.Loaded)) {
+                String reason = "";
+                if (result instanceof PlanLoader.PlanLoadResult.Rejected) {
+                    reason = ((PlanLoader.PlanLoadResult.Rejected) result).getReason();
+                }
+                lastError = "plan rejected: " + reason;
+                return 0L;
+            }
+
+            PlanLoader.PlanLoadResult.Loaded loaded = (PlanLoader.PlanLoadResult.Loaded) result;
+            long handle = NEXT_HANDLE.getAndIncrement();
+            Session session = new Session(
+                    loaded.getPlan(),
+                    loaded.getAdapterIds(),
+                    loaded.getPlanId(),
+                    loaded.getPlan().getConsentMode(),
+                    loaded.getPlan().getInitBudgetMs());
+            SESSIONS.put(Long.valueOf(handle), session);
+            lastError = "";
+            return handle;
+        } catch (Throwable t) {
+            // 绝不向外抛：JNI 抛出的未捕获异常会直接杀掉进程。
+            lastError = "createSession failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return 0L;
+        }
+    }
+
+    /**
+     * 销毁会话（幂等）。
+     *
+     * @param handle 会话句柄
+     */
+    public static void destroySession(long handle) {
+        try {
+            if (handle == 0L) {
+                return;
+            }
+            SESSIONS.remove(Long.valueOf(handle));
+        } catch (Throwable t) {
+            lastError = "destroySession failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 调用 Core 求值。
+     *
+     * @param handle        会话句柄
+     * @param eventId       事件（不参与判定，只用于诊断）
+     * @param nowMs         当前时刻（毫秒，不参与判定）
+     * @param consentState  同意状态
+     * @param loginState    登录状态
+     * @param executedMask  已执行掩码（位模式）
+     * @param skippedMask   已跳过掩码（位模式）
+     * @param triggeredMask 已到达的 trigger 掩码
+     * @param outActions    输出缓冲，每条动作 3 个 int：action / sdk_id / reason
+     * @param outCapacity   输出缓冲容量（int 个数）
+     * @return 动作条数；-1 表示失败
+     */
+    public static int evaluate(
+            long handle,
+            int eventId,
+            long nowMs,
+            int consentState,
+            int loginState,
+            long executedMask,
+            long skippedMask,
+            int triggeredMask,
+            int[] outActions,
+            int outCapacity) {
+        try {
+            if (handle == 0L || outActions == null) {
+                lastError = "evaluate: invalid arguments";
+                return -1;
+            }
+
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                lastError = "evaluate: unknown session " + handle;
+                return -1;
+            }
+
+            // 掩码只保留低 32 位（core-abi.md §5.5：高位必须为 0）。
+            RoState state = new RoState(
+                    consentState,
+                    loginState,
+                    executedMask & 0xFFFFFFFFL,
+                    skippedMask & 0xFFFFFFFFL,
+                    triggeredMask,
+                    0);
+
+            RoActionBuffer buffer = session.buffer;
+            boolean ok = RoCore.INSTANCE.onEventInto(
+                    session.plan,
+                    eventId,
+                    nowMs,
+                    state,
+                    buffer);
+            if (!ok) {
+                // 非法输入 → 空动作集（core-abi.md §3：绝不崩溃）。
+                return 0;
+            }
+
+            int count = buffer.getSize();
+            if (count > MAX_ACTIONS) {
+                count = MAX_ACTIONS;
+            }
+            if (count * 3 > outCapacity) {
+                lastError = "evaluate: output buffer too small";
+                return -1;
+            }
+
+            for (int i = 0; i < count; i++) {
+                int base = i * 3;
+                outActions[base] = buffer.actionAt(i);
+                outActions[base + 1] = buffer.sdkIdAt(i);
+                outActions[base + 2] = buffer.reasonAt(i);
+            }
+            return count;
+        } catch (Throwable t) {
+            lastError = "evaluate failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return -1;
+        }
+    }
+
+    /**
+     * 取计划的条目数。
+     *
+     * @param handle 会话句柄
+     * @return 条目数；-1 表示失败
+     */
+    public static int entryCount(long handle) {
+        try {
+            if (handle == 0L) {
+                return -1;
+            }
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                return -1;
+            }
+            return session.plan.getEntries().length;
+        } catch (Throwable t) {
+            lastError = "entryCount failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return -1;
+        }
+    }
+
+    /**
+     * 取计划的条目表。
+     *
+     * @param handle      会话句柄
+     * @param outEntries  输出缓冲，每条 6 个 int
+     * @param outCapacity 输出缓冲容量（int 个数）
+     * @return 条目数；-1 表示失败
+     */
+    public static int entries(long handle, int[] outEntries, int outCapacity) {
+        try {
+            if (handle == 0L || outEntries == null) {
+                lastError = "entries: invalid arguments";
+                return -1;
+            }
+
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                lastError = "entries: unknown session " + handle;
+                return -1;
+            }
+
+            RoSdkEntry[] entries = session.plan.getEntries();
+            int count = entries.length;
+            if (count > MAX_ENTRIES) {
+                count = MAX_ENTRIES;
+            }
+            if (count * ENTRY_RECORD_INTS > outCapacity) {
+                lastError = "entries: output buffer too small";
+                return -1;
+            }
+
+            for (int i = 0; i < count; i++) {
+                RoSdkEntry entry = entries[i];
+                int adapterId = 0;
+                if (session.adapterIds != null && i < session.adapterIds.length) {
+                    adapterId = session.adapterIds[i];
+                }
+
+                int base = i * ENTRY_RECORD_INTS;
+                outEntries[base] = entry.getSdkId();
+                outEntries[base + 1] = adapterId;
+                outEntries[base + 2] = entry.getTrigger();
+                outEntries[base + 3] = entry.getRequiresConsent() | (entry.getRequiresLogin() << 1);
+                outEntries[base + 4] = entry.getOnMainThread();
+                outEntries[base + 5] = entry.getTimeoutMs();
+            }
+            return count;
+        } catch (Throwable t) {
+            lastError = "entries failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return -1;
+        }
+    }
+
+    /**
+     * 取 plan_id（十六进制文本）。
+     *
+     * @param handle 会话句柄
+     * @return plan_id；失败返回空串
+     */
+    public static String planId(long handle) {
+        try {
+            if (handle == 0L) {
+                return "";
+            }
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                return "";
+            }
+            return session.planId == null ? "" : session.planId;
+        } catch (Throwable t) {
+            lastError = "planId failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return "";
+        }
+    }
+
+    /**
+     * 取同意模式（0=att 1=cmp 2=manual）。
+     *
+     * @param handle 会话句柄
+     * @return 同意模式；失败返回 2（manual）
+     */
+    public static int consentMode(long handle) {
+        try {
+            if (handle == 0L) {
+                return 2;
+            }
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                return 2;
+            }
+            return session.consentMode;
+        } catch (Throwable t) {
+            lastError = "consentMode failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return 2;
+        }
+    }
+
+    /**
+     * 取 init 总预算（毫秒）。
+     *
+     * @param handle 会话句柄
+     * @return 预算毫秒数；失败返回 0（不限）
+     */
+    public static int initBudgetMs(long handle) {
+        try {
+            if (handle == 0L) {
+                return 0;
+            }
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                return 0;
+            }
+            return session.initBudgetMs;
+        } catch (Throwable t) {
+            lastError = "initBudgetMs failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return 0;
+        }
+    }
+
+    /**
+     * 取最近一次失败的原因（ASCII 文本）。
+     *
+     * @return 失败原因；无失败时返回空串
+     */
+    public static String lastError() {
+        return lastError == null ? "" : lastError;
+    }
+}

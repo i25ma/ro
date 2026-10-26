@@ -1,0 +1,19 @@
+{
+  "name": "com.ro.unity",
+  "version": "1.0.0",
+  "displayName": "RO Unity Adapter",
+  "description": "Unity 绑定：把 RO 的编排计划（plan.bin）交给 Unity 游戏。\n\nRO 决定「每个第三方 SDK 什么时候初始化」；本包负责在 Unity 里把这件事做掉：读 plan.bin、按 trigger 触发、把 init 派发到主线程或工作线程、并把异常隔离掉。\n\n- Android：JNI（C# → Java → Kotlin Core）\n- iOS：P/Invoke（C# → ObjC++ → Swift Core）\n- 纯逻辑部分不依赖 UnityEngine，可在没有 Unity 的机器上单测。",
+  "unity": "2021.3",
+  "keywords": [
+    "sdk",
+    "orchestration",
+    "android",
+    "ios",
+    "attribution"
+  ],
+  "author": {
+    "name": "RO"
+  },
+  "license": "Apache-2.0",
+  "hideInEditor": false
+}

@@ -1,0 +1,185 @@
+# RO 适配器层（adapters）
+
+> RO 不认识任何具体 SDK，只认识 [`RoAdapter`](spec/adapter-interface.md) 这一个接口。
+> 一个 adapter 把「某个 SDK 的初始化」包成 RO 能统一编排的 **一次调用**。
+
+本目录是 **独立 Gradle 构建**（`settings.gradle.kts` + `build.gradle.kts`），
+不依赖 `ro` 的其它构建，也不依赖任何第三方 SDK。
+
+---
+
+## 1. 目录地图
+
+| 路径 | 内容 | 是否进客户端产物 |
+|---|---|---|
+| `adapter-api/` | 共享接口：`RoAdapter` / `RoContext` / `RoAdapterException` / `RoAdapterFactory` / `RoAdapterDeclaration` / `RoConsentHook` / `RoIosPlatformGuard` | ✅ 进 |
+| `adapters/ro-adapter-<sdk>-<platform>/` | **8 个真实适配器**（4 个 SDK × 2 个平台），每个一个独立 artifact | ✅ 进（按需） |
+| `adapters/registry/` | 构建期生成风格的注册表（`create(adapterId)`，**零反射**） | ✅ 进 |
+| `stubs/` | 第三方 SDK 的 **编译期替身** | ❌ **不进**（`compileOnly`） |
+| `testkit/` | 零依赖断言 + `main()` 测试运行器 | ❌ 不进 |
+| `conformance/` | 一致性套件（C1–C7）+ 静态源码扫描器 + 反面样本 | ❌ 不进 |
+| `adapter-sdk/` | 第三方写新适配器的 **模板工程** | 复制后改名 |
+| `docs/` | 边界说明、Unity/Cocos 桥接契约 | ❌ 不进 |
+
+---
+
+## 2. 适配器 ↔ SDK ↔ 平台 对照表
+
+编号取自 [`spec/sdk-enum.json`](../spec/sdk-enum.json) 与 [`spec/adapter-enum.json`](../spec/adapter-enum.json)。
+
+| SDK | `sdk_id` | 平台 | `adapter_id` | artifact | 主线程 | 初始化锚点 |
+|---|---|---|---|---|---|---|
+| AppsFlyer | 0 | Android | **0** | `ro-adapter-appsflyer-android` | ❌ false | `com.appsflyer.AppsFlyerLib#init(Settings, ConversionListener)` |
+| AppsFlyer | 0 | iOS | **1** | `ro-adapter-appsflyer-ios` | ❌ false | `AppsFlyerLib#start(Options, completionHandler:)` |
+| AppLovin MAX | 1 | Android | **2** | `ro-adapter-max-android` | ❌ false | `com.applovin.sdk.AppLovinSdk#initializeSdk(Context)` |
+| AppLovin MAX | 1 | iOS | **3** | `ro-adapter-max-ios` | ❌ false | `ALSdk#startWithCompletionHandler(MediationInitCompletionHandler)` |
+| OneSignal | 2 | Android | **4** | `ro-adapter-onesignal-android` | ❌ false | `com.onesignal.OneSignal#init(Context, OneSignalPush)` |
+| OneSignal | 2 | iOS | **5** | `ro-adapter-onesignal-ios` | ❌ false | `OneSignal#initialize(_:pushNotification:)` |
+| Firebase Analytics | 3 | Android | **6** | `ro-adapter-firebase-analytics-android` | ❌ false | `com.google.firebase.analytics.FirebaseAnalytics#getInstance(Context)` |
+| Firebase Analytics | 3 | iOS | **7** | `ro-adapter-firebase-analytics-ios` | ❌ false | `FIRAnalytics#configure()` |
+
+**为什么 `requiresMainThread` 全是 `false`**：
+
+- **AppsFlyer**：init 不触碰 UI、不需要 Looper，放到工作线程可避免阻塞首帧；
+- **MAX**：主计划 **T3.4** 明确要求「初始化移出主线程」；
+- **OneSignal**：v5 的 init 立即返回，注册/握手由 SDK 自己的后台调度器完成；
+- **Firebase Analytics**：`getInstance` / `configure` 触发的是懒初始化（磁盘 I/O）。
+
+> ⚠️ `requiresMainThread` 属于 spec §8 的 **C2**：自动化只能校验「声明值 == 评审基线」，
+> **基线本身是否与真机约束相符必须人工在真机复核**（见 [`conformance/MANUAL-REVIEW.md`](conformance/MANUAL-REVIEW.md)）。
+
+### iOS 适配器的形态（重要）
+
+iOS 的 **可交付产物是 Swift 实现**（`ro/core/swift`，由 core owner 负责）。
+本仓的 Kotlin iOS 适配器是 **契约锚点**，负责：
+
+1. 固定 `sdk_id` / `adapter_id` / 入口符号与签名 → conformance 能 **自动** 校验「Swift 侧必须实现同一个入口」；
+2. 让 iOS 与 Android 复用 **同一套** conformance 规则；
+3. 给出可执行的参考实现。
+
+它 **不进 iOS 产物**。iOS 侧的 `RoAdapter` 是 Swift 协议（spec §3.2），字段语义与 Kotlin 端一致。
+
+---
+
+## 3. artifact 命名规范
+
+```
+ro-adapter-<sdk>-<platform>
+```
+
+- `<platform>` ∈ `android` | `ios`
+- 名字 **必须** 与 `spec/adapter-enum.json` 里的 `artifact` 完全一致，否则构建期报 `E010 ADAPTER_MISSING`；
+- 每个适配器一个独立 artifact（AAR / XCFramework）——**未使用的 SDK 不会进入游戏包体**，
+  这是 RO「包体增量 ≤120KB」承诺的实现基础。
+
+---
+
+## 4. ⚠️ stub 依赖警告（务必读）
+
+**第三方 SDK 的二进制不可获得、也不可再分发。**
+因此本仓的做法是：
+
+- 在 `stubs/` 里写一份 **最小的同名 Kotlin 声明**（例如 `object AppsFlyerLib { fun getInstance(): AppsFlyerLib; fun init(...) }`）；
+- 适配器模块用 **`compileOnly(project(":stubs"))`** 引用它。
+
+`compileOnly` 的含义是：
+
+| 维度 | 结果 |
+|---|---|
+| 编译期 | 替身 **可见**，适配器能正常编译 |
+| 打包 | 替身 **不进** 适配器 artifact，也 **不传递给** 下游工程 |
+| 运行时 | 真机上由 **真实 SDK** 提供同名类 |
+
+> **替身只是编译期站位符，不是 SDK 的实现，也不代表真实 API 的签名。**
+> 真实接入时必须：
+> 1. 删除 `stubs/` 模块；
+> 2. 把 `compileOnly(project(":stubs"))` 换成真实坐标，例如
+>    `compileOnly("com.appsflyer:appsflyer-sdk:<version>")`；
+> 3. 以该版本的官方文档为准，核对方法签名与行为。
+
+`stubs/` 里唯一的 **替身专用** API 是 `AppsFlyerLib.relayTrackingState(...)`：
+真实 AppsFlyer **没有** 这个方法，它只用来表达「宿主显式同意状态 → 转发给 SDK」这个动作。
+真实接入时要么换成该版本实际提供的等价调用，要么删掉它（钩子退化为 no-op，同样合规）。
+
+---
+
+## 5. 怎么加一个新适配器
+
+完整清单见 [`adapter-sdk/README.md`](adapter-sdk/README.md)（镜像 spec §9），要点：
+
+1. 在 `spec/sdk-enum.json` 追加 SDK（**只增不改**，拿新 `sdk_id`）；
+2. 在 `spec/adapter-enum.json` 追加两个 adapter（android + ios），拿新 `adapter_id`；
+3. 复制 `adapter-sdk/` 模板 → 填 `init()` 实现；
+4. 跑 conformance；
+5. 在宿主 `orchestrator.yaml` 里加一条 `sdks[]` 记录；
+6. `ro-cli validate` → `ro-cli build` → 真机验证。
+
+**预计耗时 ≤2 人天**（详见模板 README 的分项估算）。
+
+---
+
+## 6. 构建与测试
+
+本仓 **不携带 gradle wrapper**（wrapper jar 无法在离线环境可靠生成）。
+用本机 Gradle 8.14.3：
+
+```bash
+# Windows
+set JAVA_HOME=D:\workspace\learn\ai\.toolchain\jdk-17.0.20.1+1
+D:\workspace\learn\ai\.toolchain\gradle-8.14.3\bin\gradle.bat -p ro\adapters build
+
+# 或者用转发脚本（自动找本机 Gradle 8.14.3 与 JDK 17，找不到会给出可操作的报错）
+ro\adapters\gradlew.cmd build
+```
+
+> **Windows 上想要可读的构建日志**（测试输出含中文）：先设 `JAVA_OPTS=-Dfile.encoding=UTF-8`，
+> 否则 Gradle **客户端** 会按系统 ANSI 代码页输出，中文会变成乱码。
+> ```powershell
+> $env:JAVA_HOME='D:\workspace\learn\ai\.toolchain\jdk-17.0.20.1+1'
+> $env:JAVA_OPTS='-Dfile.encoding=UTF-8'
+> & 'D:\workspace\learn\ai\.toolchain\gradle-8.14.3\bin\gradle.bat' -p ro\adapters build --console=plain
+> ```
+
+常用任务：
+
+| 任务 | 作用 |
+|---|---|
+| `build` | 编译全部模块 + 跑全部 `roTest` |
+| `:adapters:<artifact>:roTest` | 跑单个适配器的单测 |
+| `:conformance:roTest` | 跑一致性套件 + 静态扫描器测试 |
+| `roTestAll` | 显式跑全部模块的 `roTest` |
+
+**测试框架**：不用 JUnit / kotlin-test（两者都要从远端解析，离线不可用）。
+统一用 **纯 `main()` 运行器**（`testkit` 模块 + Gradle `JavaExec` 任务 `roTest`），
+失败以非 0 退出码结束，Gradle 任务随之失败。
+
+**依赖**：只有 Kotlin stdlib。Kotlin 插件 2.2.10（与本机 Gradle 缓存一致）。
+
+---
+
+## 7. 边界与红线
+
+| 谁 | 做什么 |
+|---|---|
+| **RO Core** | 决定「这个 SDK 现在该不该初始化」——门闩、依赖、预算、trigger |
+| **RO 宿主** | 执行动作：切线程、超时、异常隔离、遥测 |
+| **适配器** | 只做「怎么初始化这个 SDK」 |
+| **第三方 SDK** | 它自己的一切行为 |
+
+适配器 **禁止**：自行判断同意状态 / 在 init 之外发请求 / 读系统时钟做业务判断 /
+持有跨会话可变状态 / 调用别的 SDK。
+
+细则与 before/after 代码示例见 [`docs/gate-boundary.md`](docs/gate-boundary.md)。
+
+---
+
+## 8. 相关文档
+
+| 文档 | 内容 |
+|---|---|
+| [`spec/adapter-interface.md`](../spec/adapter-interface.md) | 适配器契约（唯一真源） |
+| [`conformance/README.md`](conformance/README.md) | C1–C7 一致性套件；**哪些自动化、哪些只能人工** |
+| [`conformance/MANUAL-REVIEW.md`](conformance/MANUAL-REVIEW.md) | 人工评审清单 |
+| [`adapter-sdk/README.md`](adapter-sdk/README.md) | 写新适配器的分步清单与工时估算 |
+| [`docs/gate-boundary.md`](docs/gate-boundary.md) | 「Core 决定是否 / 适配器决定怎么」的边界 |
+| [`docs/unreal-engine-bridge.md`](docs/unreal-engine-bridge.md) | Unity / Cocos 如何经 JNI / ObjC 触达同一套适配器 API（契约，非实现） |

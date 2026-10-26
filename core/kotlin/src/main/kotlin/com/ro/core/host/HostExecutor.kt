@@ -1,0 +1,229 @@
+package com.ro.core.host
+
+import com.ro.adapter.RoAdapter
+import com.ro.adapter.RoAdapterFactory
+import com.ro.adapter.RoContext
+import com.ro.core.RoReason
+import com.ro.core.RoSdkEntry
+import com.ro.core.telemetry.RoClock
+import com.ro.core.telemetry.TelemetryClient
+import com.ro.core.telemetry.TelemetryNames
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+/**
+ * **主线程调度器**（宿主注入）。
+ *
+ * 适配器只声明「要不要主线程」，**切换由宿主做**（adapter-interface.md §4.1）。
+ * Android 宿主用 `Handler(Looper.getMainLooper())` 实现；测试里用同步实现。
+ */
+interface MainThreadDispatcher {
+
+    /** 把任务投递到主线程。 */
+    fun post(block: () -> Unit)
+
+    /** 当前是否已经在主线程。 */
+    val isMainThread: Boolean
+}
+
+/** 同步执行的调度器（测试 / 无 UI 环境下使用）。 */
+class ImmediateMainThreadDispatcher : MainThreadDispatcher {
+
+    override fun post(block: () -> Unit) {
+        block()
+    }
+
+    override val isMainThread: Boolean = true
+}
+
+/**
+ * **宿主执行层**：把 Core 产出的动作真正执行掉（主计划 T4.1 / T4.3）。
+ *
+ * 宿主必须保证的三件事（adapter-interface.md §4.1）：
+ *  1. **异常必须被捕获** —— 一个 SDK 崩了不能带崩游戏；
+ *  2. **必须设置超时并可中断** —— 单 SDK 超时不能吃掉整个 init 预算；
+ *  3. **主线程切换由宿主做** —— 适配器只声明需求。
+ *
+ * @property adapterFactory 适配器工厂（**零反射**，见 `com.ro.adapter.RoAdapterRegistry`）。
+ * @property healthGuard 熔断器 + 异常隔离。
+ * @property budget init 预算。
+ * @property mainThread 主线程调度器。
+ * @property background 工作线程池；`null` = 同步执行（此时超时 **无法中断**，仅用于测试）。
+ * @property clock 双时钟（**由遥测子系统持有**，宿主不自己实现一套）。
+ * @property disableGate SDK 禁用闸门；`null` = 没有闸门（崩溃熔断 / 远程 kill-switch 未接入）。
+ */
+class HostExecutor(
+    private val adapterFactory: RoAdapterFactory,
+    private val healthGuard: HealthGuard = HealthGuard(),
+    private val budget: BudgetExecutor,
+    private val mainThread: MainThreadDispatcher = ImmediateMainThreadDispatcher(),
+    private val background: ExecutorService? = null,
+    private val clock: RoClock,
+    private val telemetry: TelemetryClient? = null,
+    private val context: RoContext = RoContext(null),
+    private val disableGate: SdkDisableGate? = null,
+) {
+
+    /** 一次 init 的结果。 */
+    enum class InitOutcome {
+        /** 成功。 */
+        OK,
+
+        /** 超时（已中断）。 */
+        TIMEOUT,
+
+        /** 抛了异常（已隔离，游戏不受影响）。 */
+        EXCEPTION,
+
+        /** 该 SDK 已熔断。 */
+        CIRCUIT_OPEN,
+
+        /** 预算耗尽。 */
+        BUDGET_EXCEEDED,
+
+        /** 找不到对应的适配器（`adapter_id` 未注册）。 */
+        ADAPTER_NOT_FOUND,
+    }
+
+    /** 执行一次 init。 */
+    fun executeInit(entry: RoSdkEntry, adapterId: Int): InitOutcome {
+        val sdkId = entry.sdkId
+
+        // ⓿ 禁用闸门：崩溃熔断 / 远程 kill-switch 命中的 SDK 本次不初始化。
+        //    原因码由闸门给出（circuit_open / disabled），遥测只报一条 skipped。
+        val gate = disableGate
+        if (gate != null && gate.isDisabled(sdkId)) {
+            val reason = gate.reasonOf(sdkId)
+            telemetry?.sdkInitSkipped(sdkId, reason, null)
+            return InitOutcome.CIRCUIT_OPEN
+        }
+
+        // ① 熔断：已熔断的 SDK 本次会话不再尝试。
+        if (healthGuard.isCircuitOpen(sdkId)) {
+            telemetry?.sdkInitSkipped(sdkId, RoReason.CIRCUIT_OPEN, null)
+            return InitOutcome.CIRCUIT_OPEN
+        }
+
+        // ② 预算：预算耗尽就不再 init（budget 是宿主职责，Core 不管）。
+        if (budget.isExhausted()) {
+            telemetry?.budgetExceeded("init_total", budget.spentMs, budget.totalBudgetMs, sdkId)
+            telemetry?.sdkInitSkipped(sdkId, RoReason.BUDGET, null)
+            return InitOutcome.BUDGET_EXCEEDED
+        }
+
+        // ③ 找适配器：未注册 → 上报 adapter_not_found，不崩溃。
+        val adapter = adapterFactory.create(sdkId, adapterId)
+        if (adapter == null) {
+            telemetry?.sdkInitEnd(sdkId, 0, TelemetryNames.RESULT_EXCEPTION, "adapter_not_found")
+            return InitOutcome.ADAPTER_NOT_FOUND
+        }
+
+        val timeoutMs = budget.effectiveTimeoutMs(entry.timeoutMs)
+        telemetry?.sdkInitBegin(sdkId, entry.trigger, entry.priority, entry.requiresConsent != 0)
+
+        val startedAt = clock.monoMs()
+        return try {
+            val result = runInit(adapter, timeoutMs)
+            val elapsed = (clock.monoMs() - startedAt).toInt()
+            when (result) {
+                RunResult.OK -> {
+                    healthGuard.onSuccess(sdkId)
+                    telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_OK)
+                    budget.record(elapsed)
+                    InitOutcome.OK
+                }
+                RunResult.TIMEOUT -> {
+                    healthGuard.onFailure(sdkId)
+                    telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_TIMEOUT)
+                    budget.record(elapsed)
+                    InitOutcome.TIMEOUT
+                }
+                RunResult.EXCEPTION -> {
+                    onAdapterFailure(sdkId, elapsed)
+                    InitOutcome.EXCEPTION
+                }
+            }
+        } catch (t: Throwable) {
+            // 兜底：连「执行 init」这一步本身都炸了，也不许把游戏带崩。
+            onAdapterFailure(sdkId, (clock.monoMs() - startedAt).toInt())
+            InitOutcome.EXCEPTION
+        }
+    }
+
+    /** 关掉工作线程池。 */
+    fun close() {
+        background?.shutdownNow()
+    }
+
+    private fun onAdapterFailure(sdkId: Int, elapsedMs: Int) {
+        val opened = healthGuard.onFailure(sdkId)
+        telemetry?.sdkInitEnd(sdkId, elapsedMs, TelemetryNames.RESULT_EXCEPTION, "exception")
+        if (opened) {
+            telemetry?.circuitOpen(sdkId, healthGuard.failureCount(sdkId), "java")
+        }
+    }
+
+    private enum class RunResult { OK, TIMEOUT, EXCEPTION }
+
+    private fun runInit(adapter: RoAdapter, timeoutMs: Int): RunResult {
+        // 同步模式（无工作线程池）：直接在当前线程跑；此时 **无法中断**，
+        // 超时只是「记账」——真机必须提供工作线程池。
+        if (background == null) {
+            return try {
+                adapter.init(context, timeoutMs)
+                RunResult.OK
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                RunResult.EXCEPTION
+            }
+        }
+
+        val future: Future<*> = background.submit {
+            if (adapter.requiresMainThread) {
+                // 需要主线程：投递过去，并等它完成（超时由等待方负责）。
+                val latch = CountDownLatch(1)
+                mainThread.post {
+                    try {
+                        adapter.init(context, timeoutMs)
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                latch.await()
+            } else {
+                adapter.init(context, timeoutMs)
+            }
+        }
+        return try {
+            future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            RunResult.OK
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            RunResult.TIMEOUT
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            RunResult.EXCEPTION
+        } catch (e: java.util.concurrent.ExecutionException) {
+            val cause = e.cause
+            if (cause is VirtualMachineError) throw cause
+            RunResult.EXCEPTION
+        }
+    }
+
+    companion object {
+        /**
+         * 建一个后台工作线程池（宿主用）。
+         *
+         * 线程数很少：RO 的 init 是 **低频、低并发** 的，不需要大池子。
+         */
+        fun defaultBackgroundPool(threads: Int = 2): ExecutorService =
+            Executors.newFixedThreadPool(threads) { runnable ->
+                Thread(runnable, "ro-init").apply { isDaemon = true }
+            }
+    }
+}

@@ -1,0 +1,232 @@
+{
+  "$comment": "RO SDK enum table v1 (= fingerprint library v1). PUBLIC STRUCTURE ONLY. Per ADR-007 the structural facts here are already public on Maven Central / CocoaPods / UPM, so this file is open source. Empirical judgments (init_cost, suggested trigger, regional risk, maturity score) MUST NOT live here - they belong to the cloud (see main plan 2.7.2). coordinates.swiftpm is the SwiftPM repository URL - SwiftPM resolves by repository, not by product name, so it differs from coordinates.cocoapods.",
+  "version": 1,
+  "spec_version": "1.0",
+  "max_sdk_id": 31,
+  "rules": {
+    "ids_are_append_only": true,
+    "ids_are_never_reused": true,
+    "why": "plan.bin stores sdk_id as a numeric value. Reusing or renumbering an id would silently repoint every previously built plan."
+  },
+  "sdks": [
+    {
+      "sdk_id": 0,
+      "id": "appsflyer",
+      "display_name": "AppsFlyer",
+      "category": "attribution",
+      "managed": true,
+      "requires_consent_by_default": true,
+      "coordinates": {
+        "maven": "com.appsflyer:appsflyer-sdk",
+        "cocoapods": "AppsFlyerFramework",
+        "swiftpm": "https://github.com/appsflyer/AppsFlyerFramework.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.appsflyer.AppsFlyerLib",
+          "method": "init",
+          "signature": "init(Settings, ConversionListener)"
+        },
+        {
+          "platform": "ios",
+          "symbol": "AppsFlyerLib",
+          "method": "start",
+          "signature": "start(Options, completionHandler:)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 1,
+      "id": "max",
+      "display_name": "AppLovin MAX",
+      "category": "monetization",
+      "managed": true,
+      "requires_consent_by_default": true,
+      "coordinates": {
+        "maven": "com.applovin:applovin-sdk",
+        "cocoapods": "AppLovinSDK",
+        "swiftpm": "https://github.com/appLovin/AppLovinSDK.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.applovin.sdk.AppLovinSdk",
+          "method": "initializeSdk",
+          "signature": "initializeSdk(Context)"
+        },
+        {
+          "platform": "ios",
+          "symbol": "ALSdk",
+          "method": "startWithCompletionHandler",
+          "signature": "startWithCompletionHandler(MediationInitCompletionHandler)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 2,
+      "id": "onesignal",
+      "display_name": "OneSignal",
+      "category": "push",
+      "managed": true,
+      "requires_consent_by_default": false,
+      "coordinates": {
+        "maven": "com.onesignal:onesignal-sdk",
+        "cocoapods": "OneSignal",
+        "swiftpm": "https://github.com/OneSignal/OneSignal-iOS-SDK.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.onesignal.OneSignal",
+          "method": "init",
+          "signature": "init(Context, OneSignalPush)"
+        },
+        {
+          "platform": "ios",
+          "symbol": "OneSignal",
+          "method": "initialize",
+          "signature": "initialize(_:pushNotification:)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 3,
+      "id": "firebase_analytics",
+      "display_name": "Firebase Analytics",
+      "category": "analytics",
+      "managed": true,
+      "requires_consent_by_default": true,
+      "coordinates": {
+        "maven": "com.google.firebase:firebase-analytics",
+        "cocoapods": "FirebaseAnalytics",
+        "swiftpm": "https://github.com/firebase/firebase-ios-sdk.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.google.firebase.analytics.FirebaseAnalytics",
+          "method": "getInstance",
+          "signature": "getInstance(Context)"
+        },
+        {
+          "platform": "ios",
+          "symbol": "FIRAnalytics",
+          "method": "configure",
+          "signature": "configure()"
+        }
+      ]
+    },
+    {
+      "sdk_id": 4,
+      "id": "crashlytics",
+      "display_name": "Firebase Crashlytics",
+      "category": "crash",
+      "managed": false,
+      "requires_consent_by_default": false,
+      "coordinates": {
+        "maven": "com.google.firebase:firebase-crashlytics",
+        "cocoapods": "FirebaseCrashlytics",
+        "swiftpm": "https://github.com/firebase/firebase-ios-sdk.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.google.firebase.crashlytics.FirebaseCrashlytics",
+          "method": "getInstance",
+          "signature": "getInstance()"
+        }
+      ]
+    },
+    {
+      "sdk_id": 5,
+      "id": "adjust",
+      "display_name": "Adjust",
+      "category": "attribution",
+      "managed": false,
+      "requires_consent_by_default": true,
+      "coordinates": {
+        "maven": "com.adjust.sdk:adjust-android",
+        "cocoapods": "Adjust",
+        "swiftpm": "https://github.com/adjust/ios_sdk.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.adjust.sdk.Adjust",
+          "method": "init",
+          "signature": "init(AdjustConfig)"
+        },
+        {
+          "platform": "ios",
+          "symbol": "Adjust",
+          "method": "initSdk",
+          "signature": "initSdk(AdjustConfig)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 6,
+      "id": "braze",
+      "display_name": "Braze",
+      "category": "push",
+      "managed": false,
+      "requires_consent_by_default": false,
+      "coordinates": {
+        "maven": "com.braze:android-sdk-ui",
+        "cocoapods": "BrazeUI",
+        "swiftpm": "https://github.com/braze/braze-ios-sdk.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.braze.Braze",
+          "method": "initialize",
+          "signature": "initialize(android.content.Context, BrazeFileUtils)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 7,
+      "id": "amplitude",
+      "display_name": "Amplitude",
+      "category": "analytics",
+      "managed": false,
+      "requires_consent_by_default": true,
+      "coordinates": {
+        "maven": "com.amplitude:amplitude-android",
+        "cocoapods": "Amplitude",
+        "swiftpm": "https://github.com/amplitude/Amplitude-iOS-Analytics.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.amplitude.Amplitude",
+          "method": "initialize",
+          "signature": "initialize(Context)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 8,
+      "id": "unity_ads",
+      "display_name": "Unity Ads",
+      "category": "monetization",
+      "managed": false,
+      "requires_consent_by_default": true,
+      "coordinates": {
+        "maven": "com.unity3d.ads:unity-ads",
+        "cocoapods": "UnityAds",
+        "swiftpm": "https://github.com/Unity-Technologies/UnityAds.git"
+      },
+      "init_anchors": [
+        {
+          "platform": "android",
+          "symbol": "com.unity3d.ads.UnityAds",
+          "method": "initialize",
+          "signature": "initialize(Activity, UnityAdsLoadOptions, IUnityAdsInitializeListener)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Gradle / Kotlin / JVM
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+*.class
+*.log
+
+# Swift
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+
+# Node
+node_modules/
+*.tsbuildinfo
+
+# 产物
+*.bin
+plan.bin
+!golden/**/*.bin
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 本地工具链（不进入仓库）
+.toolchain/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 抓包与临时
+*.har
+/tmp/

@@ -1,0 +1,64 @@
+// swift-tools-version:5.9
+//
+// RO —— Runtime Orchestrator 的 Swift / iOS 端实现。
+//
+// 本包 **零第三方依赖**：SwiftPM 必须能在 **无网络** 的环境里解析成功。
+// 因此 JSON 解析、SHA-256、HTTP 传输全部是本仓自带的最小实现（见各 target 内的说明）。
+//
+// 目标划分（与 core-abi.md / telemetry-spec.md / adapter-interface.md 对齐）：
+//
+// | target          | 职责                                                        | 允许 I/O / 线程 / 时钟 |
+// |-----------------|-------------------------------------------------------------|------------------------|
+// | `RoCore`        | **纯函数调度器**（core-abi.md §3 / §5.1）                     | ❌ 全部禁止             |
+// | `RoAdapter`     | 适配器协议（adapter-interface.md §3.2）+ 零反射注册表          | ❌ 协议本身是纯声明     |
+// | `RoTelemetry`   | 遥测子系统（telemetry-spec.md）：事件 / 会话 / 双时钟 / outbox | ✅ 允许                 |
+// | `RoCoreHost`    | 宿主执行层：plan.bin 解码、调度、线程、超时、熔断、预算        | ✅ 允许                 |
+// | `RoGoldenSupport` | golden runner 的可复用部分：JSON 解析 / 向量模型 / 输出格式  | ✅ 只读输入             |
+// | `RoGoldenRunner`| golden runner 可执行文件（scripts/GOLDEN-RUNNER-CONTRACT.md） | ✅ 允许（只读输入 + 写输出）|
+//
+// > **为什么多一个 `RoGoldenSupport`**：输出格式（`action,sdk_id,reason` 的分隔符、
+// > 空动作行要不要尾随空格）是 **跨端逐字节比对** 的契约，必须能被 **单测** 覆盖；
+// > 而 executable target **不能** 被 test target 依赖。
+// > 因此把「解析 + 格式 + 跑批」放进一个库 target，runner 与单测 **跑同一份代码**。
+// > 它 **不在** `products` 里 —— 不是对外发布的库，只是包内工具。
+//
+// > ⚠️ **`.windows` 平台刻意不声明**：CI 的 Swift job 跑在 macOS 上，
+// > 声明一个用不到的平台只会给老版本 SwiftPM 增加 manifest 解析风险，收益为零。
+// > 需要时在 `platforms:` 里加一行 `.windows` 即可（本包的代码只用 Foundation / Dispatch，
+// > 两者在 Windows 上都可用）。
+import PackageDescription
+
+let package = Package(
+    name: "RuntimeOrchestrator",
+    platforms: [
+        .iOS(.v14),
+        .macOS(.v12),
+    ],
+    products: [
+        // 纯函数 Core：游戏与其它宿主直接依赖它。
+        .library(name: "RoCore", targets: ["RoCore"]),
+        // 适配器协议：SDK 适配器 artifact 依赖它。
+        .library(name: "RoAdapter", targets: ["RoAdapter"]),
+        // 遥测子系统。
+        .library(name: "RoTelemetry", targets: ["RoTelemetry"]),
+        // 宿主执行层：Unity / Cocos 的 iOS 壳层依赖它。
+        .library(name: "RoCoreHost", targets: ["RoCoreHost"]),
+        // golden runner。
+        //
+        // ⚠️ **产物名必须是 `ro-golden-runner`**：`scripts/check-golden.sh` 找的是
+        // `core/swift/.build/debug/ro-golden-runner`；target 名 `RoGoldenRunner` 只决定
+        // 源码目录，**产物名由 product 决定**。
+        .executable(name: "ro-golden-runner", targets: ["RoGoldenRunner"]),
+    ],
+    targets: [
+        .target(name: "RoCore"),
+        .target(name: "RoAdapter"),
+        .target(name: "RoTelemetry"),
+        .target(name: "RoCoreHost", dependencies: ["RoCore", "RoAdapter", "RoTelemetry"]),
+        .target(name: "RoGoldenSupport", dependencies: ["RoCore"]),
+        .executableTarget(name: "RoGoldenRunner", dependencies: ["RoCore", "RoGoldenSupport"]),
+        .testTarget(name: "RoCoreTests", dependencies: ["RoCore", "RoGoldenSupport"]),
+        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry"]),
+        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost"]),
+    ]
+)

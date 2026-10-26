@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# =============================================================================
+# 断言 ①（主计划 §2.7.2）：开源仓 `ro` 的产物中**无任何 DEX / Mach-O 解析符号**。
+#
+# 为什么需要它
+# ------------
+# ADR-006 规定：开源二进制里**物理上不存在** DEX 解析器，字节码级扫描能力
+# 只允许存在于闭源服务端。断言 ① 把「能力边界」从口头承诺变成可机器判定的约束，
+# 也保证了 `ro-cli bypass-scan` 永远只是**源码文本级**工具。
+#
+# 用法
+# ----
+#   scripts/assert-no-dex-symbols.sh [仓库根目录]
+#   默认仓库根 = 本脚本所在目录的上一级。
+#   环境变量：
+#     RO_PYTHON=...            指定 Python 3 解释器
+#     RO_CLI_BIN=path[:path]   显式指定已构建的 ro-cli 产物（冒号分隔）。
+#                               用于 cargo 的 target-dir 不在仓库内时
+#                               （例如全局 CARGO_TARGET_DIR）。
+#     CARGO_TARGET_DIR=...     cargo 的 target 目录；脚本会自动在其中找产物。
+#     RO_NATIVE_SCAN_EXTRA_EXCLUDE=dir1,dir2
+#                                额外排除的目录名（冒号/逗号分隔），默认空。
+#                                例：fixtures/bytecode 用于存放自建合成 APK/IPA 的场景。
+#
+# 判定内容
+# --------
+#   ①-A 源码树里没有 DEX / Mach-O / ELF / Windows PE / Java class 等原生二进制
+#       （按**文件头魔数**判定，不依赖 `file` 命令，三平台行为一致）
+#   ①-B 源码树里没有禁止的打包产物：*.so *.aar *.apk *.ipa *.dylib *.a
+#       以及 .framework / .xcframework 目录
+#   ①-C 已构建的产物二进制（如 target/release/ro-cli）里没有 DEX / Mach-O
+#       **解析器符号**（DexFile / ClassDefItem / MachoHeader / LC_SEGMENT 等）
+#
+# 排除目录
+# --------
+#   .git/ target/ build/ node_modules/ .gradle/ .build/ DerivedData/ dist/ tmp/
+#   以及 gradle/wrapper/（Gradle wrapper 是官方分发的引导 jar，属工具链而非编译产物）
+#
+# 失败方式
+# --------
+#   任一硬性检查失败 → 打印 [FAIL] 并以非 0 退出码结束。
+#   ①-A / ①-B 是硬性检查：源码树里出现原生二进制即失败，不存在「跳过」分支
+#   （否则门禁形同虚设）。
+#   ①-C 需要**已构建的产物**才有意义；找不到产物时跳过并提示如何构建——
+#   这不是「无法判定就放过」，而是「这一项此刻没有可检查的对象」。
+# =============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+
+ROOT="${1:-$RO_REPO_ROOT}"
+
+if [ ! -d "$ROOT" ]; then
+  ro_fail "仓库根目录不存在: $ROOT"
+  exit 1
+fi
+
+PY="$(ro_need_python)"
+
+EXCLUDE_DIRS=".git,target,build,node_modules,.gradle,.build,DerivedData,dist,tmp,.idea,.vscode,__pycache__"
+EXTRA_EXCLUDE="${RO_NATIVE_SCAN_EXTRA_EXCLUDE:-}"
+if [ -n "$EXTRA_EXCLUDE" ]; then
+  EXTRA_EXCLUDE="$(printf '%s' "$EXTRA_EXCLUDE" | tr ':' ',')"
+  EXCLUDE_DIRS="$EXCLUDE_DIRS,$EXTRA_EXCLUDE"
+fi
+
+FAILED=0
+
+# ---------------------------------------------------------------------------
+# ①-A / ①-B：源码树扫描
+# ---------------------------------------------------------------------------
+TMP_MAGIC="$(mktemp)"
+TMP_EXT="$(mktemp)"
+trap 'rm -f "$TMP_MAGIC" "$TMP_EXT"' EXIT
+
+set +e
+"$PY" "$RO_LIB_DIR/magic.py" scan --root "$ROOT" \
+  --exclude-dir "$EXCLUDE_DIRS" \
+  --exclude-path "gradle/wrapper" >"$TMP_MAGIC" 2>&1
+MAGIC_RC=$?
+"$PY" "$RO_LIB_DIR/magic.py" ext --root "$ROOT" \
+  --exclude-dir "$EXCLUDE_DIRS" \
+  --exclude-path "gradle/wrapper" >"$TMP_EXT" 2>&1
+EXT_RC=$?
+set -e
+
+if [ "$MAGIC_RC" -ne 0 ]; then
+  cat "$TMP_MAGIC"
+  ro_fail "断言 ①-A 失败：开源仓源码树中存在原生二进制（DEX / Mach-O / ELF / PE / class）"
+  FAILED=1
+else
+  ro_pass "断言 ①-A 通过：源码树中无原生二进制（魔数检查）"
+fi
+
+if [ "$EXT_RC" -ne 0 ]; then
+  cat "$TMP_EXT"
+  ro_fail "断言 ①-B 失败：开源仓源码树中存在禁止的打包产物（*.so/*.aar/*.apk/*.ipa/*.dylib/*.a/.framework）"
+  FAILED=1
+else
+  ro_pass "断言 ①-B 通过：源码树中无禁止的打包产物扩展名"
+fi
+
+# ---------------------------------------------------------------------------
+# ①-C：已构建产物里的解析器符号
+# ---------------------------------------------------------------------------
+ARTIFACTS=""
+for candidate in \
+  "$ROOT/target/release/ro-cli" \
+  "$ROOT/target/release/ro-cli.exe" \
+  "$ROOT/target/debug/ro-cli" \
+  "$ROOT/target/debug/ro-cli.exe" \
+  "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/release/ro-cli}" \
+  "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/release/ro-cli.exe}" \
+  "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/debug/ro-cli}" \
+  "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/debug/ro-cli.exe}"
+do
+  if [ -f "$candidate" ]; then
+    ARTIFACTS="$ARTIFACTS $candidate"
+  fi
+done
+
+# 显式指定（用于 cargo target-dir 在仓库外的场景）。
+if [ -n "${RO_CLI_BIN:-}" ]; then
+  IFS=':' read -r -a explicit_bins <<<"$RO_CLI_BIN"
+  for candidate in "${explicit_bins[@]}"; do
+    if [ -f "$candidate" ]; then
+      ARTIFACTS="$ARTIFACTS $candidate"
+    fi
+  done
+fi
+
+if [ -z "$ARTIFACTS" ]; then
+  ro_skip "断言 ①-C 跳过：未找到已构建的 ro-cli 二进制（target/{release,debug}/ro-cli）"
+  ro_note "CI 中请在执行 cargo build 之后再跑本脚本，符号扫描才有意义"
+  ro_note "target-dir 不在仓库内时可用 RO_CLI_BIN=/path/to/ro-cli 指定产物"
+else
+  # shellcheck disable=SC2086
+  set +e
+  # shellcheck disable=SC2086
+  "$PY" "$RO_LIB_DIR/magic.py" symbols $ARTIFACTS
+  SYM_RC=$?
+  set -e
+  if [ "$SYM_RC" -ne 0 ]; then
+    ro_fail "断言 ①-C 失败：产物二进制中发现 DEX / Mach-O 解析器符号"
+    FAILED=1
+  else
+    ro_pass "断言 ①-C 通过：产物二进制中无 DEX / Mach-O 解析器符号"
+  fi
+fi
+
+if [ "$FAILED" -ne 0 ]; then
+  exit 1
+fi
+exit 0

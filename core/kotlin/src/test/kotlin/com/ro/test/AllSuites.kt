@@ -1,0 +1,21 @@
+package com.ro.test
+
+import com.ro.testkit.TestRegistry
+
+/**
+ * **测试套件总入口**。
+ *
+ * 由 `com.ro.testkit.RoTestMain` 调用；Gradle 的 `roTest` 任务负责拉起它。
+ */
+fun registerAllSuites(r: TestRegistry) {
+    coreGoldenVectorSuite(r)
+    coreAlgorithmSuite(r)
+    sourceScanSuite(r)
+    hostSuite(r)
+    telemetrySuite(r)
+    // 主计划 M1 / M3 / M4 / M5 的端上组件：
+    triggerSuite(r)   // T1.7 触发源
+    loginSuite(r)     // T3.9 登录态来源抽象
+    governSuite(r)    // T4.4 崩溃熔断 + T4.5 远程降级与开关
+    contentSuite(r)   // T5.4 运行期内容通道（客户端一半）
+}

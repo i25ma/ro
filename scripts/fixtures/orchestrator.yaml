@@ -1,0 +1,72 @@
+# =============================================================================
+# 跨平台确定性检查的固定输入（CI job: determinism）
+#
+# 这份 YAML 必须满足 spec/plan-layout.md §6 的确定性要求：
+#   * 不含绝对路径、机器名、时间戳、随机值；
+#   * key 顺序稳定；
+#   * 全部为整数毫秒 / 字节（无浮点）；
+#   * 4 个 SDK 覆盖 v1 目标集，并带一条 dependsOn 以触发构建期拓扑排序，
+#     从而让「拓扑序」也进入确定性验证范围。
+#
+# CI 用法（.github/workflows/ci.yml · determinism job）：
+#   cargo run -p ro-cli -- build <this file> --out plan.bin
+#   → 各平台 runner 上传 plan.bin → compare job 断言 sha256 完全一致。
+#
+# 变体对照：scripts/fixtures/variants/orchestrator.yaml 是**语义等价、书写形式不同**的版本
+# （改了注释 / 缩进 / 同级键顺序 / sdks 数组顺序），按主计划 §2.2.4 变体测试 V1~V6，
+# 它应当与本文件产出**完全相同**的 sha256。
+# =============================================================================
+version: 1
+
+budgets:
+  coldStartP95Ms: 2000
+  initBudgetMs: 350
+  sizeBudgetKb: 300
+  initTimeoutMs: 300
+
+consent:
+  mode: att
+  timeoutMs: 800
+  onTimeout: deny
+  onDeny: skip
+  onRevoke: skip
+
+sdks:
+  - id: appsflyer
+    adapter: ro-adapter-appsflyer-android
+    priority: 10
+    trigger: consent
+    requires: [consent]
+    onMainThread: false
+    timeoutMs: 200
+    enabled: true
+
+  - id: max
+    adapter: ro-adapter-max-android
+    priority: 20
+    trigger: firstFrame
+    requires: [consent, login]
+    dependsOn: [appsflyer]
+    conditionTimeoutMs: 60000
+    onConditionTimeout: skip
+    onMainThread: false
+    timeoutMs: 300
+    enabled: true
+
+  - id: onesignal
+    adapter: ro-adapter-onesignal-android
+    priority: 5
+    trigger: firstFrame
+    requires: []
+    onMainThread: false
+    timeoutMs: 100
+    enabled: true
+
+  - id: firebase_analytics
+    adapter: ro-adapter-firebase-analytics-android
+    priority: 30
+    trigger: idle
+    requires: [consent]
+    onMainThread: false
+    timeoutMs: 150
+    enabled: true

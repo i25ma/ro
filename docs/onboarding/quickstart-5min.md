@@ -1,0 +1,333 @@
+# 5 分钟快速接入指南
+
+> **本文件是 RO 的客户接入指南**，覆盖 Android 与 iOS 的完整链路。
+> 目标：**读完这一页就能接完**。接入耗时目标 ≤1 小时（主计划 T5.3 的验收标准）。
+
+- **适用版本**：RO v1（`ro-core-android` / `ro-core-ios` 1.0.0）
+- **前置条件**：能构建出 release 包的 Android / iOS 工程；已接入至少一个第三方 SDK
+- **耗时**：约 30–60 分钟（其中**真机验证**另需一台设备）
+
+---
+
+## 0. 你将要做什么（30 秒）
+
+1. 加依赖（core + 你用到的 adapter）
+2. 放一个 `orchestrator.yaml`，编译成 `plan.bin` 打进包
+3. 在 `Application` / `AppDelegate` 里**装一次**编排器
+4. 把**同意结果**和**登录状态**喂进去
+5. 触发源交给 RO
+6. **删掉原来手写的 SDK init 调用**
+7. 跑 `ro-cli bypass-scan` 确认没有残留
+
+---
+
+## 1. 加依赖
+
+只加 **core + 你实际用到的 adapter**——没引入的 adapter 根本不进包体。
+
+### Android（Gradle）
+
+```groovy
+dependencies {
+    implementation("com.ro:ro-core-android:1.0.0")
+
+    // 按需添加，不要全加
+    implementation("com.ro:ro-adapter-appsflyer-android:1.0.0")
+    implementation("com.ro:ro-adapter-max-android:1.0.0")
+    implementation("com.ro:ro-adapter-onesignal-android:1.0.0")
+    implementation("com.ro:ro-adapter-firebase-analytics-android:1.0.0")
+}
+```
+
+### iOS（Swift Package Manager）
+
+```swift
+.package(url: "https://github.com/<org>/ro.git", from: "1.0.0")
+```
+
+```swift
+.target(
+    name: "Game",
+    dependencies: [
+        .product(name: "ROOrchestrator", package: "ro"),
+        .product(name: "ROAdapterAppsFlyer", package: "ro"),   // 按需添加
+        .product(name: "ROAdapterMAX", package: "ro"),
+    ]
+)
+```
+
+> **包体预期**：端上 Core + 全部 adapter 胶水层合计 **≤300KB**（Android ≤120KB / iOS ≤150KB）。
+> SDK 本身的体积是你本来就要付的，不算 RO 的账。
+
+---
+
+## 2. 放一个 `orchestrator.yaml`
+
+放在工程根目录（**进 Git**，它是结构契约）：
+
+```yaml
+version: 1
+
+budgets:
+  coldStartP95Ms: 2000
+  initBudgetMs: 350
+
+consent:
+  mode: att            # iOS=att / Android=cmp / 手动=manual
+  timeoutMs: 800
+  onTimeout: deny      # 安全默认：同意状态未知 → 拒绝追踪（不可改）
+  onDeny: skip
+
+sdks:
+  - id: appsflyer
+    trigger: consent          # 同意后才初始化
+    requires: [consent]
+    priority: 10
+    timeoutMs: 200
+
+  - id: max
+    trigger: firstFrame       # 首帧后初始化
+    requires: [consent]
+    priority: 20
+    timeoutMs: 300
+
+  - id: onesignal
+    trigger: firstFrame       # 推送不需要同意
+    requires: []
+    priority: 5
+
+  - id: firebase_analytics
+    trigger: idle             # 空闲时初始化，不抢启动
+    requires: [consent]
+    priority: 30
+```
+
+**三个维度各自独立**（别把它们混用）：
+
+| 字段 | 回答的问题 | 取值 |
+|---|---|---|
+| `trigger` | **何时**可以执行（时间） | `consent` / `firstFrame` / `idle` / `manual` |
+| `requires` | **必须先满足什么**（状态） | `consent` / `login` |
+| `dependsOn` | **必须排在谁之后**（顺序） | 其它 SDK 的 `id` |
+
+> **`requires` 里带 `consent` 的 SDK，在同意之前绝不会初始化**——这是合规的硬保证。
+
+### 编译成 `plan.bin`
+
+```bash
+ro-cli validate orchestrator.yaml      # 先校验
+ro-cli build orchestrator.yaml --out app/src/main/assets/plan.bin
+```
+
+iOS 把 `plan.bin` 加进 target 的 resources（同名 `plan.bin`）。
+
+> **YAML 不进包。** 只有编译后的 `plan.bin` 进包——客户端因此不需要 YAML/JSON 解析器。
+> **同一份 YAML 在 Windows / macOS / Linux 上编译出的 `plan.bin` 字节完全一致**，
+> 所以 CI 缓存与跨平台协作不会出问题。
+
+---
+
+## 3. 装一次编排器
+
+### Android
+
+```kotlin
+class GameApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+
+        val planBytes = assets.open("plan.bin").use { it.readBytes() }
+        RoOrchestrator.instance.install(context = this, planBytes = planBytes)
+    }
+}
+```
+
+### iOS
+
+```swift
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        if let url = Bundle.main.url(forResource: "plan", withExtension: "bin"),
+           let data = try? Data(contentsOf: url) {
+            ROOrchestrator.shared.install(plan: data)
+        }
+        return true
+    }
+}
+```
+
+> **`plan.bin` 校验失败时会 fail-safe 降级为「全部手动初始化」**（你原来的老路径兜底），
+> 绝不会崩溃。启动后看一眼日志确认 plan 被正确加载。
+
+---
+
+## 4. 接同意门闩（**最容易出错的一步**）
+
+### iOS：把 ATT 调用迁过来
+
+> ⚠️ **iOS 的系统 API 无法被 hook**，所以 `ATTrackingManager.requestTrackingAuthorization`
+> 必须由你的代码调用，**结果**再喂给 RO。
+
+```swift
+import AppTrackingTransparency
+
+func requestTrackingIfNeeded() {
+    ATTrackingManager.requestTrackingAuthorization { status in
+        ROOrchestrator.shared.onConsent(status == .authorized ? .granted : .denied)
+    }
+}
+```
+
+> **关键**：授权弹窗**出现之前**，所有 `requires: [consent]` 的 SDK 都不应该被初始化。
+> 如果你看到 ATT 弹窗出来时归因 SDK 已经跑了，说明第 6 步没做干净。
+
+### Android：CMP 回调里喂结果
+
+```kotlin
+// 你的 CMP（Google UMP / 自研）回调里：
+RoOrchestrator.instance.onConsent(if (granted) RoConsent.GRANTED else RoConsent.DENIED)
+```
+
+### 用户撤回同意
+
+```kotlin
+RoOrchestrator.instance.onConsent(RoConsent.DENIED)   // 立即停用追踪类 SDK，无需重启
+```
+
+---
+
+## 5. 接登录态（可选，但游戏客户基本都要）
+
+RO **不提供账号系统，只消费登录状态**——你登录成功 / 登出时告诉它一声：
+
+```kotlin
+RoOrchestrator.instance.onLoginChanged(RoLoginState.LOGGED_IN)
+RoOrchestrator.instance.onLoginChanged(RoLoginState.LOGGED_OUT)
+```
+
+```swift
+ROOrchestrator.shared.onLoginChanged(.loggedIn)
+ROOrchestrator.shared.onLoginChanged(.loggedOut)
+```
+
+配 `requires: [login]` 的 SDK（例如支付 SDK、登录后才展示的广告位）会**等登录后才初始化**。
+**RO 不携带任何用户标识**（不传 user_id，只传状态）。
+
+> **登出也必须上报**——否则 `requires: [login]` 的 SDK 会在登出后仍保持已初始化。
+
+---
+
+## 6. **删掉原来手写的 SDK init 调用**（必做）
+
+这是整个接入里**唯一不能省**的一步。
+
+```kotlin
+// ❌ 删掉这些
+// AppsFlyerLib.getInstance().init(settings, listener)
+// AppLovinSdk.initializeSdk(context)
+// OneSignal.init(context, push)
+
+class GameApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        RoOrchestrator.instance.install(context = this, planBytes = planBytes)
+        // 不再有任何 SDK 的 init 调用
+    }
+}
+```
+
+```swift
+// ❌ 删掉这些
+// AppsFlyerLib.start(with: options) { ... }
+// ALSdk.startWithCompletionHandler { ... }
+// OneSignal.initialize(self)
+```
+
+**为什么必须删**：留着就等于**绕过了门闩**——初始化时机不受 `plan.bin` 编排、耗时不进遥测、
+崩溃不被隔离、审核时也无法说明"哪些 SDK 在什么条件下初始化"。
+
+**怎么确认删干净**（不需要真机）：
+
+```bash
+ro-cli bypass-scan path/to/your/project
+# 期望：0 findings
+```
+
+> `bypass-scan` 是**源码文本级**扫描，扫 `.kt` / `.java` / `.swift` / `.m` / `.cs` 里的
+> 第三方 SDK 初始化调用。**它只看源码**——字节码级扫描是商业版的服务端能力，不在开源 CLI 里。
+> 它的规则表来自 [`spec/sdk-enum.json`](../../spec/sdk-enum.json) 的 `init_anchors`。
+
+---
+
+## 7. 触发源
+
+| 触发源 | 谁来触发 | 你要做什么 |
+|---|---|---|
+| `consent` | RO | 不用管——第 4 步喂了同意结果就会触发 |
+| `firstFrame` | RO | 不用管——Android 用 Choreographer 首个 vsync，iOS 用 CADisplayLink 首个 vsync |
+| `idle` | RO | 不用管——宿主空闲时触发，不占主线程 |
+| `manual` | **你** | 业务想立刻初始化某个 SDK 时：<br>`RoOrchestrator.instance.init(sdkId = SdkId.MAX, gate = RoOrchestrator.instance.gate)` |
+
+> `manual` 也**必须走 RO**，不要自己去调 SDK 的 init——那还是绕过。
+
+---
+
+## 8. 验证
+
+### 8.1 不需要真机
+
+```bash
+ro-cli validate orchestrator.yaml                  # 配置合法
+ro-cli build orchestrator.yaml --out plan.bin      # 编译成功（可重复，字节一致）
+ro-cli bypass-scan path/to/your/project             # 0 findings
+```
+
+再确认 `plan.bin` 真的进了包：解包 apk / .app，看 `assets/plan.bin` 是否存在。
+
+### 8.2 ⚠️ 需要真机
+
+| # | 验证什么 | 怎么做 | 需要什么 |
+|---|---|---|---|
+| 1 | **未同意时零追踪请求** | mitmproxy / Charles 抓包：未同意状态下，发往广告 / 归因域名的请求数 **= 0** | 真机 + 抓包环境 |
+| 2 | **同意后正常初始化** | 同意后重跑，看归因回调 / 广告位 / 推送注册是否正常 | 真机 |
+| 3 | **撤回同意热生效** | 设置里撤回同意 → 追踪类 SDK 立即停用，**无需重启** | 真机 |
+| 4 | **登录后才初始化的 SDK** | 登录前后各抓一次包 / 看日志，确认登录前**未**初始化 | 真机 |
+| 5 | **崩溃隔离** | 注入一个必崩的假 SDK → 游戏不崩、该 SDK 被熔断 | 真机 |
+| 6 | **冷启动没有变慢** | `ro-cli perf-gate --report <报告> --thresholds harness/android/thresholds.yaml` | 真机 + 设备农场 |
+
+> **第 6 项的阈值**（冷启动 p95 增量 ≤8ms / AAR ≤120KB / 二进制 ≤150KB）是**预算**，
+> 不是承诺——实际数字以你自己设备上的测量报告为准。
+> 测量方法与 JSON 格式见 [`harness/PERF-REPORT-SCHEMA.md`](../../harness/PERF-REPORT-SCHEMA.md)。
+
+---
+
+## 9. 故障排查
+
+| 症状 | 多半是 | 怎么查 |
+|---|---|---|
+| 日志说 plan 被拒绝 / 降级为手动初始化 | `plan.bin` 缺失、`format_version` / `core_abi_version` 不匹配、或 `static_hash` 对不上 | 确认 `plan.bin` 在包里；确认 core 与 plan 版本同源 |
+| ATT 弹窗出现时归因已经跑了 | **第 6 步没删干净** | `ro-cli bypass-scan` 看 findings |
+| 某个 SDK 一直不初始化 | 它的 `trigger` 没到，或 `requires` 的条件没满足 | 看遥测事件 `ro.sdk.init.skipped` 的原因码；`consent` 条件**永远不会**因超时而放行 |
+| **用户先拒绝、后来在设置里同意，SDK 却再也不初始化** | 宿主在同意状态回升时**没有清 `skipped_mask`** | 这是宿主义务（`spec/core-abi.md` §5.2.1）：同意状态迁移到 `granted` 时必须清空整个 `skipped_mask` 再重新评估。宿主 SDK 已实现；自研宿主必须照做。完整规则见 [`spec/gate-semantics.md`](../../spec/gate-semantics.md) §6 |
+| 登录后才初始化的 SDK 不动 | 登录状态没喂进来 | 确认登出时也调用了 `onLoginChanged(LOGGED_OUT)`；确认 `account_system` 不是 `own` 时已注入登录态 |
+| 第一次启动正常，第二次就重复初始化 | 状态没持久化 / 被清 | `executed_mask` 由宿主持有，不要在每次启动重建 |
+| 包体比预期大 | 引入了用不到的 adapter | 只保留实际用到的 adapter artifact |
+| 冷启动变慢了 | 某个 SDK 仍是 `trigger: firstFrame` 且耗时高 | 用 `ro-cli perf-gate` 的报告 + Instruments / Perfetto 归因（主计划 §6.1 的归因表） |
+
+---
+
+## 10. 你可能还想知道
+
+| 想知道 | 看哪 |
+|---|---|
+| 配置字段的完整定义与错误码 | [`spec/orchestrator.schema.json`](../../spec/orchestrator.schema.json)、`spec/plan-format.md` |
+| `plan.bin` 的字节布局 | [`spec/plan-layout.md`](../../spec/plan-layout.md) |
+| 端上 Core 的行为契约 | [`spec/core-abi.md`](../../spec/core-abi.md) |
+| 遥测上报了什么（以及**没**上报什么） | [`spec/telemetry-spec.md`](../../spec/telemetry-spec.md) |
+| 性能测量口径与阈值 | [`harness/PERF-REPORT-SCHEMA.md`](../../harness/PERF-REPORT-SCHEMA.md) |
+| 为什么是"编排"而不是"聚合" | [`docs/adr/ADR-001.md`](../../docs/adr/ADR-001.md) |
+| 我们**不做**什么（能力边界） | [`docs/adr/ADR-006.md`](../../docs/adr/ADR-006.md) |
+
+> **一句话**：RO 决定你的 SDK **什么时候**初始化；你的 SDK 照旧做自己的事。
+> 接完之后，你的手写 init 调用应该归零。

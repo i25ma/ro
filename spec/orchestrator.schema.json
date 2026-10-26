@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ro.dev/spec/orchestrator.schema.json",
+  "title": "RO Orchestrator Configuration (orchestrator.yaml) v1",
+  "description": "Declarative SDK initialization orchestration config. Compiled at build time by `ro-cli build` into `plan.bin`. Never shipped into the app as text. See spec/plan-format.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "description": "Config schema version. Only 1 exists in v1.",
+      "type": "integer",
+      "const": 1
+    },
+    "extends": {
+      "description": "Single inheritance target, relative path only. Chainable (base -> team -> game), max depth 8.",
+      "type": "string",
+      "pattern": "^(?!/)(?!.*^[A-Za-z]:).+\\.ya?ml$",
+      "not": { "pattern": "\\\\" }
+    },
+    "budgets": {
+      "description": "Budgets only affect the CI gate and runtime warnings. They never change scheduling decisions.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coldStartP95Ms": { "type": "integer", "minimum": 0, "default": 2000 },
+        "initBudgetMs": { "type": "integer", "minimum": 0, "default": 350 },
+        "sizeBudgetKb": { "type": "integer", "minimum": 0, "default": 300 },
+        "initTimeoutMs": { "type": "integer", "minimum": 0, "default": 300 }
+      }
+    },
+    "consent": {
+      "description": "Consent gate semantics. Static segment, never hot-updatable. `onTimeout`/`onDeny`/`onRevoke` are locked to their safe defaults on purpose.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "att = iOS ATT flow; cmp = Android CMP flow; manual = host injects the result.",
+          "type": "string",
+          "enum": ["att", "cmp", "manual"],
+          "default": "att"
+        },
+        "timeoutMs": { "type": "integer", "minimum": 0, "default": 800 },
+        "onTimeout": {
+          "description": "Timeout / unknown consent state -> deny. SAFETY DEFAULT, NOT CONFIGURABLE.",
+          "type": "string",
+          "enum": ["deny"],
+          "default": "deny"
+        },
+        "onDeny": {
+          "description": "Denied consent -> skip SDKs that declare requires:[consent]. NOT CONFIGURABLE.",
+          "type": "string",
+          "enum": ["skip"],
+          "default": "skip"
+        },
+        "onRevoke": {
+          "description": "Consent revoked later -> immediately disable tracking SDKs. NOT CONFIGURABLE.",
+          "type": "string",
+          "enum": ["skip"],
+          "default": "skip"
+        }
+      }
+    },
+    "sdks": {
+      "description": "SDKs that go into the package and their init timing. Static segment.",
+      "type": "array",
+      "default": [],
+      "items": { "$ref": "#/$defs/sdkEntry" }
+    }
+  },
+  "$defs": {
+    "sdkEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "description": "Predefined SDK id. MUST be an enum member of spec/sdk-enum.json. Never a free-form string.",
+          "type": "string",
+          "enum": [
+            "appsflyer",
+            "max",
+            "onesignal",
+            "firebase_analytics",
+            "crashlytics",
+            "adjust",
+            "braze",
+            "amplitude",
+            "unity_ads"
+          ]
+        },
+        "adapter": {
+          "description": "Adapter artifact binding. MUST match the platform of the adapter enum entry for `id`; derived from `id` when omitted.",
+          "type": "string",
+          "enum": [
+            "ro-adapter-appsflyer-android",
+            "ro-adapter-appsflyer-ios",
+            "ro-adapter-max-android",
+            "ro-adapter-max-ios",
+            "ro-adapter-onesignal-android",
+            "ro-adapter-onesignal-ios",
+            "ro-adapter-firebase-analytics-android",
+            "ro-adapter-firebase-analytics-ios",
+            "ro-adapter-crashlytics-android",
+            "ro-adapter-crashlytics-ios",
+            "ro-adapter-adjust-android",
+            "ro-adapter-adjust-ios",
+            "ro-adapter-braze-android",
+            "ro-adapter-braze-ios",
+            "ro-adapter-amplitude-android",
+            "ro-adapter-amplitude-ios",
+            "ro-adapter-unity-ads-android",
+            "ro-adapter-unity-ads-ios"
+          ]
+        },
+        "priority": {
+          "description": "Execution order within the same topological layer. Does NOT override dependsOn.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999,
+          "default": 100
+        },
+        "trigger": {
+          "description": "TIME dimension: when the SDK becomes eligible.",
+          "type": "string",
+          "enum": ["consent", "firstFrame", "idle", "manual"],
+          "default": "firstFrame"
+        },
+        "requires": {
+          "description": "STATE dimension: business states that must be satisfied first.",
+          "type": "array",
+          "items": { "type": "string", "enum": ["consent", "login"] },
+          "uniqueItems": true,
+          "default": []
+        },
+        "dependsOn": {
+          "description": "ORDER dimension: other sdk ids that must be initialized first. Replaces (not merges with) the parent's list when present.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "appsflyer",
+              "max",
+              "onesignal",
+              "firebase_analytics",
+              "crashlytics",
+              "adjust",
+              "braze",
+              "amplitude",
+              "unity_ads"
+            ]
+          },
+          "uniqueItems": true,
+          "default": []
+        },
+        "conditionTimeoutMs": {
+          "description": "How long to wait for the state condition. 0 = do not wait.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "onConditionTimeout": {
+          "description": "What to do when the condition times out. MUST be `skip` when `requires` contains `consent` (compliance safety default cannot be overridden).",
+          "type": "string",
+          "enum": ["skip", "init_anyway"],
+          "default": "skip"
+        },
+        "onMainThread": {
+          "type": "boolean",
+          "default": false
+        },
+        "timeoutMs": {
+          "description": "Per-SDK init timeout. Defaults to budgets.initTimeoutMs.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "allOf": [
+        {
+          "description": "Compliance safety lock: a consent-gated SDK may never use init_anyway on condition timeout.",
+          "if": {
+            "properties": { "requires": { "contains": { "const": "consent" } } },
+            "required": ["requires"]
+          },
+          "then": {
+            "properties": {
+              "onConditionTimeout": { "const": "skip" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

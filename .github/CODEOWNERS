@@ -1,0 +1,37 @@
+# =============================================================================
+# CODEOWNERS —— 各目录的评审责任人
+#
+# ⚠️ 维护提示：下面的 @xxx 是**占位**。合入本仓前请把每一行替换成
+#    真实存在的 GitHub 用户或 Team，并把不存在的条目删掉
+#    （指向不存在账号的条目不会报错，但会静默地不生效 —— 这比报错更危险）。
+#
+#    最低要求：
+#      * `spec/` 与 `core/` 必须有人负责（行为契约，改动要评审）
+#      * `.github/` 与 `scripts/` 必须有人负责（门禁改动绕过 CI 是高危操作）
+# =============================================================================
+
+# 默认责任人：未列出的文件归维护组
+*                              @ro-runtime/ro-maintainers
+
+# 规范层：行为契约与字节契约，改动影响所有客户
+/spec/                         @ro-runtime/ro-maintainers @ro-runtime/ro-core
+/golden/                       @ro-runtime/ro-maintainers @ro-runtime/ro-core
+
+# 端上实现（Kotlin / Swift / TypeScript）
+/core/                         @ro-runtime/ro-core
+
+# SDK adapter
+/adapters/                     @ro-runtime/ro-mobile
+
+# Rust 工具链（ro-cli / ro-build / ro-scan）
+/crates/                       @ro-runtime/ro-cli
+
+# CI 与门禁脚本：改动等于改动「构建必然失败」的纪律，需额外评审
+/.github/                      @ro-runtime/ro-maintainers @ro-runtime/ro-ci
+/scripts/                      @ro-runtime/ro-maintainers @ro-runtime/ro-ci
+
+# 性能测量宿主
+/harness/                      @ro-runtime/ro-perf
+
+# 文档
+/docs/                         @ro-runtime/ro-maintainers

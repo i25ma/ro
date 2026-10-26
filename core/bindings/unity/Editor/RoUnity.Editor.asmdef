@@ -1,0 +1,21 @@
+{
+  "name": "RoUnity.Editor",
+  "rootNamespace": "RoUnity.Editor",
+  "references": [
+    "RoUnity.Core",
+    "RoUnity.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "UNITY_EDITOR"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

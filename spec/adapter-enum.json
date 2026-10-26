@@ -1,0 +1,122 @@
+{
+  "$comment": "RO adapter enum table v1. Maps adapter artifact -> numeric adapter_id -> sdk_id. PUBLIC STRUCTURE ONLY (ADR-007). adapter_id is what gets encoded into plan.bin; the artifact name is what appears in orchestrator.yaml.",
+  "version": 1,
+  "spec_version": "1.0",
+  "max_adapter_id": 31,
+  "rules": {
+    "ids_are_append_only": true,
+    "ids_are_never_reused": true,
+    "one_adapter_per_sdk_per_platform": true,
+    "why": "Each adapter is a separate artifact so that unused SDKs never enter the package. platform is part of the adapter identity because the Android and iOS artifacts are independent."
+  },
+  "adapters": [
+    {
+      "adapter_id": 0,
+      "artifact": "ro-adapter-appsflyer-android",
+      "sdk_id": 0,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 1,
+      "artifact": "ro-adapter-appsflyer-ios",
+      "sdk_id": 0,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 2,
+      "artifact": "ro-adapter-max-android",
+      "sdk_id": 1,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 3,
+      "artifact": "ro-adapter-max-ios",
+      "sdk_id": 1,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 4,
+      "artifact": "ro-adapter-onesignal-android",
+      "sdk_id": 2,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 5,
+      "artifact": "ro-adapter-onesignal-ios",
+      "sdk_id": 2,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 6,
+      "artifact": "ro-adapter-firebase-analytics-android",
+      "sdk_id": 3,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 7,
+      "artifact": "ro-adapter-firebase-analytics-ios",
+      "sdk_id": 3,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 8,
+      "artifact": "ro-adapter-crashlytics-android",
+      "sdk_id": 4,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 9,
+      "artifact": "ro-adapter-crashlytics-ios",
+      "sdk_id": 4,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 10,
+      "artifact": "ro-adapter-adjust-android",
+      "sdk_id": 5,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 11,
+      "artifact": "ro-adapter-adjust-ios",
+      "sdk_id": 5,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 12,
+      "artifact": "ro-adapter-braze-android",
+      "sdk_id": 6,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 13,
+      "artifact": "ro-adapter-braze-ios",
+      "sdk_id": 6,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 14,
+      "artifact": "ro-adapter-amplitude-android",
+      "sdk_id": 7,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 15,
+      "artifact": "ro-adapter-amplitude-ios",
+      "sdk_id": 7,
+      "platform": "ios"
+    },
+    {
+      "adapter_id": 16,
+      "artifact": "ro-adapter-unity-ads-android",
+      "sdk_id": 8,
+      "platform": "android"
+    },
+    {
+      "adapter_id": 17,
+      "artifact": "ro-adapter-unity-ads-ios",
+      "sdk_id": 8,
+      "platform": "ios"
+    }
+  ]
+}

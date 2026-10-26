@@ -1,0 +1,73 @@
+# =============================================================================
+# 变体对照输入 —— 与 scripts/fixtures/orchestrator.yaml **语义等价**，但书写形式不同。
+#
+# 覆盖主计划 §2.2.4 / spec/plan-layout.md §6.2 的变体测试：
+#   V1 增删注释        → sha256 必须相同
+#   V2 改缩进          → sha256 必须相同
+#   V3 调换同级键顺序   → sha256 必须相同
+#   V4 显式写出默认值   → sha256 必须相同
+#   V5 sdks 数组顺序打乱 → sha256 必须相同（拓扑排序会重排）
+#
+# 本文件**不参与 CI 的跨平台比对**（CI 只用基准文件，避免把「变体等价性」
+# 和「跨平台一致性」两个问题混在同一个红灯里）。
+# 本地校验方式：
+#   cargo run -p ro-cli -- build scripts/fixtures/orchestrator.yaml        --out /tmp/a.bin
+#   cargo run -p ro-cli -- build scripts/fixtures/variants/orchestrator.yaml --out /tmp/b.bin
+#   sha256sum /tmp/a.bin /tmp/b.bin      # 两个哈希必须相同
+# =============================================================================
+version: 1
+
+# 预算：块内键顺序被刻意打乱（V3），并显式写出默认值（V4）。
+budgets:
+  initTimeoutMs: 300
+  coldStartP95Ms: 2000
+  sizeBudgetKb: 300
+  initBudgetMs: 350
+
+consent:
+  onRevoke: skip
+  onDeny: skip
+  onTimeout: deny
+  timeoutMs: 800
+  mode: att
+
+# sdks 数组顺序被刻意打乱（V5）；顶层键顺序也被打乱（V3）。
+sdks:
+  - enabled: true
+    onMainThread: false
+    timeoutMs: 150
+    requires: [consent]
+    trigger: idle
+    priority: 30
+    id: firebase_analytics
+    adapter: ro-adapter-firebase-analytics-android
+
+  - enabled: true
+    onMainThread: false
+    timeoutMs: 100
+    requires: []
+    trigger: firstFrame
+    priority: 5
+    id: onesignal
+    adapter: ro-adapter-onesignal-android
+
+  - enabled: true
+    onMainThread: false
+    timeoutMs: 300
+    onConditionTimeout: skip
+    conditionTimeoutMs: 60000
+    dependsOn: [appsflyer]
+    requires: [consent, login]
+    trigger: firstFrame
+    priority: 20
+    id: max
+    adapter: ro-adapter-max-android
+
+  - enabled: true
+    onMainThread: false
+    timeoutMs: 200
+    requires: [consent]
+    trigger: consent
+    priority: 10
+    id: appsflyer
+    adapter: ro-adapter-appsflyer-android

@@ -1,0 +1,338 @@
+# RO Core ABI v3（`core_abi_version = 3`）
+
+> **本文件是 Kotlin / Swift / TypeScript 三端 Core 之间的唯一行为契约。**
+> 任何影响调度行为的改动，必须同时更新 `golden/core/` 并让三端输出**逐字节一致**。
+> 逻辑布局与字段语义见主计划 §2.1.1；**物理编码**（plan.bin）见 [`plan-layout.md`](plan-layout.md)。
+>
+> **版本沿革**：`v2` 曾是未发布草稿值（仅 `requires: login` 扩展）。**`v3` 是定稿值**——
+> 因为「被依赖方被跳过 → 依赖方连带跳过」这条语义需要一个跨事件传递的 `skipped_mask`，
+> 而 v2 的 `RoState` 装不下它。本项目尚未发布，因此**一次性定到 3**。
+
+---
+
+## 1. 设计约束（不可协商）
+
+| 约束 | 含义 |
+|---|---|
+| **纯函数** | 相同 `(plan, event, now_ms, state)` → 相同输出序列。Core 内部**不持有任何状态** |
+| **零 I/O** | 不读文件、不发网络、不打日志 |
+| **零线程** | 不起线程、不用调度器 |
+| **零分配** | 不 `new` / 不 `malloc` / 不装箱。**输出写入调用方提供的缓冲区** |
+| **零时钟** | 不读系统时钟。`now_ms` 由调用方传入 |
+| **不修改入参** | `state` 只读 |
+| **不崩溃** | 任何非法输入 → 返回空动作集 + 错误码，**绝不 throw / 绝不 panic** |
+| **幂等** | 相同 `state.executed_mask` 下不会重复产出同一 SDK 的 `init_sdk` |
+
+> **为什么拓扑排序不在 Core 里做**：拓扑排序需要分配内存（队列 + 邻接表），会破坏「零分配」。
+> 因此**构建期**（`ro-build`）把拓扑序固化进 `plan.bin` 的 entries 顺序，Core 只需线性扫描。
+
+---
+
+## 2. 数据结构（逻辑布局）
+
+三端必须用**等价**结构（Kotlin data class / Swift struct / TS interface）。
+**字段语义一致即可，物理内存布局不要求一致**——plan.bin 的物理编码见 `plan-layout.md`。
+
+```c
+// ── 跨端统一的 ABI（Kotlin / Swift / TS 全部对齐此结构）────────────
+typedef struct {
+    uint32_t sdk_id;              // 预定义枚举，对应 adapter
+    uint32_t priority;
+    uint32_t trigger;             // 0=consent 1=firstFrame 2=idle 3=manual
+    uint32_t requires_consent;    // 0/1
+    uint32_t requires_login;      // 0/1
+    uint32_t on_main_thread;      // 0/1
+    uint32_t timeout_ms;          // 单次 init 超时
+    uint32_t condition_timeout_ms;// 条件等待超时（0=不等待）
+    uint32_t on_condition_timeout;// 0=skip 1=init_anyway（consent 条件禁用）
+    uint32_t deps_mask;           // 依赖的其它 sdk_id 位图（bit N = sdk_id N）
+    uint32_t enabled;             // 0/1（物理编码为 flags bit0）
+} RoSdkEntry;
+
+typedef struct {
+    RoSdkEntry entries[32];       // sdk_id ∈ [0,31]
+    uint32_t   entry_count;
+    uint32_t   consent_mode;      // 0=att 1=cmp 2=manual
+    uint32_t   consent_timeout_ms;
+    uint32_t   on_timeout_deny;   // 1=超时按拒绝处理（安全默认，不可配置）
+    uint32_t   init_budget_ms;
+} RoPlan;
+
+// ── 运行期状态：由宿主持有，Core 不持有 ───────────────────────────
+typedef struct {
+    uint32_t consent_state;   // 0=unknown 1=granted 2=denied
+    uint32_t login_state;     // 0=unknown 1=logged_in 2=logged_out
+    uint64_t executed_mask;   // 已执行过的 sdk_id 位图（去重）
+    uint64_t skipped_mask;    // 已被跳过的 sdk_id 位图   ← v3 新增
+    uint32_t triggered_mask;  // 已到达的 trigger 位图    ← v3 新增
+                                //   bit0=consent bit1=firstFrame bit2=idle bit3=manual
+    uint32_t reserved;
+} RoState;
+
+typedef struct {
+    uint32_t action;           // 0=none 1=init_sdk 2=skip_sdk 3=report
+    uint32_t sdk_id;
+    uint32_t reason;           // 见 §4 原因码
+    uint32_t reserved;
+} RoAction;
+```
+
+> **`sdk_id ∈ [0,31]` 是硬约束**：`deps_mask` / `requires_mask` 都是位掩码。
+> 枚举表（`spec/sdk-enum.json`）的 `max_sdk_id = 31`。超出需升 `format_version` 并把掩码扩宽为 u64。
+
+---
+
+## 3. 唯一入口
+
+```c
+RoAction* ro_on_event(const RoPlan* plan,
+                      uint32_t event,       // 见 §5 事件枚举
+                      uint32_t now_ms,
+                      const RoState* state, // 显式状态，由宿主传入
+                      uint32_t* out_count);
+```
+
+- **返回的缓冲区由调用方提供**（宿主执行层持有），Core **不分配**。
+- `out_count` 必须被写入（即使是 0）。
+- `plan == nullptr` 或 `state == nullptr` → 返回 `nullptr` 且 `*out_count = 0`（不崩溃）。
+- `entry_count > 32` → 同上（非法输入）。
+- 输出的 actions **按 entries 数组顺序**（即拓扑序）排列，**同一数组内不再重排**。
+
+---
+
+## 4. 枚举（数值即 ABI，不得改动既有值）
+
+### 4.1 事件 `event`
+
+| 值 | 名称 | 含义 |
+|---|---|---|
+| 0 | `EVENT_CONSENT_CHANGED` | 同意状态变化（`state.consent_state` 已更新） |
+| 1 | `EVENT_FIRST_FRAME` | 首帧渲染完成 |
+| 2 | `EVENT_IDLE` | 主机空闲 |
+| 3 | `EVENT_MANUAL` | 业务手动触发 |
+| 4 | `EVENT_LOGIN_CHANGED` | 登录态变化（`state.login_state` 已更新） |
+
+### 4.2 动作 `action`
+
+| 值 | 名称 | 含义 |
+|---|---|---|
+| 0 | `ACTION_NONE` | 无动作 |
+| 1 | `ACTION_INIT_SDK` | 请宿主初始化该 SDK |
+| 2 | `ACTION_SKIP_SDK` | 决定不初始化该 SDK |
+| 3 | `ACTION_REPORT` | 上报一条编排元数据 |
+
+### 4.3 原因码 `reason`
+
+> 与遥测规范的 `reason` 枚举（`spec/telemetry-spec.md`）**一一对应**——
+> Core 产出的 reason 直接进入 `ro.sdk.init.skipped` / `ro.sdk.init.end` 事件。
+
+| 值 | 名称 | 何时产生 |
+|---|---|---|
+| 0 | `REASON_NONE` | 无具体原因（`ACTION_INIT_SDK` 且 trigger 命中时用触发原因代替） |
+| 1 | `REASON_CONSENT_DENIED` | 用户明确拒绝同意 |
+| 2 | `REASON_CONSENT_UNKNOWN` | 同意状态未知或超时（安全默认按拒绝处理） |
+| 3 | `REASON_LOGIN_PENDING` | 等待登录态 |
+| 4 | `REASON_BUDGET` | 预算耗尽 |
+| 5 | `REASON_CIRCUIT_OPEN` | 该 SDK 已被熔断 |
+| 6 | `REASON_DISABLED` | 该 SDK 被禁用（`enabled: false`） |
+| 7 | `REASON_DEPEND_BLOCKED` | **被依赖方被跳过 → 连带跳过**（v2.7 新增） |
+| 8 | `REASON_TRIGGER_CONSENT` | 因 `trigger: consent` 触发 |
+| 9 | `REASON_TRIGGER_FIRST_FRAME` | 因 `trigger: firstFrame` 触发 |
+| 10 | `REASON_TRIGGER_IDLE` | 因 `trigger: idle` 触发 |
+| 11 | `REASON_TRIGGER_MANUAL` | 因 `trigger: manual` 触发 |
+
+### 4.4 同意模式 `consent_mode`
+
+| 值 | 名称 |
+|---|---|
+| 0 | `att` |
+| 1 | `cmp` |
+| 2 | `manual` |
+
+### 4.5 条件超时策略 `on_condition_timeout`
+
+| 值 | 名称 |
+|---|---|
+| 0 | `skip` |
+| 1 | `init_anyway`（**`requires` 含 `consent` 时禁止使用**） |
+
+---
+
+## 5. 调度语义（**唯一权威**）
+
+### 5.0 三条必须先讲清的语义
+
+| 语义 | 结论 | 理由 |
+|---|---|---|
+| **`trigger` 是"闩锁条件"，不是"瞬时事件匹配"** | trigger 一旦到达就**永久置位**（记在 `state.triggered_mask`），此后每次事件都重新评估 | 「首帧后 + 登录后才初始化」是主用例：若登录发生在首帧之后 5 秒，瞬时匹配会导致该 SDK **永远不初始化** |
+| **`triggered_mask` 由宿主维护** | 宿主收到事件 E 时把 `bit(E)` 置入 `state.triggered_mask` 再调 Core | Core 的入参 `state` 是**只读**的；且只有宿主知道"首帧已渲染""进入 idle" |
+| **一次调用内的依赖满足用局部掩码** | 本次遍历中已产出 `ACTION_INIT_SDK` 的 SDK，**视为已满足依赖** | 否则"同一事件里 init 的被依赖方"要等到下一个事件才放行依赖方，行为反直觉 |
+
+> **`triggered_mask` 位定义**：`bit0=consent` `bit1=firstFrame` `bit2=idle` `bit3=manual`
+> —— 与 `trigger` 枚举**同序**：`trigger` 值 0/1/2/3 → `triggered_mask` 的 bit0/1/2/3。
+
+### 5.1 主算法
+
+```
+on_event(plan, event, now_ms, state):
+  local_exec   = state.executed_mask     // 本次调用内已"完成"的位
+  local_skip   = state.skipped_mask      // 本次调用内已"跳过"的位
+
+  按 entries 数组顺序（即拓扑序）遍历每个 entry：
+    a. entry.enabled == 0
+         → 不产出动作（既不 init 也不 skip）
+    b. (local_exec | state.executed_mask) 含 sdk_id
+         → 不产出动作（幂等：已 init 过，不再 init）
+    b2. (local_skip | state.skipped_mask) 含 sdk_id
+         → 不产出动作（幂等：已跳过过，不再重复上报 skip）
+    c. 状态依赖未满足？
+         - requires_consent 且 consent_state != granted:
+             → ACTION_SKIP_SDK
+               reason = (consent_state == denied) ? consent_denied(1) : consent_unknown(2)
+               并置 local_skip |= bit(sdk_id)
+               ★ 不再检查 trigger（合规优先）
+         - requires_login 且 login_state != logged_in:
+             → 保持 pending（**不产出动作**）
+               ├ login_state == unknown(0)：还在等，继续等
+               ├ login_state == logged_out(2)：宿主已给出「等不到了」的信号
+               │    ├ on_condition_timeout == init_anyway → ACTION_INIT_SDK
+               │    │    reason = 按其 trigger 取 REASON_TRIGGER_*(8..11)
+               │    │    ★ 跳过 trigger 检查（第 e 步）
+               │    │    并置 local_exec |= bit(sdk_id)
+               │    └ on_condition_timeout == skip → 仍然 pending（**不产出 skip**）
+               └ 理由：登出 ≠ 永久拒绝。用户可能稍后再登录，
+                 若此时产出 skip，该 SDK 就永远不会被初始化了。
+    d. 顺序依赖未满足？（deps_mask != 0）
+         - (local_exec | state.executed_mask) & deps_mask != deps_mask
+             且 (local_skip | state.skipped_mask) & deps_mask == 0
+             → 保持 pending（**不产出动作**）：被依赖方尚未执行
+         - (local_skip | state.skipped_mask) & deps_mask != 0
+             → ACTION_SKIP_SDK，reason = depend_blocked(7)
+               并置 local_skip |= bit(sdk_id)
+    e. trigger 未到达？
+         - state.triggered_mask 未含 bit(entry.trigger)
+             → 保持 pending（**不产出动作**）
+    f. 以上都满足
+         → ACTION_INIT_SDK
+           reason = REASON_TRIGGER_CONSENT(8) / _FIRST_FRAME(9) / _IDLE(10) / _MANUAL(11)
+           并置 local_exec |= bit(sdk_id)
+
+  返回动作序列（顺序 = entries 数组顺序）
+```
+
+### 5.2 宿主必须做的事（**Core 不做，宿主做**）
+
+| 宿主动作 | 时机 |
+|---|---|
+| 把 `bit(event)` 置入 `state.triggered_mask` | **调用 Core 之前** |
+| 收到 `ACTION_SKIP_SDK` 后，把 `bit(sdk_id)` 置入 `state.skipped_mask` | 收到动作之后、下次调用之前 |
+| 收到 `ACTION_INIT_SDK` 后，把 `bit(sdk_id)` 置入 `state.executed_mask` | 收到动作之后、下次调用之前 |
+| 同意状态从「不可初始化」迁移到 `granted` 时，**清空整个 `state.skipped_mask`** | 调用 Core **之前**，且只在这次迁移发生的那一次 |
+
+> **为什么 `skipped_mask` 必须外置**：「被依赖方被跳过 → 依赖方连带跳过」是**跨事件**的语义
+> （依赖方在事件 A 被评估时，依赖方可能要到事件 B 才知道它被跳过了）。
+> Core 内部无状态，因此这个事实必须由宿主持有并传回。
+>
+> **替代方案（已否决）**：用 `executed_mask` 的补集推断"被跳过"——**行不通**：
+> 被依赖方可能仍在 pending（尚未执行），此时依赖方必须**等**，而不是**跳过**。
+> 二者无法用同一个位图区分。
+
+#### 5.2.1 门闩回升：**同意后必须重新可初始化**
+
+`skipped_mask` 是**幂等**的（第 b2 步：已跳过的 SDK 不再产出任何动作）。
+若不处理，**「用户先拒绝 → 后同意」会导致该 SDK 在本会话内永远不被初始化**——
+这与「用户在设置中改选后**热生效（无需重启）**」直接冲突。
+
+因此：**同意状态迁移到 `granted` 时，宿主必须清空整个 `skipped_mask`，然后重新评估。**
+
+| 步骤 | 动作 |
+|---|---|
+| 1 | 收到同意事件，`state.consent_state = granted` |
+| 2 | `state.triggered_mask` 置 bit0（`consent` trigger 闩锁） |
+| 3 | **`state.skipped_mask = 0`（全部 32 位清零）** |
+| 4 | 调用 Core 重新评估 |
+
+**为什么是「清空整个」而不是「精确清除同意相关的位」**：
+`skipped_mask` 里只可能有两类位——**同意门闩直接跳过**（reason 1/2）与
+**连带跳过**（reason 7 `depend_blocked`）。两者在同意回升后都应当失效。
+`enabled: false` 的 SDK **根本不产生 skip 动作**（第 a 步），不会在掩码里留下位。
+所以「清空整个」与「精确清除」等价，但**不会漏**，也不需要宿主追踪
+「每个位当初是因为什么被跳过的」——那是 Core 不产出的信息。
+
+**幂等性不受影响**：`executed_mask` 不变，已初始化过的 SDK 仍不会二次初始化，
+「同一会话内同一 SDK 至多初始化一次」保持成立。
+
+> 完整语义（四态 × 默认策略 × 降级动作）见
+> [`gate-semantics.md`](gate-semantics.md) §6。
+
+### 5.3 `on_condition_timeout` 的处理
+
+- `requires` 含 `consent` → **只能是 `skip`**（schema 校验锁定）。同意未满足 → `ACTION_SKIP_SDK`，
+  reason = `consent_denied(1)` / `consent_unknown(2)`。**同意条件不存在「超时降级」**——
+  同意永远是硬门闩，超时按拒绝处理。
+- 仅 `requires: [login]` 且策略为 `init_anyway` → **跳过 trigger 检查**（第 e 步），
+  直接产出 `ACTION_INIT_SDK`，reason = 按其 `trigger` 取对应的 `REASON_TRIGGER_*(8..11)`。
+- 仅 `requires: [login]` 且策略为 `skip` → **保持 pending**（不产出任何动作）。
+  登出**不是**永久拒绝：用户可能稍后再登录，此时产出 skip 会让该 SDK 永远不被初始化。
+- 超时计时由**宿主**负责（Core 不读时钟）。宿主在调用前判断是否已超时，
+  并用**修改后的 `state`** 表达——唯一的超时信号是 **`login_state = logged_out(2)`**。
+  宿主判断「条件超时」与「用户登出」用的是同一个字段，这是 v1 的简化：
+  区别只体现在 `on_condition_timeout` 的策略上。
+
+> ⚠️ **v1 的一处已知简化**：宿主无法区分「用户登出」与「等待超时」——两者都是
+> `login_state = logged_out`。在 `init_anyway` 策略下，这意味着**用户登出也会触发初始化**。
+> 这与该策略的语义一致（「即使登录永远不发生也初始化」），因此可以接受；
+> 但若将来需要区分，必须给 `RoState` 加字段并升 `core_abi_version`。
+
+### 5.4 Core **不会**产出的 reason
+
+以下 reason 码**不由 Core 产出**，它们属于宿主执行层：
+
+| reason | 归属 | 说明 |
+|---|---|---|
+| `login_pending(3)` | 宿主 | Core 对「等登录」只保持 pending，不产出动作 |
+| `budget(4)` | 宿主（T4.1 预算执行器） | 预算判定在宿主，不在 Core |
+| `circuit_open(5)` | 宿主（T4.3 Health Guard） | 熔断状态在宿主持久化，不在 plan 里 |
+| `disabled(6)` | 宿主 | **Core 对 `enabled: false` 的 entry 不产出任何动作**（§5.1 第 a 步：连 skip 都没有），因此 Core **永远不可能**产出这个 reason。它由宿主在**枚举计划**时上报——被禁用的 SDK 不会初始化，需要一条事件说明「它是被关掉的，不是跑失败的」 |
+
+> **`disabled(6)` 为什么必须存在**：遥测要能区分「这个 SDK 被配置关掉了」与
+> 「这个 SDK 初始化失败了」。没有它，被禁用的 SDK 在报告里**完全消失**，
+> 客户会误以为「这个 SDK 根本不存在」。
+>
+> **为什么 Core 不产出它**：Core 是纯函数，只在**被调用时**评估，
+> 而 `enabled: false` 的 entry 在评估中被直接跳过——没有事件就没有产出点。
+> 把「枚举计划里哪些 entry 被禁用」交给宿主，与 `budget(4)` / `circuit_open(5)`
+> 属于同一类职责划分。
+
+同理，`ACTION_REPORT(3)` 也不由 Core 产出——Core 只产出 `init` 与 `skip`。
+**Core 的输出只有两种：初始化，或跳过。**
+
+### 5.5 `executed_mask` / `skipped_mask` 的位数
+
+`sdk_id ∈ [0,31]` → 两个掩码各需 32 位即可，**实现可用 u32 或 u64**（高位必须为 0）。
+`RoState` 用 u64 是为了给未来扩展留空间；**实现必须忽略高位**。
+
+---
+
+## 6. 跨端一致性要求
+
+| 要求 | 判定 |
+|---|---|
+| 同一组 `golden/core/` 输入 | Kotlin / Swift / TS 输出**逐字节相同** |
+| 输出比较粒度 | 每个 action 的 `(action, sdk_id, reason)` 三元组序列 |
+| 新增行为 | 必须同时新增 golden 用例；**禁止只改实现不改向量** |
+| 三端不一致 | CI 立即失败并列出差异位置 |
+
+---
+
+## 7. 变更规则
+
+| 变更 | 允许 | `core_abi_version` |
+|---|---|---|
+| 新增事件类型 | ✅ | +1 |
+| 新增 reason 码 | ✅（只能追加到末尾） | +1 |
+| 改变既有枚举值含义 | ❌ | — |
+| 改变调度语义 | ❌ | — |
+| 新增 `RoState` 字段 | ✅（追加到末尾） | +1 |
+| 改变字段顺序 / 宽度 | ❌ | — |
+| 改变动作产出顺序 | ❌ | — |

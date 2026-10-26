@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "spec": "gate-whitelist",
+  "title": "合规 init 调用形态白名单",
+  "description": "扫描器判定「这个 init 调用是合规的还是绕过门闩的」的机器可读规则表。行为解释见 spec/gate-semantics.md §8。判定按 role_rules -> token_rules 的顺序进行，命中即止；全部不命中则用 fallback_verdict。",
+  "upstream_spec": "spec/gate-semantics.md",
+  "consumed_by": [
+    "ro-cli bypass-scan (T2.4)"
+  ],
+  "matching": {
+    "comment": "token 按 '.' 切成若干段。单段 = 整标识符匹配（前后不得为标识符字符）；多段 = 限定名匹配（首段之前不得为标识符字符，末段之后不得为标识符字符）。首段为空表示前导点形式（如 .granted），此时不约束首段之前的字符。",
+    "case_sensitive": true,
+    "identifier_chars": "A-Za-z0-9_ 以及所有 >= 0x80 的字节",
+    "applies_to": "遮罩后的文本（注释与字符串字面量已被遮罩，字节偏移保持不变）"
+  },
+  "lookback_lines": 8,
+  "lookback_note": "窗口 = 调用点所在的不完整行 + 其上方 8 行。用于 R2 / R3 / R4 三层。",
+  "role_rules": [
+    {
+      "role": "adapter",
+      "path_segments": [
+        "adapters",
+        "adapter"
+      ],
+      "verdict": "compliant",
+      "rationale": "适配器就是被门闩保护的那一层；适配器源码内的 init 调用合规。"
+    },
+    {
+      "role": "runtime",
+      "path_segments": [
+        "core",
+        "runtime"
+      ],
+      "verdict": "compliant",
+      "rationale": "RO 运行时自身的实现。"
+    }
+  ],
+  "token_rules": [
+    {
+      "id": "R2",
+      "name": "orchestrator",
+      "verdict": "compliant",
+      "rationale": "这些是 RO 自己的入口符号。调用它们 = 把决定权交给 RO = 已经过门闩。",
+      "tokens": [
+        "RoOrchestrator",
+        "ROOrchestrator",
+        "RoAdapterRegistry",
+        "RoAdapter"
+      ]
+    },
+    {
+      "id": "R3",
+      "name": "consent_state",
+      "verdict": "compliant",
+      "rationale": "门闩状态本身的判定符号。业务在问门闩，而不是绕过门闩。只认「已同意」方向的判定 —— 未同意方向的判断不能证明这次 init 合规。",
+      "tokens": [
+        "isConsentGranted",
+        "consentGranted",
+        "RoConsent.GRANTED",
+        "RoConsentState.GRANTED",
+        ".granted"
+      ]
+    },
+    {
+      "id": "R4",
+      "name": "weak",
+      "verdict": "suspect",
+      "rationale": "泛化词，文本级证明不了确实经过了门闩。AppDelegate / propagate 里都含 gate 子串 —— 已用整标识符匹配排除，但仍不足以判定合规，交给人工确认。",
+      "tokens": [
+        "gate",
+        "Orchestrator"
+      ]
+    }
+  ],
+  "fallback_verdict": "bypass",
+  "capability_limits": [
+    "文本级扫描（ADR-006：v1 无字节码能力）。",
+    "判成 compliant 只意味着「未见绕过」，不构成「没有绕过」的证明。",
+    "证明不了：动态调用、反射、间接引用、以及条件判断本身写错的情形。"
+  ]
+}
