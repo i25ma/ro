@@ -1,0 +1,20 @@
+# RO · 崩溃栈摘要的冻结向量
+#
+# 规范：spec/telemetry-spec.md §3（`stack_digest` 的算法：lowercase_hex(SHA-256(UTF-8 字节))）
+# 参考实现：Python hashlib（本文件由 scripts/lib/... 生成，hashlib = SHA-256 的参考实现）
+# 断言方：C 端 ro_crash_digest / Kotlin 端 RoStackDigest / Python 端 hashlib
+#
+# 格式：<id> | <输入> | <expected>
+#   输入里的 \n 表示换行（**文件里每个用例只占一行**，便于按行解析）。
+#   输入按 UTF-8 编码后取 SHA-256。
+#   expected = 64 个小写十六进制字符。
+#
+# ⚠️ 本文件是**测试夹具**，不是协议产物：
+#   输入里不得包含 '|'（否则列会错位）。
+#
+# ⚠️ 输入必须是 **ASLR 稳定** 的（不含绝对地址、不含时间戳）：
+#   `stack_digest` 的全部价值在于「同一个崩溃在不同运行、不同设备上摘要相同」。
+#   端上实现（ro/core/android-native）必须把绝对地址换算成「模块名 + 偏移」再喂进来。
+v1 | ro-crash-stack 1 sdk_id=7 signal=11 | 13e1b0201d9a381a24a7548f0241cdf606311e1c6c9e8016bb518ddbb701863e
+v2 | ro-crash-stack 1\nsdk_id 7\nsignal 11\ncode 1\nfault libfoo.so+0x3c4560\nframes 2\nframe 0 libfoo.so+0x1234\nframe 1 libbar.so+0x5678\n | 7d5c7cafe7752d1f195d42e97230c9d57cdd48559c84257076e6b1994886172c
+v3 | ro-crash-stack 1\nsdk_id -1\nsignal 6\ncode 0\nfault unknown\nframes 1\nframe 0 unknown\n | 2dd66b9a8c9c369de8aae461104891eb61a17a683cfc28c9841b5e6f319df223

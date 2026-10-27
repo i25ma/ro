@@ -403,9 +403,39 @@ on_event(plan, event, now_ms, state):
 | 宿主动作 | 时机 |
 |---|---|
 | 在**任何 SDK init 之前**写「本次启动标记」 | 启动时；下次启动发现标记还在 → 说明上次是异常终止 |
-| 捕获到崩溃信号时调用熔断器的 `recordCrash(...)` | **信号处理器里**——native 崩溃时进程要死，**记账必须发生在那一刻** |
+| native 崩溃时，**当场**把崩溃现场写进设备本机 | **信号处理器里** —— native 崩溃时进程要死，**记账必须发生在那一刻**（机制见 §5.6.4） |
+| **下次启动**消费崩溃现场并调用熔断器的 `recordCrash(...)` | **必须早于** `onLaunch()`（见 §5.6.4） |
 | 某 SDK init 成功后调用 `onSuccess(sdk_id)` | init 返回成功之后（清零连续计数与「下次启动禁用」标记） |
 | 永久熔断只能由**客户在设置页手动复位**解除 | —— |
+
+#### 5.6.4 native 崩溃的记账时机：**当场落盘，下次启动回放**
+
+native 崩溃时进程 **直接死**。而 `recordCrash(...)` 是 Kotlin 的调用 ——
+**信号处理器里调不到 JVM**（调了就是二次崩溃）。
+
+所以「记账必须发生在那一刻」这条宿主义务，在端上被拆成 **两步**：
+
+| 时刻 | 谁做什么 | 落什么 |
+|---|---|---|
+| **崩溃瞬间**（信号处理器里） | native 层把崩溃现场 **原子写** 进设备本机 | 崩溃现场文件（`sdk_id` / 信号号 / 故障地址 / 回溯帧） |
+| **下次启动**（任何 SDK init 之前） | 宿主消费现场 → `recordCrash(...)` → 再 `onLaunch()` | 熔断状态（`consecutive` / `pending_disable` / `stack_digest`） |
+
+> **「当场」落的那份现场文件，就是这一次的「那一瞬间的记账」** ——
+> 它是 durable 的（原子写），不是内存里的临时值。
+
+**⚠️ 顺序是合同的一部分**：消费现场 + `recordCrash(...)` 必须 **早于** `onLaunch()`。
+
+| 顺序 | 结果 |
+|---|---|
+| 先 `recordCrash`，后 `onLaunch` | ✅ 本次启动就禁用该 SDK —— 这正是 T-4.4 的目标 |
+| 先 `onLaunch`，后 `recordCrash` | ❌ 禁用 **晚一个启动周期** —— 闪退会连着发生两次才被拦住 |
+
+> 原因：`recordCrash` 写下的是「**下次启动禁用**」标记，
+> 而 `onLaunch` 负责 **消费** 这个标记并让禁用 **在本轮生效**。
+> 标记写晚了，消费就晚了。
+
+> **端上实现**：`core/android-native/`（native 崩溃信号处理器）；
+> **完整合同**：[`spec/crash-handler.md`](crash-handler.md)。
 
 > **端上已有实现**：Kotlin `com.ro.core.govern.CrashCircuitBreaker` /
 > Swift `RoGovern.CrashCircuitBreaker`，两端阈值常量都是 `3`，
