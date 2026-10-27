@@ -8,6 +8,7 @@
 #   ro-cli-macos-arm64   aarch64-apple-darwin
 #   ro-cli-macos-x64     x86_64-apple-darwin（macOS runner 上交叉编译）
 #   ro-cli-windows-x64   x86_64-pc-windows-msvc
+#   RoCoreC.xcframework  iOS 设备 + iOS 模拟器（静态库，C ABI 壳；Unity / 原生 iOS 宿主用）
 #
 # 安全模型（主计划 ADR-007：发布产物必须签名 + 带构建来源证明）
 #   · cosign **keyless** 签名（OIDC，不存私钥）→ 每个归档一个 .sigstore.json 证书包
@@ -114,11 +115,61 @@ jobs:
           retention-days: 30
 
   # ---------------------------------------------------------------------------
+  # 1b. iOS XCFramework（C ABI 壳 · 静态库）
+  #
+  #     为什么单独一个 job：它**只能在 macOS + Xcode 上构建**，而 CLI 的四个平台
+  #     产物都不需要 Xcode。混在一起会让「CLI 能不能出包」被「Xcode 能不能用」拖累。
+  #
+  #     产物：RoCoreC.xcframework（iOS 设备 arm64 + iOS 模拟器 arm64/x86_64）
+  #     用途：Unity 工程与原生 iOS 宿主**不需要编译任何 .swift 源文件**，
+  #           只需要 `RoUnityBridge.mm` + `ro_core.h` + 这个预编译包。
+  #
+  #     打包脚本自带**产物自检**（slice 数、头文件、**逐个 C ABI 符号是否真的
+  #     被导出**）。少一个符号就当场失败 —— 「打出来了但导不出符号」的包在客户
+  #     那边表现为链接期报错，那是最难查的一类问题。
+  # ---------------------------------------------------------------------------
+  xcframework:
+    name: 构建 iOS XCFramework
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write   # cosign keyless 签名需要 OIDC token
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建 XCFramework
+        run: bash scripts/build-xcframework.sh
+      - name: 归档
+        run: |
+          cd dist
+          # ditto 保留符号链接与目录结构；zip 会把 framework 压坏。
+          ditto -c -k --sequesterRsrc --keepParent \
+            RoCoreC.xcframework RoCoreC.xcframework.zip
+          ls -l
+      - name: 安装 cosign
+        uses: sigstore/cosign-installer@v3
+      - name: cosign keyless 签名
+        run: |
+          cd dist
+          cosign sign-blob --yes --bundle \
+            RoCoreC.xcframework.zip.sigstore.json RoCoreC.xcframework.zip
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          # 命名沿用 release-* 前缀：collect job 的 pattern 就是 release-*，
+          # 所以它会自动进汇总 → provenance → GitHub Release 这条链。
+          name: release-ro-core-ios-xcframework
+          path: dist/
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
   # 2. 汇总产物 + 生成 SHA256SUMS + 准备 provenance 的 subjects
   # ---------------------------------------------------------------------------
   collect:
     name: 汇总产物与校验和
-    needs: build
+    needs: [build, xcframework]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -138,7 +189,10 @@ jobs:
       - name: 生成 SHA256SUMS
         run: |
           cd dist
-          sha256sum *.tar.gz *.zip > SHA256SUMS
+          # SBOM 也进校验和清单 —— 它是发布产物的一部分（deploy/README.md §6 第 6 条
+          # 的公开仓对应项），必须和二进制一样被签名与 provenance 覆盖。
+          cp ../sbom/cyclonedx.json sbom.cdx.json
+          sha256sum *.tar.gz *.zip sbom.cdx.json > SHA256SUMS
           cat SHA256SUMS
       - name: 生成 provenance subjects
         id: subjects
@@ -231,7 +285,9 @@ jobs:
       - name: 下载 Release 产物
         run: |
           mkdir -p verify
-          gh release download "${{ github.ref_name }}" --dir verify --pattern 'ro-cli-linux-x64.tar.gz*'
+          gh release download "${{ github.ref_name }}" --dir verify \
+            --pattern 'ro-cli-linux-x64.tar.gz*' \
+            --pattern 'RoCoreC.xcframework.zip*'
           ls -l verify
       - name: cosign verify-blob
         env:
@@ -244,3 +300,10 @@ jobs:
             --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
             --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
             ro-cli-linux-x64.tar.gz
+          # XCFramework 同样必须验签 —— 它是要被客户编译进 App 的东西，
+          # 签名链断了就等于「来路不明的二进制进了客户工程」。
+          cosign verify-blob \
+            --bundle RoCoreC.xcframework.zip.sigstore.json \
+            --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
+            --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
+            RoCoreC.xcframework.zip

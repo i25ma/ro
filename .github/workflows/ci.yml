@@ -187,6 +187,8 @@ jobs:
         run: cargo fetch --locked
       - name: SBOM 一致性（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
         run: bash scripts/check-sbom.sh
+      - name: XCFramework 打包链路（契约 ↔ Package.swift ↔ CI 接线）
+        run: bash scripts/check-xcframework.sh
 
   # ---------------------------------------------------------------------------
   # 4b. native 崩溃库（主计划 T4.4）
