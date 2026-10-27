@@ -10,7 +10,7 @@ use crate::cmd_build::{consent_mode_name, mask_to_ids, requires_names, trigger_n
 use crate::output::{self, CommandError, OutputFormat};
 use ro_build::decode::{decode, DecodedEntry, DecodedPlan};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `ro-cli diff <a.bin> <b.bin>`
 #[derive(Debug, clap::Args)]
@@ -280,7 +280,7 @@ pub fn run_apply(args: ApplyArgs, format: OutputFormat) -> Result<(), CommandErr
 
 // --------------------------------------------------------------------------- helpers
 
-fn load_plan(path: &PathBuf) -> Result<DecodedPlan, CommandError> {
+fn load_plan(path: &Path) -> Result<DecodedPlan, CommandError> {
     let bytes = output::read_file(path)?;
     decode(&bytes).map_err(|e| {
         CommandError::validation(

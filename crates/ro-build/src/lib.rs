@@ -38,6 +38,12 @@ pub use error::{BuildError, BuildResult, Diagnostic, ErrorCode};
 pub use ir::{PlanIr, SdkEntryIr};
 pub use spec::SpecTables;
 
+/// The byte format of `plan.bin`, shared with the cloud services.
+///
+/// Re-exported so that anything depending on this crate can reach the format
+/// definitions without having to know the crate name.
+pub use ro_plan_format as plan_format;
+
 /// Format a diagnostic the way the CLI prints it (human readable).
 pub fn format_diagnostic(d: &Diagnostic) -> String {
     d.to_string()

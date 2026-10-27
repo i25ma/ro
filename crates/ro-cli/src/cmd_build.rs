@@ -9,7 +9,7 @@ use ro_build::decode::{decode, DecodedPlan};
 use ro_build::error::BuildError;
 use ro_build::spec::SpecTables;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `ro-cli build <input.yaml>`
 #[derive(Debug, clap::Args)]
@@ -92,7 +92,7 @@ pub fn run_build(args: BuildArgs, format: OutputFormat) -> Result<(), CommandErr
         ));
     }
 
-    let tables = SpecTables::load().map_err(|e| CommandError::internal(e))?;
+    let tables = SpecTables::load().map_err(CommandError::internal)?;
     let out = compile(&args.input, args.no_inherit, &tables)?;
 
     let plan_id = output::uuid(&out.encoded.plan_id);
@@ -170,10 +170,8 @@ pub fn run_validate(args: ValidateArgs, format: OutputFormat) -> Result<(), Comm
         .map(|p| p.display().to_string())
         .collect();
 
-    let out = compile(&args.input, args.no_inherit, &tables).map_err(|e| {
-        // A validation failure is exit code 1 - that is the CI gate.
-        e
-    })?;
+    // A validation failure is exit code 1 - that is the CI gate.
+    let out = compile(&args.input, args.no_inherit, &tables)?;
 
     if format == OutputFormat::Json {
         output::emit(
@@ -307,7 +305,7 @@ pub fn run_plan(args: PlanArgs, format: OutputFormat) -> Result<(), CommandError
 
 /// Compile a config file. Validation failures become exit code 1.
 fn compile(
-    input: &PathBuf,
+    input: &Path,
     no_inherit: bool,
     tables: &SpecTables,
 ) -> Result<BuildOutput, CommandError> {
@@ -320,7 +318,7 @@ fn compile(
             input.display()
         )));
     }
-    let mut opts = BuildOptions::new(input.clone());
+    let mut opts = BuildOptions::new(input.to_path_buf());
     opts.no_inherit = no_inherit;
     build(&opts, tables).map_err(build_error_to_command_error)
 }

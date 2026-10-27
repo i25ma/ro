@@ -198,8 +198,7 @@ fn find_method_call_after(text: &str, from: usize, method: &str) -> Option<usize
         if depth == 0 && c == b'.' {
             let rest = &text[i + 1..];
             let trimmed = rest.trim_start();
-            if trimmed.starts_with(method) {
-                let after = &trimmed[method.len()..];
+            if let Some(after) = trimmed.strip_prefix(method) {
                 if after.trim_start().starts_with('(') {
                     return Some(i);
                 }

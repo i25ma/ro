@@ -22,7 +22,7 @@
 use crate::output::{self, CommandError, OutputFormat};
 use ro_build::decode::decode;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Environment variable holding the server root.
 const ENV_ENDPOINT: &str = "RO_UPLOAD_ENDPOINT";
@@ -178,7 +178,7 @@ pub fn run(args: UploadArgs, format: OutputFormat) -> Result<(), CommandError> {
 fn build_request(
     decoded: &ro_build::decode::DecodedPlan,
     bytes: &[u8],
-    plan_path: &PathBuf,
+    plan_path: &Path,
 ) -> serde_json::Value {
     let header = &decoded.header;
     let static_start = header.static_offset as usize;

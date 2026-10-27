@@ -1,0 +1,23 @@
+[package]
+name = "ro-plan-format"
+description = "The byte format of plan.bin. Single source of truth for encoding AND decoding, shared by the compiler and the cloud services."
+# 这四个字段**不继承** workspace，是刻意的。
+#
+# 这个 crate 会被**另一个 git 仓**（闭源的那一个）以路径依赖的方式引用
+# （见 ADR-010 第 ⑧ 条）。如果它依赖 workspace 继承，那么任何只拿到
+# `ro/crates/ro-plan-format/` 的构建环境都解析不出 `version.workspace` ——
+# 它必须连带把整个公开仓工作区的清单一起搬走才能编译。
+#
+# 一个「要带着母仓一起走才能编译」的 crate，就不是一个可以被独立引用的 crate。
+# 这里的四个值与工作区的 `[workspace.package]` 保持一致；改这里的时候
+# 也要改那里（CI 会比对两处）。
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "Apache-2.0"
+repository = "https://github.com/ro-runtime/ro"
+
+[dependencies]
+# 同理不继承 workspace：依赖版本写死，跨仓引用时才能解析。
+sha2 = "0.10"
+uuid = { version = "1", features = ["v5"] }

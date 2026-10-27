@@ -196,7 +196,13 @@ pub fn mask_with(text: &str, quote_style: QuoteStyle, mode: MaskMode) -> String 
                     if blank_strings {
                         out.extend_from_slice(b"   ");
                     } else {
-                        out.extend_from_slice(b"   ");
+                        // CommentsOnly keeps string content verbatim, so it must
+                        // keep the delimiters verbatim too. Blanking them while
+                        // keeping the body would turn `"""com.x:1.0"""` into
+                        // `   com.x:1.0   ` - the coordinate survives but the
+                        // quotes around it do not, and a dependency scanner
+                        // looking for a quoted coordinate stops matching.
+                        out.extend_from_slice(b"\"\"\"");
                     }
                     st = St::Code;
                     i += 3;
@@ -293,6 +299,31 @@ mod tests {
         let m = mask(src, QuoteStyle::Str);
         // The whole coordinate is inside the string -> masked away.
         assert!(!m.contains("com.appsflyer"));
+    }
+
+    #[test]
+    fn comments_only_keeps_the_content_of_a_raw_string() {
+        // The dependency scanner needs the coordinate that lives *inside* a
+        // string literal. A Kotlin raw string is still a string literal, so
+        // its content has to survive CommentsOnly exactly like a quoted one.
+        let src = "implementation(\"\"\"com.appsflyer:appsflyer-sdk:6.12.0\"\"\")";
+        let m = mask_with(src, QuoteStyle::Char, MaskMode::CommentsOnly);
+        assert!(
+            m.contains("com.appsflyer:appsflyer-sdk:6.12.0"),
+            "the coordinate inside a raw string must survive, got: {m}"
+        );
+        assert_eq!(m.len(), src.len(), "masking must preserve byte offsets");
+    }
+
+    #[test]
+    fn comments_and_strings_blanks_a_raw_string() {
+        let src = "implementation(\"\"\"com.appsflyer:appsflyer-sdk:6.12.0\"\"\")";
+        let m = mask_with(src, QuoteStyle::Char, MaskMode::CommentsAndStrings);
+        assert!(
+            !m.contains("com.appsflyer"),
+            "a coordinate inside a raw string is still a string, got: {m}"
+        );
+        assert_eq!(m.len(), src.len(), "masking must preserve byte offsets");
     }
 
     #[test]

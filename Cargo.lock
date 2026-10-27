@@ -892,6 +892,7 @@ name = "ro-build"
 version = "0.1.0"
 dependencies = [
  "jsonschema",
+ "ro-plan-format",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -914,6 +915,14 @@ dependencies = [
  "serde_yaml_ng",
  "sha2",
  "ureq",
+]
+
+[[package]]
+name = "ro-plan-format"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "uuid",
 ]
 
 [[package]]
