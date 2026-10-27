@@ -76,20 +76,50 @@ ro-cli build orchestrator.yaml --out plan.bin
 | 3 | 本仓**永不引用** `ro-cloud` | CI 断言 3（源码树扫描） |
 | 4 | 所有发布产物**必须签名 + 带构建来源证明** | CI 中签名校验失败即阻断发布 |
 | 5 | 每个发布产物**声明自己的环境需求**，且**不因别的产物的构建环境而发不出去** | `release-targets.json` + CI 门禁 `check-release-plan.sh` |
+| 6 | 同类产物的**处理逻辑必须逐项一致**；**Apple 专属工具链只出现在 Apple 渠道** | 同上（门禁逐项核对 `release-targets.json` ↔ `release.yml`） |
 
-### 发布产物的环境需求
+### 发布产物的渠道与环境需求
 
 发布矩阵不是「四个 CLI + 一个 iOS 包」这么一句带过的事 ——
-每个产物**需要哪些工具链、在哪种 runner 上构建**，写在
-[`release-targets.json`](release-targets.json) 里：
+每个产物的**渠道归属**与**环境需求**（工具链 / runner / 归档 / 谁发布 / 谁验签），
+写在 [`release-targets.json`](release-targets.json) 里：
 
-| 产物 | runner | 需要 | 构建 job |
-|---|---|---|---|
-| `ro-cli-linux-x64` | ubuntu-latest | rust | `build` |
-| `ro-cli-macos-arm64` | macos-latest | rust | `build` |
-| `ro-cli-macos-x64` | macos-latest | rust | `build` |
-| `ro-cli-windows-x64` | windows-latest | rust | `build` |
-| `RoCoreC.xcframework` | macos-latest | rust · **xcode** · swiftpm | `xcframework` |
+| 产物 | 渠道 | 平台 | runner | 需要 | 构建 job |
+|---|---|---|---|---|---|
+| `ro-cli-linux-x64` | generic | linux | ubuntu-latest | rust · tar | `build` |
+| `ro-cli-windows-x64` | generic | windows | windows-latest | rust · tar | `build` |
+| `ro-cli-macos-arm64` | apple | macos | macos-latest | rust · tar | `build` |
+| `ro-cli-macos-x64` | apple | macos | macos-latest | rust · tar | `build` |
+| `RoCoreC.xcframework` | apple | ios | macos-latest | rust · **xcode** · swiftpm · ditto | `xcframework` |
+
+两条不可协商的规则：
+
+1. **同类产物的处理逻辑必须逐项一致。** 所有 CLI 产物的 `kind` / `requires` /
+   `built_by` / `published_by` / `verified_by` / `required` / `archive_format`
+   必须完全相同 —— 差别只允许在「哪台机器、什么 target、产物叫什么」。
+   翻译成人话：**Windows 与 Linux 的支持必须一致**。
+
+2. **Apple 专属工具链只允许出现在 apple 渠道。** Xcode / SwiftPM / ditto 是
+   apple 渠道的特权，通用渠道的产物一律不许声明。
+   翻译成人话：**macOS 仅仅针对 Apple 渠道**。
+
+> 这两条曾经都真的被违反过，而且都很隐蔽：
+>
+> · **归档按平台分叉** —— Windows 走 `python shutil.make_archive`（zip），
+>   Linux / macOS 走 `tar -czf`。两端归档格式不同、处理逻辑分叉，
+>   还多出一条从没在任何地方声明过的 `python` 隐式依赖。
+>   现在三个平台走**同一条** `tar -czf` 命令，Windows 不再需要 Python 打包。
+>
+> · **Windows 产物签了名却从不被验** —— verify job 当时只验 Linux 的 CLI 产物
+>   和 XCFramework。那等于把一个没验过的东西发给 Windows 用户，
+>   却让他们以为验过了。现在 verify 是一个矩阵，**每一个产物**都过验签。
+
+> 这几条不变量由 `scripts/check-release-plan.sh` 机械守着 ——
+> 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
+> 门禁共 104 项断言，并且每一项都做过**变异验证**：
+> 把上面每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
+
+### 发布产物的环境需求
 
 **规则**：某一类产物的构建环境**不得**成为其它产物发布的前置条件。
 翻译成人话：**Windows 的 `ro-cli` 不需要 Xcode**，macOS 的 XCFramework 也不需要 MSVC。
@@ -99,8 +129,10 @@ ro-cli build orchestrator.yaml --out plan.bin
 > 现在 `collect` 的 `if: always() && needs.build.result == 'success'` 让 iOS 构建成为**软依赖**：
 > 建成时它进校验和与 SLSA provenance；建不成时 CLI 照发（流水线仍然红，因为 iOS 包确实没打出来）。
 >
-> 这条不变量由 `scripts/check-release-plan.sh` 机械守着 ——
-> 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
+> 判「环境依赖」用的是**发布 job 所在 runner 的实际能力**
+> （`runner_capabilities`），不是「这个产物自己需要什么」——
+> iOS 产物的发布路径上确实有 CLI 的构建 job（共享同一个 Release 的先后顺序），
+> 但 ubuntu runner 上本来就有 rust 和 tar，所以那不是环境耦合。
 
 ## 许可
 

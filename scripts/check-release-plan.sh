@@ -4,12 +4,22 @@
 #
 # ## 它管什么
 # ------------
-# 每个**发布产物**需要哪些环境（工具链 / runner），声明在 `release-targets.json`；
-# 这个脚本核对那份声明与 `.github/workflows/release.yml` 一致，并断言
+# 每个**发布产物**的**渠道归属**与**环境需求**（工具链 / runner / 归档 / 谁发布 /
+# 谁验签），声明在 `release-targets.json`；这个脚本核对那份声明与
+# `.github/workflows/release.yml` 一致，并断言三组不变量：
 #
-#   **某一类产物的构建环境不得成为其它产物发布的前置条件。**
+#   1. **某一类产物的构建环境不得成为其它产物发布的前置条件。**
+#      翻译成人话：**Windows 的 ro-cli 不需要 Xcode**，macOS 的 XCFramework
+#      也不需要 MSVC。判据是「发布 job 所在 runner 的能力」——
+#      不是「这个产物自己需要什么」。
 #
-# 翻译成人话：**Windows 的 ro-cli 不需要 Xcode，macOS 的 XCFramework 也不需要 MSVC。**
+#   2. **同类产物的处理逻辑必须逐项一致。**
+#      翻译成人话：**Windows 与 Linux 的支持必须一致** —— 同样的构建步骤、
+#      归档格式、签名参数、发布与验签路径；差别只在「哪台机器、什么 target」。
+#
+#   3. **Apple 专属工具链只允许出现在 apple 渠道。**
+#      翻译成人话：**macOS 仅仅针对 Apple 渠道** —— Xcode / SwiftPM / ditto
+#      是 Apple 渠道的特权，不得外溢到通用渠道。
 #
 # ## 为什么需要它
 # --------------
@@ -19,8 +29,12 @@
 #
 # 这类耦合**不会自己暴露**：workflow 平时跑得好好的，直到某天
 # macOS runner 的 Xcode 升级了、或者 Apple 改了签名规则。
+# 同样地，「Windows 归档走 python zip」「Windows 产物从不被验签」这类
+# **平台间不一致**也不会自己暴露 —— 它们不报错，只是悄悄不同。
+#
 # 所以它必须由一道机械守卫盯着 —— 而且守卫自己要被变异验证过
-# （把 `if` 删掉，它必须当场报红）。
+# （把 `if` 删掉、把归档改回按 OS 分叉、把 Windows 从验签矩阵里删掉，
+# 每一个都必须当场报红）。
 #
 # ## 本门禁**不需要**任何平台工具链
 # ----------------------------------
@@ -45,7 +59,7 @@ if [ ! -f "$PLAN" ]; then
 fi
 
 if ! "$PY" "$ROOT/tools/check_release_plan.py" --root "$ROOT"; then
-  ro_fail "发布计划与 release.yml 不一致，或产物之间的环境依赖没有解耦"
+  ro_fail "发布计划与 release.yml 不一致，或产物之间的处理逻辑 / 环境依赖出了问题"
   exit 1
 fi
 ro_pass "发布计划门禁通过"

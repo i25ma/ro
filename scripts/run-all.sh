@@ -27,7 +27,7 @@
 #  13. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
 #  14. check-sbom.sh                    SBOM 一致性      硬门禁（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
 #  15. check-xcframework.sh             XCFramework 打包  硬门禁（契约 ↔ Package.swift ↔ CI 接线）
-#  16. check-release-plan.sh             发布计划        硬门禁（环境需求声明 ↔ 产物之间不互相卡住）
+#  16. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
 #
 # 退出码
 # ------
@@ -96,7 +96,7 @@ run_one "check-c-abi.sh" "C ABI 四方对账"
 run_one "check-crash-native.sh" "native 崩溃库对账"
 run_one "check-sbom.sh" "SBOM 一致性"
 run_one "check-xcframework.sh" "XCFramework 打包链路"
-run_one "check-release-plan.sh" "发布计划（环境需求 ↔ 产物解耦）"
+run_one "check-release-plan.sh" "发布计划（渠道一致性 ↔ 环境解耦）"
 run_one "perf-gate.sh" "性能闸门"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then

@@ -3,17 +3,24 @@
 #
 # 触发：push tag `v*`
 #
-# 产物矩阵：
-#   ro-cli-linux-x64     x86_64-unknown-linux-gnu
-#   ro-cli-macos-arm64   aarch64-apple-darwin
-#   ro-cli-macos-x64     x86_64-apple-darwin（macOS runner 上交叉编译）
-#   ro-cli-windows-x64   x86_64-pc-windows-msvc
-#   RoCoreC.xcframework  iOS 设备 + iOS 模拟器（静态库，C ABI 壳；Unity / 原生 iOS 宿主用）
+# 产物矩阵（**声明在 release-targets.json**，本文件只负责执行）：
+#   generic 渠道（通用渠道：Windows 与 Linux，处理逻辑必须完全一致）
+#     ro-cli-linux-x64     x86_64-unknown-linux-gnu
+#     ro-cli-windows-x64   x86_64-pc-windows-msvc
+#   apple 渠道（Apple 渠道：Apple 专属工具链只在这里）
+#     ro-cli-macos-arm64   aarch64-apple-darwin
+#     ro-cli-macos-x64     x86_64-apple-darwin（macOS runner 上交叉编译）
+#     RoCoreC.xcframework  iOS 设备 + iOS 模拟器（静态库，C ABI 壳；Unity / 原生 iOS 宿主用）
 #
-# 每个产物需要哪些环境（工具链 / runner）声明在 **`release-targets.json`**，
-# 由 `scripts/check-release-plan.sh` 机械核对，并断言
-# **某一类产物的构建环境不得成为其它产物发布的前置条件**。
-# 换句话说：Windows 的 ro-cli 不需要 Xcode，macOS 的 XCFramework 也不需要 MSVC。
+# 每个产物的**渠道归属**与**环境需求**（工具链 / runner / 归档 / 谁发布 / 谁验签）
+# 声明在 **`release-targets.json`**，由 `scripts/check-release-plan.sh` 机械核对。
+#
+# 它守着三条不变量：
+#   1. 某一类产物的构建环境**不得**成为其它产物发布的前置条件
+#      （Windows 的 ro-cli 不需要 Xcode，macOS 的 XCFramework 也不需要 MSVC）；
+#   2. **同类产物的处理逻辑必须逐项一致** —— Windows 与 Linux 走同一套
+#      构建 / 归档 / 签名 / 发布 / 验签路径，差别只在「哪台机器、什么 target」；
+#   3. **Apple 专属工具链只允许出现在 apple 渠道** —— macOS 仅仅针对 Apple 渠道。
 #
 # 安全模型（主计划 ADR-007：发布产物必须签名 + 带构建来源证明）
 #   · cosign **keyless** 签名（OIDC，不存私钥）→ 每个归档一个 .sigstore.json 证书包
@@ -59,23 +66,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # generic 渠道：Windows 与 Linux 的条目**结构完全相同**，
+          # 只有 os / target / binary / archive 因平台而不同。
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset: ro-cli-linux-x64
-            ext: ''
+            binary: ro-cli
+            archive: ro-cli-linux-x64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: ro-cli-windows-x64
+            binary: ro-cli.exe
+            archive: ro-cli-windows-x64.tar.gz
+          # apple 渠道：macOS CLI 走的是**同一套**步骤，只是 runner 不同 ——
+          # Apple 专属工具链（Xcode / SwiftPM）与 CLI 无关。
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: ro-cli-macos-arm64
-            ext: ''
+            binary: ro-cli
+            archive: ro-cli-macos-arm64.tar.gz
           # macOS x64：在同一个 macOS runner 上交叉编译（rustup 装 x86_64 目标即可）
           - os: macos-latest
             target: x86_64-apple-darwin
             asset: ro-cli-macos-x64
-            ext: ''
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: ro-cli-windows-x64
-            ext: '.exe'
+            binary: ro-cli
+            archive: ro-cli-macos-x64.tar.gz
     permissions:
       contents: read
       id-token: write   # cosign keyless 签名需要 OIDC token
@@ -92,26 +107,25 @@ jobs:
       - name: 归档
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/ro-cli${{ matrix.ext }}" "dist/${{ matrix.asset }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/${{ matrix.binary }}"
           cd dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            python -c "import shutil; shutil.make_archive('${{ matrix.asset }}', 'zip', '.', '${{ matrix.asset }}.exe')"
-            rm -f "${{ matrix.asset }}.exe"
-          else
-            tar -czf "${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
-            rm -f "${{ matrix.asset }}"
-          fi
+          # **一条命令，三个平台，逐字相同。**
+          # tar 在 Linux runner 是 GNU tar、在 Windows / macOS runner 是 bsdtar，
+          # 两者都支持 `-czf`。早先这里按 `runner.os` 分叉：Windows 走
+          # `python shutil.make_archive`（zip），其余走 tar ——
+          # 归档格式两端不同、处理逻辑分叉，还多出一条从没声明过的 python 依赖。
+          # 现在 Windows 与 Linux 的处理逻辑完全一致，只有文件名后缀（.exe）不同。
+          tar -czf "${{ matrix.archive }}" "${{ matrix.binary }}"
           ls -l
       - name: 安装 cosign
         uses: sigstore/cosign-installer@v3
       - name: cosign keyless 签名
         run: |
           cd dist
-          for f in *.tar.gz *.zip; do
-            [ -e "$f" ] || continue
-            echo "签名 $f"
-            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
-          done
+          # 显式签 `${{ matrix.archive }}`，不用 glob —— glob 会把「目录里恰好
+          # 躺着别的文件」也签进去，而签名对象必须与归档名逐字对应。
+          cosign sign-blob --yes --bundle \
+            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
@@ -121,6 +135,10 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # 1b. iOS XCFramework（C ABI 壳 · 静态库）
+  #
+  #     这是 **apple 渠道**唯一的专属 job：Xcode / SwiftPM / ditto 都是
+  #     Apple 生态的工具。通用渠道（Windows / Linux）用不到它们，
+  #     因此**也不许声明它们** —— 这条由 `scripts/check-release-plan.sh` 机械校验。
   #
   #     单独一个 job 的原因：**它需要 Xcode，CLI 的四个平台都不需要。**
   #     Xcode 是 macOS runner 自带的，Windows / Linux runner 上根本没有 ——
@@ -295,40 +313,78 @@ jobs:
   # ---------------------------------------------------------------------------
   # 5. 签名校验（**校验失败必须让整条流水线失败**）
   #    重新从 Release 下载产物 → cosign verify-blob → 与 keyless 身份比对
+  #
+  #    **每一个产物都要过这一关** —— 矩阵的每一项对应一个发布产物。
+  #    早先这里只验 Linux 的 CLI 产物和 XCFramework，
+  #    **Windows 的产物签了名却从不被验** —— 那等于把一个没验过的东西
+  #    发给 Windows 用户，却让他们以为验过了。
+  #    这是「Windows 与 Linux 支持不一致」里最隐蔽的一处：
+  #    不是少发了一个包，是**少验了一次**。
+  #
+  #    `required: true` 的产物（全部 CLI）**必须**出现在 Release 里，缺席即失败；
+  #    `required: false` 的（XCFramework，可缺席）缺席时跳过验签，不算失败。
   # ---------------------------------------------------------------------------
   verify:
-    name: 签名校验
+    name: 签名校验 (${{ matrix.asset }})
     needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: ro-cli-linux-x64
+            archive: ro-cli-linux-x64.tar.gz
+            required: true
+          - asset: ro-cli-windows-x64
+            archive: ro-cli-windows-x64.tar.gz
+            required: true
+          - asset: ro-cli-macos-arm64
+            archive: ro-cli-macos-arm64.tar.gz
+            required: true
+          - asset: ro-cli-macos-x64
+            archive: ro-cli-macos-x64.tar.gz
+            required: true
+          - asset: ro-core-ios-xcframework
+            archive: RoCoreC.xcframework.zip
+            required: false
     defaults:
       run:
         shell: bash
     steps:
       - uses: sigstore/cosign-installer@v3
-      - name: 下载 Release 产物
+      - name: 列出 Release 资产
         run: |
-          mkdir -p verify
-          gh release download "${{ github.ref_name }}" --dir verify \
-            --pattern 'ro-cli-linux-x64.tar.gz*' \
-            --pattern 'RoCoreC.xcframework.zip*'
-          ls -l verify
-      - name: cosign verify-blob
+          gh release view "${{ github.ref_name }}" --json assets --jq '.assets[].name' > assets.txt
+          cat assets.txt
+      - name: 下载并验签
         env:
           COSIGN_CERT_IDENTITY: ${{ env.COSIGN_CERT_IDENTITY }}
           COSIGN_CERT_OIDC_ISSUER: ${{ env.COSIGN_CERT_OIDC_ISSUER }}
         run: |
+          set -euo pipefail
+          mkdir -p verify
+          # 先看资产清单再下载：`gh release download --pattern` 匹配不到任何东西时
+          # 会直接报错退出，对「可缺席产物」来说那是误报。
+          if ! grep -qxF '${{ matrix.archive }}' assets.txt; then
+            if [ '${{ matrix.required }}' = 'true' ]; then
+              echo "::error::必发产物 ${{ matrix.archive }} 不在 Release 资产里 —— 验签无从进行"
+              exit 1
+            fi
+            # 可缺席产物缺席**不算失败**：它对应的构建没产出，
+            # CLI 产物照发是既定行为（见 release-targets.json）。
+            echo "可缺席产物 ${{ matrix.archive }} 本次未发布，跳过验签"
+            exit 0
+          fi
+          gh release download "${{ github.ref_name }}" --dir verify \
+            --pattern '${{ matrix.archive }}*'
+          ls -l verify
           cd verify
+          # 签名链断了就等于「来路不明的二进制进了客户工程」——
+          # 对 CLI 和 XCFramework 同理，所以这里只有**一条**验签路径。
           cosign verify-blob \
-            --bundle ro-cli-linux-x64.tar.gz.sigstore.json \
+            --bundle '${{ matrix.archive }}.sigstore.json' \
             --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
             --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
-            ro-cli-linux-x64.tar.gz
-          # XCFramework 同样必须验签 —— 它是要被客户编译进 App 的东西，
-          # 签名链断了就等于「来路不明的二进制进了客户工程」。
-          cosign verify-blob \
-            --bundle RoCoreC.xcframework.zip.sigstore.json \
-            --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
-            --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
-            RoCoreC.xcframework.zip
+            '${{ matrix.archive }}'

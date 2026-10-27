@@ -39,6 +39,37 @@
 #   · iOS 产物的 `requires` 含 `rust`（也有），所以 CLI 的 `build` 出现在
 #     hard(collect) 里是允许的（macOS runner 上本来就有 rust）。
 #
+# ## 渠道模型与「处理逻辑一致」
+# --------------------------------
+# 用户的要求是：**不同平台产物的处理逻辑应该是一致的**，
+# 尤其是 **Windows 与 Linux 的支持必须一致**，
+# 而 **macOS 仅仅针对 Apple 渠道**。
+#
+# 这三句话在门禁里落成三组断言：
+#
+#   规则一（处理逻辑一致）
+#     所有 CLI 产物的 `kind` / `requires` / `built_by` / `published_by` /
+#     `verified_by` / `required` / `archive_format` 必须**逐项相同**。
+#     差别只允许出现在「哪台机器、什么 target、产物叫什么」上。
+#     —— 这正是「Windows 与 Linux 的支持必须一致」的机械形态。
+#     早先它们并不一致，两处都真实发生过：
+#       · Windows 归档走 `python shutil.make_archive`（zip），Linux 走 `tar -czf`；
+#       · verify 只验 Linux 的产物 —— Windows 的产物**签了名却从不被验**。
+#
+#   规则二（Apple 专属工具链的边界）
+#     `channels.<渠道>.exclusive_tools` 是该渠道的**特权工具**。
+#     一个渠道的产物**不得**要求别的渠道的特权工具。
+#     —— 这正是「macOS 仅仅针对 Apple 渠道」的机械形态：
+#     Xcode / SwiftPM / ditto 是 apple 渠道的特权，不得外溢到通用渠道。
+#
+#   规则三（发布路径上不得有渠道倒灌）
+#     通用渠道产物的发布路径（沿硬边）上，不得出现 apple 渠道产物的构建 job。
+#
+# 门禁还要核对 workflow 本身：
+#   · build 矩阵每一项与声明逐字段相符（os / target / binary / archive）；
+#   · build job 里**不得**出现按 `runner.os` 的分支 —— 归档方式不按平台分叉；
+#   · verify job 必须**覆盖每一个产物** —— 签了名却没人验签，等于没签。
+#
 # 退出码：0 = 全部通过；1 = 有断言失败。
 # =============================================================================
 from __future__ import annotations
@@ -48,6 +79,14 @@ import json
 import os
 import re
 import sys
+
+# Windows 控制台默认走本地代码页（GBK），中文输出会抛 UnicodeEncodeError ——
+# **门禁脚本崩掉等于门禁不存在**，所以这里强制 UTF-8。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # pragma: no cover
+        pass
 
 
 class PlanError(RuntimeError):
@@ -78,9 +117,55 @@ class Job:
         self.upload_names: list[str] = []
         self.matrix: list[dict] = []
         self.lines: list[str] = []
+        # 每个 `run:` 块的正 —— 用来判断「这个 job 里有没有按平台分叉」
+        self.run_blocks: list[str] = []
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Job {self.id} needs={self.needs} if={self.if_expr!r}>"
+
+
+RUN_RE = re.compile(r"^(\s*)run:\s*[|>][-+]?\s*$")
+
+
+def extract_run_blocks(lines: list[str]) -> list[str]:
+    """取出 job 里所有 `run:` 块（块体的缩进比 `run:` 更深）。
+
+    用途：断言「build job 里没有按 `runner.os` 的分支」。
+    早先 Windows 归档走 `python shutil.make_archive`、其余走 `tar -czf`，
+    就是这样一个 `if [ "${{ runner.os }}" = "Windows" ]` 分支造成的 ——
+    而它当时没有任何守卫，于是「Windows 与 Linux 处理不一致」长期无人察觉。
+    """
+    blocks: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        m = RUN_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        indent = len(m.group(1))
+        j = i + 1
+        body: list[str] = []
+        while j < n:
+            cur = lines[j]
+            if not cur.strip():
+                body.append("")
+                j += 1
+                continue
+            cur_indent = len(cur) - len(cur.lstrip())
+            if cur_indent <= indent:
+                break
+            # 注释不是逻辑 —— 门禁要扫的是**行为**，不是散文。
+            # 我们自己的注释里会写「早先这里按 `runner.os` 分叉」这种句子，
+            # 那句话会让「不得出现 runner.os」这条断言误报自己。
+            if cur.strip().startswith("#"):
+                j += 1
+                continue
+            body.append(cur)
+            j += 1
+        blocks.append("\n".join(body))
+        i = j
+    return blocks
 
 
 def _strip_quotes(value: str) -> str:
@@ -192,6 +277,8 @@ def _parse_job(job: Job) -> None:
                 break
             j += 1
 
+    job.run_blocks = extract_run_blocks(lines)
+
 
 def edge_is_hard(job: Job, need: str) -> bool:
     """`needs` 边是不是**硬依赖**（即：need 失败，job 就不跑）。"""
@@ -269,6 +356,14 @@ def main(argv: list[str]) -> int:
 
     by_id = {a["id"]: a for a in artifacts}
 
+    # 每种 runner 上实际有哪些工具链 —— 「环境依赖」判定的依据。
+    caps = plan.get("runner_capabilities", {})
+    if not check(
+        bool(caps),
+        "release-targets.json 声明了每种 runner 的能力（runner_capabilities）",
+    ):
+        caps = {}
+
     # ---- 断言 1：声明的产物在 workflow 里都存在，且 runner / target 对得上 ----
     for art in artifacts:
         aid = art["id"]
@@ -292,6 +387,16 @@ def main(argv: list[str]) -> int:
                 f"产物 {aid} 的 target 与声明一致（{art['target']}）",
                 f"workflow 里是 {matched.get('target')}",
             )
+            check(
+                matched.get("binary") == art.get("binary"),
+                f"产物 {aid} 的二进制名与声明一致（{art.get('binary')}）",
+                f"workflow 里是 {matched.get('binary')}",
+            )
+            check(
+                matched.get("archive") == art.get("archive"),
+                f"产物 {aid} 的归档名与声明一致（{art.get('archive')}）",
+                f"workflow 里是 {matched.get('archive')}",
+            )
         else:
             check(
                 job.runs_on == art["runner"],
@@ -300,8 +405,15 @@ def main(argv: list[str]) -> int:
             )
 
     # ---- 断言 2：workflow 里构建出来的产物都在声明里（不多不少）--------------
+    #
+    # 只扫**构建 job**：verify job 也有一张矩阵（每个待验签产物一项），
+    # 但它不构建任何东西，把它算进来会让「构建产物集合」这个概念失真。
     declared_ids = set(by_id)
-    for job in jobs.values():
+    build_job_ids = {a["built_by"] for a in artifacts}
+    for jid in sorted(build_job_ids):
+        job = jobs.get(jid)
+        if job is None:
+            continue
         for entry in job.matrix:
             asset = entry.get("asset")
             if asset:
@@ -360,9 +472,10 @@ def main(argv: list[str]) -> int:
     # 则 A 的环境需求必须**覆盖** J 那一组产物的全部环境需求。
     #
     # 这条规则正是「Windows 的 ro-cli 不需要 Xcode」的机械化：
-    # CLI 组的 requires 不含 xcode，所以 `xcframework` 绝不能是 hard(collect) 的一员；
-    # 而 iOS 组的 requires 含 rust，覆盖了 CLI 组的 rust，
-    # 所以 CLI 的 `build` 出现在 iOS 的发布路径上是允许的。
+    # 判据是「**发布 job 所在的机器**能不能满足那个构建 job 的需求」，
+    # 而不是「这个产物自己需要什么」—— 两者不是一回事：
+    # iOS 产物的发布路径上确实有 CLI 的 `build` job（共享发布目标的顺序），
+    # 但 ubuntu runner 上本来就有 rust 和 tar，所以那不是环境耦合。
     job_requires: dict[str, set[str]] = {}
     job_members: dict[str, list[str]] = {}
     for art in artifacts:
@@ -375,7 +488,8 @@ def main(argv: list[str]) -> int:
             check(False, f"产物 {art['id']} 的发布 job「{pub}」存在")
             continue
         hard = hard_reachable(jobs, pub)
-        own_reqs = set(art.get("requires", []))
+        pub_runner = jobs[pub].runs_on or ""
+        pub_caps = set(caps.get(pub_runner, []))
         own_job = art["built_by"]
         for other_job in sorted(hard):
             if other_job == own_job:
@@ -384,14 +498,17 @@ def main(argv: list[str]) -> int:
             members = "、".join(job_members.get(other_job, []))
             # 标签只陈述**不变量**；成立与否由 [PASS]/[FAIL] 前缀与说明给出。
             # （早先把「环境覆盖了它」写进标签，导致 FAIL 时读起来自相矛盾。）
-            covered = other_reqs <= own_reqs
+            covered = other_reqs <= pub_caps
             check(
                 covered,
                 f"产物 {art['id']} 的发布不被「{members}」的构建环境卡住",
                 (
-                    f"{other_job} 虽在硬依赖里，但 {art['id']} 的环境覆盖了它"
+                    f"{other_job} 虽在硬依赖里，但发布 job「{pub}」跑在 "
+                    f"{pub_runner} 上，其能力 {sorted(pub_caps)} 覆盖了 "
+                    f"{other_job}.requires={sorted(other_reqs)}"
                     if covered
-                    else f"{art['id']}.requires={sorted(own_reqs)} 未覆盖 "
+                    else f"发布 job「{pub}」跑在 {pub_runner} 上，能力只有 "
+                    f"{sorted(pub_caps)}，未覆盖 "
                     f"{other_job}.requires={sorted(other_reqs)} —— "
                     f"也就是说 {other_job} 一失败，{art['id']} 就发不出去"
                 ),
@@ -416,6 +533,363 @@ def main(argv: list[str]) -> int:
                 f"（{members}），环境{'覆盖' if covered else '未覆盖'}"
             )
 
+    # =====================================================================
+    # 断言 6：渠道模型自洽
+    # =====================================================================
+    channels = plan.get("channels", {})
+    if not check(bool(channels), "release-targets.json 声明了渠道（channels）"):
+        channels = {}
+
+    for art in artifacts:
+        ch = art.get("channel")
+        if not check(ch in channels, f"产物 {art['id']} 声明了合法渠道", f"channel={ch!r}"):
+            continue
+        plats = set(channels[ch].get("platforms", []))
+        check(
+            art.get("platform") in plats,
+            f"产物 {art['id']} 的平台 {art.get('platform')} 属于渠道 {ch}",
+            f"渠道 {ch} 覆盖的平台是 {sorted(plats)}",
+        )
+
+    # ---- 断言 7：通用渠道必须同时覆盖 Windows 与 Linux ----------------------
+    #
+    # 「Windows 与 Linux 的支持必须一致」这句断言有个前提：**两端都在**。
+    # 只剩一端时，下面那条「处理逻辑一致」就成了空转 —— 所以先卡住覆盖面。
+    generic = [a for a in artifacts if a.get("channel") == "generic"]
+    generic_platforms = {a.get("platform") for a in generic}
+    check(
+        {"windows", "linux"} <= generic_platforms,
+        "通用渠道同时覆盖 Windows 与 Linux",
+        f"通用渠道现在只覆盖 {sorted(generic_platforms)} —— "
+        "少了任何一端，「两端一致」就成了空话",
+    )
+    check(
+        generic_platforms <= {"windows", "linux"},
+        "通用渠道里没有第三个平台",
+        f"多出 {sorted(generic_platforms - {'windows', 'linux'})}",
+    )
+
+    # =====================================================================
+    # 断言 8：同类产物的处理逻辑必须逐项一致
+    # =====================================================================
+    #
+    # 用户那句「不同版本的处理逻辑应该是一致的」的机械形态。
+    # 允许因平台而不同的只有「身份」类字段（哪台机器、什么 target、叫什么）；
+    # 「怎么处理」类字段（kind / requires / 谁构建 / 谁发布 / 谁验签 /
+    # 归档格式 / 是否必发）必须**逐项相同**。
+    PROCESSING_FIELDS = (
+        "kind",
+        "requires",
+        "built_by",
+        "published_by",
+        "verified_by",
+        "required",
+        "archive_format",
+    )
+
+    def processing_signature(art: dict) -> tuple:
+        sig = []
+        for field in PROCESSING_FIELDS:
+            value = art.get(field)
+            if isinstance(value, list):
+                value = tuple(sorted(value))
+            elif isinstance(value, bool):
+                value = "true" if value else "false"
+            sig.append((field, value))
+        return tuple(sig)
+
+    def describe_sig(sig: tuple) -> str:
+        return "、".join(f"{f}={v}" for f, v in sig)
+
+    def sig_diffs(left: tuple, right: tuple) -> list[str]:
+        out = []
+        for (f1, v1), (f2, v2) in zip(left, right):
+            if v1 != v2:
+                out.append(f"{f1}：{v1} vs {v2}")
+        return out
+
+    cli_artifacts = [a for a in artifacts if a.get("kind") == "cli"]
+    if check(len(cli_artifacts) >= 2, f"至少有两个 CLI 产物可比对一致性（现在 {len(cli_artifacts)} 个）"):
+        groups: dict[tuple, list[str]] = {}
+        for art in cli_artifacts:
+            groups.setdefault(processing_signature(art), []).append(art["id"])
+        if len(groups) == 1:
+            check(
+                True,
+                f"全部 {len(cli_artifacts)} 个 CLI 产物的处理逻辑逐项一致",
+            )
+        else:
+            detail = "；".join(
+                f"[{'/'.join(sorted(members))}] {describe_sig(sig)}"
+                for sig, members in groups.items()
+            )
+            check(
+                False,
+                f"全部 {len(cli_artifacts)} 个 CLI 产物的处理逻辑逐项一致",
+                detail,
+            )
+
+    # ---- 断言 8b：Windows 与 Linux 显式配对 --------------------------------
+    #
+    # 这是用户那句话**最直接**的形态，单独拎出来给一条独立断言：
+    # 「Windows 与 Linux 的支持必须一致」。
+    win = [a for a in generic if a.get("platform") == "windows"]
+    lin = [a for a in generic if a.get("platform") == "linux"]
+    for w in win:
+        for l in lin:
+            diffs = sig_diffs(processing_signature(w), processing_signature(l))
+            check(
+                not diffs,
+                f"Windows 产物 {w['id']} 与 Linux 产物 {l['id']} 的处理逻辑逐项一致",
+                "；".join(diffs),
+            )
+
+    # ---- 断言 8c：CLI 二进制名只允许 .exe 后缀差异 -------------------------
+    cli_binaries = {a.get("binary") for a in cli_artifacts}
+    stripped = {b[:-4] if isinstance(b, str) and b.endswith(".exe") else b for b in cli_binaries}
+    check(
+        len(stripped) == 1,
+        "CLI 二进制名只允许 .exe 后缀差异",
+        f"实际是 {sorted(str(x) for x in cli_binaries)} —— "
+        "除 Windows 的 .exe 外不允许再有别的命名特例",
+    )
+
+    # ---- 断言 8d：归档格式统一 + 归档名与格式自洽 --------------------------
+    cli_formats = {a.get("archive_format") for a in cli_artifacts}
+    check(
+        len(cli_formats) == 1,
+        "所有 CLI 产物的归档格式相同",
+        f"实际是 {sorted(str(x) for x in cli_formats)}",
+    )
+    for art in artifacts:
+        archive = str(art.get("archive", ""))
+        fmt = str(art.get("archive_format", ""))
+        check(
+            archive.endswith("." + fmt),
+            f"产物 {art['id']} 的归档名与归档格式自洽",
+            f"归档名 {archive} / 格式 {fmt}",
+        )
+
+    # =====================================================================
+    # 断言 9：Apple 专属工具链只允许出现在 apple 渠道
+    # =====================================================================
+    #
+    # 「macOS 仅仅针对 Apple 渠道」的机械形态。
+    #
+    # 工具清单在下面写死，是**刻意的**：这样「把 xcode 从声明里删掉」
+    # 这种手法也会当场报红 —— 删掉声明不等于取消决策。
+    APPLE_CHANNEL = "apple"
+    APPLE_ONLY_TOOLS = {"xcode", "swiftpm", "ditto"}
+
+    exclusive_by_channel = {
+        name: set(spec.get("exclusive_tools", []))
+        for name, spec in channels.items()
+    }
+
+    check(
+        not exclusive_by_channel.get("generic", set()),
+        "通用渠道没有专属工具（特权工具属于 Apple 渠道）",
+        f"generic 声明了 {sorted(exclusive_by_channel.get('generic', set()))}",
+    )
+
+    for tool in sorted(APPLE_ONLY_TOOLS):
+        check(
+            tool in exclusive_by_channel.get(APPLE_CHANNEL, set()),
+            f"Apple 专属工具 {tool} 在声明里归属于 apple 渠道",
+            f"apple 渠道的 exclusive_tools = "
+            f"{sorted(exclusive_by_channel.get(APPLE_CHANNEL, set()))}",
+        )
+
+    for art in artifacts:
+        own = art.get("channel")
+        reqs = set(art.get("requires", []))
+        foreign = set()
+        for cname, tools in exclusive_by_channel.items():
+            if cname == own:
+                continue
+            foreign |= tools & reqs
+        check(
+            not foreign,
+            f"产物 {art['id']}（渠道 {own}）没有要求别的渠道的专属工具",
+            f"越界要求了 {sorted(foreign)}",
+        )
+
+    for art in artifacts:
+        apple_used = set(art.get("requires", [])) & APPLE_ONLY_TOOLS
+        if apple_used:
+            check(
+                art.get("channel") == APPLE_CHANNEL,
+                f"产物 {art['id']} 用到的 Apple 专属工具 {sorted(apple_used)} 属于 apple 渠道",
+                f"它的渠道是 {art.get('channel')}",
+            )
+
+    # =====================================================================
+    # 断言 10：通用渠道的发布路径上不得有 apple 渠道的构建 job
+    # =====================================================================
+    #
+    # 比断言 4 更严：断言 4 只在「环境没覆盖」时报错，这里**即使**通用渠道
+    # 声明了 Xcode，也不许把 apple 渠道的构建 job 放进自己的发布关键路径。
+    # 「apple 渠道的构建 job」= **只**构建 apple 渠道产物的 job。
+    # 一个 job 同时构建多个渠道的产物时（CLI 的 build job 里既有 Windows / Linux
+    # 也有 macOS），它不属于任何单一渠道 —— 不能据此报红。
+    job_channels: dict[str, set[str]] = {}
+    for art in artifacts:
+        job_channels.setdefault(art["built_by"], set()).add(art.get("channel"))
+    apple_only_build_jobs = {
+        jid for jid, chs in job_channels.items() if chs == {APPLE_CHANNEL}
+    }
+    for art in artifacts:
+        if art.get("channel") == APPLE_CHANNEL:
+            continue
+        pub = art.get("published_by")
+        if pub not in jobs:
+            continue
+        hard = hard_reachable(jobs, pub)
+        intruders = sorted(j for j in hard if j in apple_only_build_jobs)
+        check(
+            not intruders,
+            f"产物 {art['id']}（通用渠道）的发布路径上没有 apple 渠道的构建 job",
+            f"硬依赖里有 {intruders} —— 通用渠道的发布被 Apple 渠道的工具链卡住了",
+        )
+
+    # ---- 断言 10b：runner 能力与声明自洽 -----------------------------------
+    #
+    # 这份清单也是「macOS 仅仅针对 Apple 渠道」最直接的形态：
+    # **Apple 专属工具只出现在 macos runner 的能力里**，别的 runner 一个都没有。
+    for runner, tools in sorted(caps.items()):
+        apple_on_runner = sorted(set(tools) & APPLE_ONLY_TOOLS)
+        check(
+            not apple_on_runner or runner.startswith("macos"),
+            f"runner {runner} 上没有 Apple 专属工具",
+            f"却声明了 {apple_on_runner}",
+        )
+    for art in artifacts:
+        runner = art.get("runner")
+        if not check(
+            runner in caps,
+            f"产物 {art['id']} 的 runner {runner} 已声明能力",
+        ):
+            continue
+        need = set(art.get("requires", []))
+        have = set(caps.get(runner, []))
+        missing = sorted(need - have)
+        check(
+            not missing,
+            f"产物 {art['id']} 需要的工具在 {runner} 上都有",
+            f"缺 {missing}",
+        )
+
+    # =====================================================================
+    # 断言 11：构建 job 不得按平台分叉
+    # =====================================================================
+    build_text_parts: list[str] = []
+    for jid in sorted(build_job_ids):
+        job = jobs.get(jid)
+        if job is None:
+            continue
+        text = "\n".join(job.run_blocks)
+        build_text_parts.append(text)
+        check(
+            "runner.os" not in text,
+            f"构建 job「{jid}」里没有按 runner.os 的分支",
+            "归档 / 签名 / 发布方式不得按平台分叉 —— "
+            "Windows 与 Linux 必须走同一条路径",
+        )
+    build_text = "\n".join(build_text_parts)
+
+    check(
+        "tar -czf" in build_text,
+        "CLI 归档统一使用 `tar -czf`",
+        "改归档方式必须同时改 release-targets.json 的 archive_format，"
+        "并重新过这道门禁",
+    )
+    check(
+        "make_archive" not in build_text and "Compress-Archive" not in build_text,
+        "CLI 归档不走 python / PowerShell 的平台专用打包",
+        "Windows 曾经走 `python shutil.make_archive`（zip）—— 那正是两端分叉的源头",
+    )
+
+    # =====================================================================
+    # 断言 12：验签覆盖每一个产物
+    # =====================================================================
+    #
+    # 早先 verify job 只验 Linux 的 CLI 产物和 XCFramework，
+    # **Windows 的产物签了名却从不被验**。这条断言把「签了名没人验」
+    # 这种缺口堵死：验签矩阵必须与声明的产物集合**双向相等**。
+    verify_job_ids = sorted(
+        {a.get("verified_by") for a in artifacts if a.get("verified_by")}
+    )
+    release_uploader_jobs = [
+        jid
+        for jid, j in jobs.items()
+        if any("gh release upload" in b for b in j.run_blocks)
+    ]
+    for jid in verify_job_ids:
+        job = jobs.get(jid)
+        if not check(job is not None, f"验签 job「{jid}」存在"):
+            continue
+
+        group = [a for a in artifacts if a.get("verified_by") == jid]
+        want = {a["id"]: a for a in group}
+        got: dict[str, dict] = {}
+        for entry in job.matrix:
+            aid = entry.get("asset")
+            if aid:
+                got[aid] = entry
+
+        missing = sorted(set(want) - set(got))
+        extra = sorted(set(got) - set(want))
+        check(
+            not missing,
+            f"验签 job「{jid}」覆盖每一个产物",
+            f"漏验 {missing} —— 签了名却没人验，等于没签",
+        )
+        check(
+            not extra,
+            f"验签 job「{jid}」没有多验未声明的产物",
+            f"多验 {extra}",
+        )
+
+        for aid, art in want.items():
+            entry = got.get(aid)
+            if entry is None:
+                continue
+            check(
+                entry.get("archive") == art.get("archive"),
+                f"验签项 {aid} 的归档名与声明一致（{art.get('archive')}）",
+                f"workflow 里是 {entry.get('archive')}",
+            )
+            entry_required = str(entry.get("required", "")).strip().lower()
+            want_required = "true" if art.get("required") else "false"
+            check(
+                entry_required == want_required,
+                f"验签项 {aid} 的「是否必发」与声明一致（{want_required}）",
+                f"workflow 里是 {entry_required!r}",
+            )
+
+        text = "\n".join(job.run_blocks)
+        check(
+            "gh release download" in text,
+            f"验签 job「{jid}」从 Release 下载产物",
+            "必须验的是**发布出去的那一份**，不是中间产物",
+        )
+        check(
+            "cosign verify-blob" in text,
+            f"验签 job「{jid}」真的调用了 cosign verify-blob",
+            "矩阵里列了产物但没调用验签 = 没验",
+        )
+        check(
+            "required" in text,
+            f"验签 job「{jid}」区分必发与可缺席产物",
+            "矩阵里的 required 标记必须在脚本里被真正消费",
+        )
+        need_set = set(job.needs)
+        check(
+            all(r in need_set for r in release_uploader_jobs),
+            f"验签 job「{jid}」在 Release 上传之后运行",
+            f"它 needs {sorted(need_set)}，而上传 Release 的是 {sorted(release_uploader_jobs)}",
+        )
+
     print()
     if failures:
         print(f"[FAIL] 发布计划门禁失败：{len(failures)} 项断言未通过", file=sys.stderr)
@@ -423,7 +897,9 @@ def main(argv: list[str]) -> int:
             print(f"       - {line}", file=sys.stderr)
         return 1
     print(f"[PASS] 发布计划门禁通过：{len(passes)} 项断言全部成立")
-    print("       每个产物声明自己的环境需求；Windows 的 ro-cli 不需要 Xcode。")
+    print("       · 每个产物声明自己的环境需求；Windows 的 ro-cli 不需要 Xcode。")
+    print("       · 同类产物的处理逻辑逐项一致 —— Windows 与 Linux 走同一条路径。")
+    print("       · Apple 专属工具链只出现在 apple 渠道；每一个产物都被验签。")
     return 0
 
 
