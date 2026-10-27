@@ -180,6 +180,13 @@ jobs:
         run: bash scripts/check-c-abi.sh
       - name: event_id 规范与冻结向量一致（规范 §5.1 ↔ 向量）
         run: bash scripts/check-event-id.sh --only spec
+      # SBOM 门禁需要**本地 cargo registry 缓存**来读第三方 crate 的许可证
+      # （许可证来自 crate 自己的 manifest，不是手工对照表）。
+      # CI runner 是干净的 → 先 fetch，缓存齐了门禁才有意义。
+      - name: 拉取依赖（填充 registry 缓存，供 SBOM 读许可证）
+        run: cargo fetch --locked
+      - name: SBOM 一致性（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
+        run: bash scripts/check-sbom.sh
 
   # ---------------------------------------------------------------------------
   # 4b. native 崩溃库（主计划 T4.4）

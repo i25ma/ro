@@ -25,6 +25,7 @@
 #  11. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
 #  12. check-c-abi.sh                   C ABI 四方对账      硬门禁（Swift ↔ C 头 ↔ Unity 头 ↔ .mm）
 #  13. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
+#  14. check-sbom.sh                    SBOM 一致性      硬门禁（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
 #
 # 退出码
 # ------
@@ -91,6 +92,7 @@ run_one "check-golden.sh" "跨端 golden 一致性"
 run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "check-c-abi.sh" "C ABI 四方对账"
 run_one "check-crash-native.sh" "native 崩溃库对账"
+run_one "check-sbom.sh" "SBOM 一致性"
 run_one "perf-gate.sh" "性能闸门"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then

@@ -1,0 +1,7907 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-01-01T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "ro/tools/gen_sbom.py",
+          "version": "1"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:generic/ro-cli@0.1.0",
+      "name": "ro-cli",
+      "version": "0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "ro:lockfile",
+        "value": "Cargo.lock"
+      },
+      {
+        "name": "ro:lockfile_packages",
+        "value": "176"
+      },
+      {
+        "name": "ro:third_party_packages",
+        "value": "172"
+      }
+    ]
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:cargo/adler2@2.0.1",
+      "type": "library",
+      "name": "adler2",
+      "version": "2.0.1",
+      "purl": "pkg:cargo/adler2@2.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/adler2/2.0.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/adler2"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "0BSD OR MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:adler2-2.0.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ahash@0.8.12",
+      "type": "library",
+      "name": "ahash",
+      "version": "0.8.12",
+      "purl": "pkg:cargo/ahash@0.8.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/ahash/0.8.12"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/ahash"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:ahash-0.8.12.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/aho-corasick@1.1.5",
+      "type": "library",
+      "name": "aho-corasick",
+      "version": "1.1.5",
+      "purl": "pkg:cargo/aho-corasick@1.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/aho-corasick/1.1.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/aho-corasick"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Unlicense OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:aho-corasick-1.1.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/anstream@1.0.0",
+      "type": "library",
+      "name": "anstream",
+      "version": "1.0.0",
+      "purl": "pkg:cargo/anstream@1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "824a212faf96e9acacdbd09febd34438f8f711fb84e09a8916013cd7815ca28d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/anstream/1.0.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/anstream"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:anstream-1.0.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/anstyle@1.0.14",
+      "type": "library",
+      "name": "anstyle",
+      "version": "1.0.14",
+      "purl": "pkg:cargo/anstyle@1.0.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/anstyle/1.0.14"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/anstyle"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:anstyle-1.0.14.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/anstyle-parse@1.0.0",
+      "type": "library",
+      "name": "anstyle-parse",
+      "version": "1.0.0",
+      "purl": "pkg:cargo/anstyle-parse@1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "52ce7f38b242319f7cabaa6813055467063ecdc9d355bbb4ce0c68908cd8130e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/anstyle-parse/1.0.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/anstyle-parse"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:anstyle-parse-1.0.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/anstyle-query@1.1.5",
+      "type": "library",
+      "name": "anstyle-query",
+      "version": "1.1.5",
+      "purl": "pkg:cargo/anstyle-query@1.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/anstyle-query/1.1.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/anstyle-query"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:anstyle-query-1.1.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/anstyle-wincon@3.0.11",
+      "type": "library",
+      "name": "anstyle-wincon",
+      "version": "3.0.11",
+      "purl": "pkg:cargo/anstyle-wincon@3.0.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/anstyle-wincon/3.0.11"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/anstyle-wincon"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:anstyle-wincon-3.0.11.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/anyhow@1.0.104",
+      "type": "library",
+      "name": "anyhow",
+      "version": "1.0.104",
+      "purl": "pkg:cargo/anyhow@1.0.104",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/anyhow/1.0.104"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/anyhow"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:anyhow-1.0.104.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/autocfg@1.5.1",
+      "type": "library",
+      "name": "autocfg",
+      "version": "1.5.1",
+      "purl": "pkg:cargo/autocfg@1.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/autocfg/1.5.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/autocfg"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:autocfg-1.5.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/base64@0.22.1",
+      "type": "library",
+      "name": "base64",
+      "version": "0.22.1",
+      "purl": "pkg:cargo/base64@0.22.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/base64/0.22.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/base64"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:base64-0.22.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/bit-set@0.8.0",
+      "type": "library",
+      "name": "bit-set",
+      "version": "0.8.0",
+      "purl": "pkg:cargo/bit-set@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/bit-set/0.8.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/bit-set"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:bit-set-0.8.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/bit-vec@0.8.0",
+      "type": "library",
+      "name": "bit-vec",
+      "version": "0.8.0",
+      "purl": "pkg:cargo/bit-vec@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/bit-vec/0.8.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/bit-vec"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:bit-vec-0.8.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/bitflags@2.13.2",
+      "type": "library",
+      "name": "bitflags",
+      "version": "2.13.2",
+      "purl": "pkg:cargo/bitflags@2.13.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/bitflags/2.13.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/bitflags"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:bitflags-2.13.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/block-buffer@0.10.4",
+      "type": "library",
+      "name": "block-buffer",
+      "version": "0.10.4",
+      "purl": "pkg:cargo/block-buffer@0.10.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/block-buffer/0.10.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/block-buffer"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:block-buffer-0.10.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/borrow-or-share@0.2.4",
+      "type": "library",
+      "name": "borrow-or-share",
+      "version": "0.2.4",
+      "purl": "pkg:cargo/borrow-or-share@0.2.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/borrow-or-share/0.2.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/borrow-or-share"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:borrow-or-share-0.2.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/bumpalo@3.20.3",
+      "type": "library",
+      "name": "bumpalo",
+      "version": "3.20.3",
+      "purl": "pkg:cargo/bumpalo@3.20.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/bumpalo/3.20.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/bumpalo"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:bumpalo-3.20.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/bytecount@0.6.9",
+      "type": "library",
+      "name": "bytecount",
+      "version": "0.6.9",
+      "purl": "pkg:cargo/bytecount@0.6.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/bytecount/0.6.9"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/bytecount"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:bytecount-0.6.9.crate"
+        },
+        {
+          "name": "ro:license_raw",
+          "value": "Apache-2.0/MIT"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/cc@1.10.0",
+      "type": "library",
+      "name": "cc",
+      "version": "1.10.0",
+      "purl": "pkg:cargo/cc@1.10.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "86e055fa6e3e40ad6187ba25b6855eeb635d5271f8e0f0e1e9a5826b8d75bea0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/cc/1.10.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/cc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:cc-1.10.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/cfg-if@1.0.5",
+      "type": "library",
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "purl": "pkg:cargo/cfg-if@1.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/cfg-if/1.0.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/cfg-if"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:cfg-if-1.0.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/clap@4.6.7",
+      "type": "library",
+      "name": "clap",
+      "version": "4.6.7",
+      "purl": "pkg:cargo/clap@4.6.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aa8876b300ab35ba921adea3dfd70157a46249b33f95c9084ae5709785478946"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/clap/4.6.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/clap"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:clap-4.6.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/clap_builder@4.6.7",
+      "type": "library",
+      "name": "clap_builder",
+      "version": "4.6.7",
+      "purl": "pkg:cargo/clap_builder@4.6.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/clap_builder/4.6.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/clap_builder"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:clap_builder-4.6.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/clap_derive@4.6.7",
+      "type": "library",
+      "name": "clap_derive",
+      "version": "4.6.7",
+      "purl": "pkg:cargo/clap_derive@4.6.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f9c751b79415d4e559e3d1fcf128e09e720eb673a06d26cf6f392d37d75b66e0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/clap_derive/4.6.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/clap_derive"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:clap_derive-4.6.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/clap_lex@1.1.1",
+      "type": "library",
+      "name": "clap_lex",
+      "version": "1.1.1",
+      "purl": "pkg:cargo/clap_lex@1.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/clap_lex/1.1.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/clap_lex"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:clap_lex-1.1.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/colorchoice@1.0.5",
+      "type": "library",
+      "name": "colorchoice",
+      "version": "1.0.5",
+      "purl": "pkg:cargo/colorchoice@1.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/colorchoice/1.0.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/colorchoice"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:colorchoice-1.0.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/cpufeatures@0.2.17",
+      "type": "library",
+      "name": "cpufeatures",
+      "version": "0.2.17",
+      "purl": "pkg:cargo/cpufeatures@0.2.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/cpufeatures/0.2.17"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/cpufeatures"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:cpufeatures-0.2.17.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/crc32fast@1.5.3",
+      "type": "library",
+      "name": "crc32fast",
+      "version": "1.5.3",
+      "purl": "pkg:cargo/crc32fast@1.5.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0ba106e844045ddc02c20768ac4b0b7cb45f2cc2ecbd833ac9f5dacb183c2055"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/crc32fast/1.5.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/crc32fast"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:crc32fast-1.5.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/crypto-common@0.1.7",
+      "type": "library",
+      "name": "crypto-common",
+      "version": "0.1.7",
+      "purl": "pkg:cargo/crypto-common@0.1.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/crypto-common/0.1.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/crypto-common"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:crypto-common-0.1.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/digest@0.10.7",
+      "type": "library",
+      "name": "digest",
+      "version": "0.10.7",
+      "purl": "pkg:cargo/digest@0.10.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/digest/0.10.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/digest"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:digest-0.10.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/displaydoc@0.2.7",
+      "type": "library",
+      "name": "displaydoc",
+      "version": "0.2.7",
+      "purl": "pkg:cargo/displaydoc@0.2.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/displaydoc/0.2.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/displaydoc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:displaydoc-0.2.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/email_address@0.2.9",
+      "type": "library",
+      "name": "email_address",
+      "version": "0.2.9",
+      "purl": "pkg:cargo/email_address@0.2.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e079f19b08ca6239f47f8ba8509c11cf3ea30095831f7fed61441475edd8c449"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/email_address/0.2.9"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/email_address"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:email_address-0.2.9.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/equivalent@1.0.3",
+      "type": "library",
+      "name": "equivalent",
+      "version": "1.0.3",
+      "purl": "pkg:cargo/equivalent@1.0.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/equivalent/1.0.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/equivalent"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:equivalent-1.0.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/errno@0.3.14",
+      "type": "library",
+      "name": "errno",
+      "version": "0.3.14",
+      "purl": "pkg:cargo/errno@0.3.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/errno/0.3.14"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/errno"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:errno-0.3.14.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/fancy-regex@0.14.0",
+      "type": "library",
+      "name": "fancy-regex",
+      "version": "0.14.0",
+      "purl": "pkg:cargo/fancy-regex@0.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e24cb5a94bcae1e5408b0effca5cd7172ea3c5755049c5f3af4cd283a165298"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/fancy-regex/0.14.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/fancy-regex"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:fancy-regex-0.14.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/fastrand@2.5.0",
+      "type": "library",
+      "name": "fastrand",
+      "version": "2.5.0",
+      "purl": "pkg:cargo/fastrand@2.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/fastrand/2.5.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/fastrand"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:fastrand-2.5.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/find-msvc-tools@0.1.15",
+      "type": "library",
+      "name": "find-msvc-tools",
+      "version": "0.1.15",
+      "purl": "pkg:cargo/find-msvc-tools@0.1.15",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/find-msvc-tools/0.1.15"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/find-msvc-tools"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:find-msvc-tools-0.1.15.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/flate2@1.1.10",
+      "type": "library",
+      "name": "flate2",
+      "version": "1.1.10",
+      "purl": "pkg:cargo/flate2@1.1.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/flate2/1.1.10"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/flate2"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:flate2-1.1.10.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/fluent-uri@0.3.2",
+      "type": "library",
+      "name": "fluent-uri",
+      "version": "0.3.2",
+      "purl": "pkg:cargo/fluent-uri@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1918b65d96df47d3591bed19c5cca17e3fa5d0707318e4b5ef2eae01764df7e5"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/fluent-uri/0.3.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/fluent-uri"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:fluent-uri-0.3.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/form_urlencoded@1.2.2",
+      "type": "library",
+      "name": "form_urlencoded",
+      "version": "1.2.2",
+      "purl": "pkg:cargo/form_urlencoded@1.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/form_urlencoded/1.2.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/form_urlencoded"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:form_urlencoded-1.2.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/fraction@0.15.4",
+      "type": "library",
+      "name": "fraction",
+      "version": "0.15.4",
+      "purl": "pkg:cargo/fraction@0.15.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/fraction/0.15.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/fraction"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:fraction-0.15.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-core@0.3.34",
+      "type": "library",
+      "name": "futures-core",
+      "version": "0.3.34",
+      "purl": "pkg:cargo/futures-core@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/futures-core/0.3.34"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/futures-core"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:futures-core-0.3.34.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-task@0.3.34",
+      "type": "library",
+      "name": "futures-task",
+      "version": "0.3.34",
+      "purl": "pkg:cargo/futures-task@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/futures-task/0.3.34"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/futures-task"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:futures-task-0.3.34.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-util@0.3.34",
+      "type": "library",
+      "name": "futures-util",
+      "version": "0.3.34",
+      "purl": "pkg:cargo/futures-util@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/futures-util/0.3.34"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/futures-util"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:futures-util-0.3.34.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/generic-array@0.14.7",
+      "type": "library",
+      "name": "generic-array",
+      "version": "0.14.7",
+      "purl": "pkg:cargo/generic-array@0.14.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/generic-array/0.14.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/generic-array"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:generic-array-0.14.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/getrandom@0.2.17",
+      "type": "library",
+      "name": "getrandom",
+      "version": "0.2.17",
+      "purl": "pkg:cargo/getrandom@0.2.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/getrandom/0.2.17"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/getrandom"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:getrandom-0.2.17.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/getrandom@0.3.4",
+      "type": "library",
+      "name": "getrandom",
+      "version": "0.3.4",
+      "purl": "pkg:cargo/getrandom@0.3.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/getrandom/0.3.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/getrandom"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:getrandom-0.3.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/getrandom@0.4.3",
+      "type": "library",
+      "name": "getrandom",
+      "version": "0.4.3",
+      "purl": "pkg:cargo/getrandom@0.4.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/getrandom/0.4.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/getrandom"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:getrandom-0.4.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/hashbrown@0.17.1",
+      "type": "library",
+      "name": "hashbrown",
+      "version": "0.17.1",
+      "purl": "pkg:cargo/hashbrown@0.17.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/hashbrown/0.17.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/hashbrown"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:hashbrown-0.17.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/heck@0.5.0",
+      "type": "library",
+      "name": "heck",
+      "version": "0.5.0",
+      "purl": "pkg:cargo/heck@0.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/heck/0.5.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/heck"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:heck-0.5.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_collections@2.4.0",
+      "type": "library",
+      "name": "icu_collections",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_collections@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_collections/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_collections"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_collections-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_locale_core@2.4.0",
+      "type": "library",
+      "name": "icu_locale_core",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_locale_core@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_locale_core/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_locale_core"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_locale_core-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_normalizer@2.4.0",
+      "type": "library",
+      "name": "icu_normalizer",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_normalizer@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_normalizer/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_normalizer"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_normalizer-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_normalizer_data@2.4.0",
+      "type": "library",
+      "name": "icu_normalizer_data",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_normalizer_data@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_normalizer_data/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_normalizer_data"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_normalizer_data-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_properties@2.4.0",
+      "type": "library",
+      "name": "icu_properties",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_properties@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_properties/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_properties"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_properties-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_properties_data@2.4.0",
+      "type": "library",
+      "name": "icu_properties_data",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_properties_data@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_properties_data/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_properties_data"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_properties_data-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_provider@2.4.0",
+      "type": "library",
+      "name": "icu_provider",
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_provider@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/icu_provider/2.4.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/icu_provider"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:icu_provider-2.4.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/idna@1.1.0",
+      "type": "library",
+      "name": "idna",
+      "version": "1.1.0",
+      "purl": "pkg:cargo/idna@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/idna/1.1.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/idna"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:idna-1.1.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/idna_adapter@1.2.2",
+      "type": "library",
+      "name": "idna_adapter",
+      "version": "1.2.2",
+      "purl": "pkg:cargo/idna_adapter@1.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/idna_adapter/1.2.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/idna_adapter"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:idna_adapter-1.2.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/indexmap@2.14.2",
+      "type": "library",
+      "name": "indexmap",
+      "version": "2.14.2",
+      "purl": "pkg:cargo/indexmap@2.14.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/indexmap/2.14.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/indexmap"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:indexmap-2.14.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/is_terminal_polyfill@1.70.2",
+      "type": "library",
+      "name": "is_terminal_polyfill",
+      "version": "1.70.2",
+      "purl": "pkg:cargo/is_terminal_polyfill@1.70.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/is_terminal_polyfill/1.70.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/is_terminal_polyfill"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:is_terminal_polyfill-1.70.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/itoa@1.0.18",
+      "type": "library",
+      "name": "itoa",
+      "version": "1.0.18",
+      "purl": "pkg:cargo/itoa@1.0.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/itoa/1.0.18"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/itoa"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:itoa-1.0.18.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/js-sys@0.3.106",
+      "type": "library",
+      "name": "js-sys",
+      "version": "0.3.106",
+      "purl": "pkg:cargo/js-sys@0.3.106",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/js-sys/0.3.106"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/js-sys"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:js-sys-0.3.106.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/jsonschema@0.29.1",
+      "type": "library",
+      "name": "jsonschema",
+      "version": "0.29.1",
+      "purl": "pkg:cargo/jsonschema@0.29.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "161c33c3ec738cfea3288c5c53dfcdb32fd4fc2954de86ea06f71b5a1a40bfcd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/jsonschema/0.29.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/jsonschema"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:jsonschema-0.29.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/lazy_static@1.5.1",
+      "type": "library",
+      "name": "lazy_static",
+      "version": "1.5.1",
+      "purl": "pkg:cargo/lazy_static@1.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/lazy_static/1.5.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/lazy_static"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:lazy_static-1.5.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/libc@0.2.191",
+      "type": "library",
+      "name": "libc",
+      "version": "0.2.191",
+      "purl": "pkg:cargo/libc@0.2.191",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/libc/0.2.191"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/libc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:libc-0.2.191.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/linux-raw-sys@0.12.1",
+      "type": "library",
+      "name": "linux-raw-sys",
+      "version": "0.12.1",
+      "purl": "pkg:cargo/linux-raw-sys@0.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/linux-raw-sys/0.12.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/linux-raw-sys"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:linux-raw-sys-0.12.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/litemap@0.8.3",
+      "type": "library",
+      "name": "litemap",
+      "version": "0.8.3",
+      "purl": "pkg:cargo/litemap@0.8.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/litemap/0.8.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/litemap"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:litemap-0.8.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/lock_api@0.4.14",
+      "type": "library",
+      "name": "lock_api",
+      "version": "0.4.14",
+      "purl": "pkg:cargo/lock_api@0.4.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/lock_api/0.4.14"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/lock_api"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:lock_api-0.4.14.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/log@0.4.34",
+      "type": "library",
+      "name": "log",
+      "version": "0.4.34",
+      "purl": "pkg:cargo/log@0.4.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/log/0.4.34"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/log"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:log-0.4.34.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/memchr@2.8.3",
+      "type": "library",
+      "name": "memchr",
+      "version": "2.8.3",
+      "purl": "pkg:cargo/memchr@2.8.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/memchr/2.8.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/memchr"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Unlicense OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:memchr-2.8.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/miniz_oxide@0.9.1",
+      "type": "library",
+      "name": "miniz_oxide",
+      "version": "0.9.1",
+      "purl": "pkg:cargo/miniz_oxide@0.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/miniz_oxide/0.9.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/miniz_oxide"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Zlib OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:miniz_oxide-0.9.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num@0.4.3",
+      "type": "library",
+      "name": "num",
+      "version": "0.4.3",
+      "purl": "pkg:cargo/num@0.4.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num/0.4.3"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-0.4.3.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-bigint@0.4.8",
+      "type": "library",
+      "name": "num-bigint",
+      "version": "0.4.8",
+      "purl": "pkg:cargo/num-bigint@0.4.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-bigint/0.4.8"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-bigint"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-bigint-0.4.8.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-cmp@0.1.0",
+      "type": "library",
+      "name": "num-cmp",
+      "version": "0.1.0",
+      "purl": "pkg:cargo/num-cmp@0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-cmp/0.1.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-cmp"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-cmp-0.1.0.crate"
+        },
+        {
+          "name": "ro:license_raw",
+          "value": "MIT/Apache-2.0"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-complex@0.4.6",
+      "type": "library",
+      "name": "num-complex",
+      "version": "0.4.6",
+      "purl": "pkg:cargo/num-complex@0.4.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-complex/0.4.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-complex"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-complex-0.4.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-integer@0.1.47",
+      "type": "library",
+      "name": "num-integer",
+      "version": "0.1.47",
+      "purl": "pkg:cargo/num-integer@0.1.47",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-integer/0.1.47"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-integer"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-integer-0.1.47.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-iter@0.1.46",
+      "type": "library",
+      "name": "num-iter",
+      "version": "0.1.46",
+      "purl": "pkg:cargo/num-iter@0.1.46",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-iter/0.1.46"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-iter"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-iter-0.1.46.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-rational@0.4.2",
+      "type": "library",
+      "name": "num-rational",
+      "version": "0.4.2",
+      "purl": "pkg:cargo/num-rational@0.4.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-rational/0.4.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-rational"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-rational-0.4.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/num-traits@0.2.19",
+      "type": "library",
+      "name": "num-traits",
+      "version": "0.2.19",
+      "purl": "pkg:cargo/num-traits@0.2.19",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/num-traits/0.2.19"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/num-traits"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:num-traits-0.2.19.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/once_cell@1.21.4",
+      "type": "library",
+      "name": "once_cell",
+      "version": "1.21.4",
+      "purl": "pkg:cargo/once_cell@1.21.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/once_cell/1.21.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/once_cell"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:once_cell-1.21.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/once_cell_polyfill@1.70.2",
+      "type": "library",
+      "name": "once_cell_polyfill",
+      "version": "1.70.2",
+      "purl": "pkg:cargo/once_cell_polyfill@1.70.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/once_cell_polyfill/1.70.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/once_cell_polyfill"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:once_cell_polyfill-1.70.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/outref@0.5.2",
+      "type": "library",
+      "name": "outref",
+      "version": "0.5.2",
+      "purl": "pkg:cargo/outref@0.5.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/outref/0.5.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/outref"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:outref-0.5.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/parking_lot@0.12.5",
+      "type": "library",
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "purl": "pkg:cargo/parking_lot@0.12.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/parking_lot/0.12.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/parking_lot"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:parking_lot-0.12.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/parking_lot_core@0.9.12",
+      "type": "library",
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "purl": "pkg:cargo/parking_lot_core@0.9.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/parking_lot_core/0.9.12"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/parking_lot_core"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:parking_lot_core-0.9.12.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/percent-encoding@2.3.2",
+      "type": "library",
+      "name": "percent-encoding",
+      "version": "2.3.2",
+      "purl": "pkg:cargo/percent-encoding@2.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/percent-encoding/2.3.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/percent-encoding"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:percent-encoding-2.3.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/pin-project-lite@0.2.17",
+      "type": "library",
+      "name": "pin-project-lite",
+      "version": "0.2.17",
+      "purl": "pkg:cargo/pin-project-lite@0.2.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/pin-project-lite/0.2.17"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/pin-project-lite"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:pin-project-lite-0.2.17.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/potential_utf@0.1.6",
+      "type": "library",
+      "name": "potential_utf",
+      "version": "0.1.6",
+      "purl": "pkg:cargo/potential_utf@0.1.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/potential_utf/0.1.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/potential_utf"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:potential_utf-0.1.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/proc-macro2@1.0.107",
+      "type": "library",
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "purl": "pkg:cargo/proc-macro2@1.0.107",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/proc-macro2/1.0.107"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/proc-macro2"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:proc-macro2-1.0.107.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/quote@1.0.47",
+      "type": "library",
+      "name": "quote",
+      "version": "1.0.47",
+      "purl": "pkg:cargo/quote@1.0.47",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/quote/1.0.47"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/quote"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:quote-1.0.47.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/r-efi@5.3.0",
+      "type": "library",
+      "name": "r-efi",
+      "version": "5.3.0",
+      "purl": "pkg:cargo/r-efi@5.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/r-efi/5.3.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/r-efi"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0 OR LGPL-2.1-or-later"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:r-efi-5.3.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/r-efi@6.0.0",
+      "type": "library",
+      "name": "r-efi",
+      "version": "6.0.0",
+      "purl": "pkg:cargo/r-efi@6.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/r-efi/6.0.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/r-efi"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0 OR LGPL-2.1-or-later"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:r-efi-6.0.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/redox_syscall@0.5.18",
+      "type": "library",
+      "name": "redox_syscall",
+      "version": "0.5.18",
+      "purl": "pkg:cargo/redox_syscall@0.5.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/redox_syscall/0.5.18"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/redox_syscall"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:redox_syscall-0.5.18.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ref-cast@1.0.27",
+      "type": "library",
+      "name": "ref-cast",
+      "version": "1.0.27",
+      "purl": "pkg:cargo/ref-cast@1.0.27",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/ref-cast/1.0.27"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/ref-cast"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:ref-cast-1.0.27.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ref-cast-impl@1.0.27",
+      "type": "library",
+      "name": "ref-cast-impl",
+      "version": "1.0.27",
+      "purl": "pkg:cargo/ref-cast-impl@1.0.27",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/ref-cast-impl/1.0.27"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/ref-cast-impl"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:ref-cast-impl-1.0.27.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/referencing@0.29.1",
+      "type": "library",
+      "name": "referencing",
+      "version": "0.29.1",
+      "purl": "pkg:cargo/referencing@0.29.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "40a64b3a635fad9000648b4d8a59c8710c523ab61a23d392a7d91d47683f5adc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/referencing/0.29.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/referencing"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:referencing-0.29.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/regex-automata@0.4.18",
+      "type": "library",
+      "name": "regex-automata",
+      "version": "0.4.18",
+      "purl": "pkg:cargo/regex-automata@0.4.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ad8553b9b26413251cbf30e620595c7a41b3887f03da04579c0e6b0d6a06b4b2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/regex-automata/0.4.18"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/regex-automata"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:regex-automata-0.4.18.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/regex-syntax@0.8.11",
+      "type": "library",
+      "name": "regex-syntax",
+      "version": "0.8.11",
+      "purl": "pkg:cargo/regex-syntax@0.8.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/regex-syntax/0.8.11"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/regex-syntax"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:regex-syntax-0.8.11.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ring@0.17.14",
+      "type": "library",
+      "name": "ring",
+      "version": "0.17.14",
+      "purl": "pkg:cargo/ring@0.17.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/ring/0.17.14"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/ring"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 AND ISC"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:ring-0.17.14.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ro-build@0.1.0",
+      "type": "library",
+      "name": "ro-build",
+      "version": "0.1.0",
+      "purl": "pkg:cargo/ro-build@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates/ro-build/Cargo.toml"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ro-cli@0.1.0",
+      "type": "library",
+      "name": "ro-cli",
+      "version": "0.1.0",
+      "purl": "pkg:cargo/ro-cli@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates/ro-cli/Cargo.toml"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ro-plan-format@0.1.0",
+      "type": "library",
+      "name": "ro-plan-format",
+      "version": "0.1.0",
+      "purl": "pkg:cargo/ro-plan-format@0.1.0",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/ro-runtime/ro"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates/ro-plan-format/Cargo.toml"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ro-scan@0.1.0",
+      "type": "library",
+      "name": "ro-scan",
+      "version": "0.1.0",
+      "purl": "pkg:cargo/ro-scan@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates/ro-scan/Cargo.toml"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/rustix@1.1.5",
+      "type": "library",
+      "name": "rustix",
+      "version": "1.1.5",
+      "purl": "pkg:cargo/rustix@1.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/rustix/1.1.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/rustix"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:rustix-1.1.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/rustls@0.23.46",
+      "type": "library",
+      "name": "rustls",
+      "version": "0.23.46",
+      "purl": "pkg:cargo/rustls@0.23.46",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/rustls/0.23.46"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/rustls"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR ISC OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:rustls-0.23.46.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/rustls-pki-types@1.15.1",
+      "type": "library",
+      "name": "rustls-pki-types",
+      "version": "1.15.1",
+      "purl": "pkg:cargo/rustls-pki-types@1.15.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2f4925028c7eb5d1fcdaf196971378ed9d2c1c4efc7dc5d011256f76c99c0a96"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/rustls-pki-types/1.15.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/rustls-pki-types"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:rustls-pki-types-1.15.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/rustls-webpki@0.103.16",
+      "type": "library",
+      "name": "rustls-webpki",
+      "version": "0.103.16",
+      "purl": "pkg:cargo/rustls-webpki@0.103.16",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/rustls-webpki/0.103.16"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/rustls-webpki"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:rustls-webpki-0.103.16.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/rustversion@1.0.23",
+      "type": "library",
+      "name": "rustversion",
+      "version": "1.0.23",
+      "purl": "pkg:cargo/rustversion@1.0.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/rustversion/1.0.23"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/rustversion"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:rustversion-1.0.23.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ryu@1.0.23",
+      "type": "library",
+      "name": "ryu",
+      "version": "1.0.23",
+      "purl": "pkg:cargo/ryu@1.0.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/ryu/1.0.23"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/ryu"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR BSL-1.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:ryu-1.0.23.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/scopeguard@1.2.0",
+      "type": "library",
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "purl": "pkg:cargo/scopeguard@1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/scopeguard/1.2.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/scopeguard"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:scopeguard-1.2.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/serde@1.0.229",
+      "type": "library",
+      "name": "serde",
+      "version": "1.0.229",
+      "purl": "pkg:cargo/serde@1.0.229",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/serde/1.0.229"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/serde"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:serde-1.0.229.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_core@1.0.229",
+      "type": "library",
+      "name": "serde_core",
+      "version": "1.0.229",
+      "purl": "pkg:cargo/serde_core@1.0.229",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/serde_core/1.0.229"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/serde_core"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:serde_core-1.0.229.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_derive@1.0.229",
+      "type": "library",
+      "name": "serde_derive",
+      "version": "1.0.229",
+      "purl": "pkg:cargo/serde_derive@1.0.229",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/serde_derive/1.0.229"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/serde_derive"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:serde_derive-1.0.229.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_json@1.0.154",
+      "type": "library",
+      "name": "serde_json",
+      "version": "1.0.154",
+      "purl": "pkg:cargo/serde_json@1.0.154",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/serde_json/1.0.154"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/serde_json"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:serde_json-1.0.154.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_yaml_ng@0.10.0",
+      "type": "library",
+      "name": "serde_yaml_ng",
+      "version": "0.10.0",
+      "purl": "pkg:cargo/serde_yaml_ng@0.10.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/serde_yaml_ng/0.10.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/serde_yaml_ng"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:serde_yaml_ng-0.10.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/sha1_smol@1.0.1",
+      "type": "library",
+      "name": "sha1_smol",
+      "version": "1.0.1",
+      "purl": "pkg:cargo/sha1_smol@1.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/sha1_smol/1.0.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/sha1_smol"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:sha1_smol-1.0.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/sha2@0.10.9",
+      "type": "library",
+      "name": "sha2",
+      "version": "0.10.9",
+      "purl": "pkg:cargo/sha2@0.10.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/sha2/0.10.9"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/sha2"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:sha2-0.10.9.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/shlex@2.0.1",
+      "type": "library",
+      "name": "shlex",
+      "version": "2.0.1",
+      "purl": "pkg:cargo/shlex@2.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/shlex/2.0.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/shlex"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:shlex-2.0.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/simd-adler32@0.3.10",
+      "type": "library",
+      "name": "simd-adler32",
+      "version": "0.3.10",
+      "purl": "pkg:cargo/simd-adler32@0.3.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/simd-adler32/0.3.10"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/simd-adler32"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:simd-adler32-0.3.10.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/slab@0.4.12",
+      "type": "library",
+      "name": "slab",
+      "version": "0.4.12",
+      "purl": "pkg:cargo/slab@0.4.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/slab/0.4.12"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/slab"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:slab-0.4.12.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/smallvec@1.16.4",
+      "type": "library",
+      "name": "smallvec",
+      "version": "1.16.4",
+      "purl": "pkg:cargo/smallvec@1.16.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/smallvec/1.16.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/smallvec"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:smallvec-1.16.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/stable_deref_trait@1.2.1",
+      "type": "library",
+      "name": "stable_deref_trait",
+      "version": "1.2.1",
+      "purl": "pkg:cargo/stable_deref_trait@1.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/stable_deref_trait/1.2.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/stable_deref_trait"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:stable_deref_trait-1.2.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/strsim@0.11.1",
+      "type": "library",
+      "name": "strsim",
+      "version": "0.11.1",
+      "purl": "pkg:cargo/strsim@0.11.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/strsim/0.11.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/strsim"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:strsim-0.11.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/subtle@2.6.1",
+      "type": "library",
+      "name": "subtle",
+      "version": "2.6.1",
+      "purl": "pkg:cargo/subtle@2.6.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/subtle/2.6.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/subtle"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:subtle-2.6.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/syn@2.0.119",
+      "type": "library",
+      "name": "syn",
+      "version": "2.0.119",
+      "purl": "pkg:cargo/syn@2.0.119",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/syn/2.0.119"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/syn"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:syn-2.0.119.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/syn@3.0.9",
+      "type": "library",
+      "name": "syn",
+      "version": "3.0.9",
+      "purl": "pkg:cargo/syn@3.0.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/syn/3.0.9"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/syn"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:syn-3.0.9.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/synstructure@0.14.0",
+      "type": "library",
+      "name": "synstructure",
+      "version": "0.14.0",
+      "purl": "pkg:cargo/synstructure@0.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/synstructure/0.14.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/synstructure"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:synstructure-0.14.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/tempfile@3.27.0",
+      "type": "library",
+      "name": "tempfile",
+      "version": "3.27.0",
+      "purl": "pkg:cargo/tempfile@3.27.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/tempfile/3.27.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/tempfile"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:tempfile-3.27.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/thiserror@2.0.21",
+      "type": "library",
+      "name": "thiserror",
+      "version": "2.0.21",
+      "purl": "pkg:cargo/thiserror@2.0.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/thiserror/2.0.21"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/thiserror"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:thiserror-2.0.21.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/thiserror-impl@2.0.21",
+      "type": "library",
+      "name": "thiserror-impl",
+      "version": "2.0.21",
+      "purl": "pkg:cargo/thiserror-impl@2.0.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/thiserror-impl/2.0.21"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/thiserror-impl"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:thiserror-impl-2.0.21.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/tinystr@0.8.5",
+      "type": "library",
+      "name": "tinystr",
+      "version": "0.8.5",
+      "purl": "pkg:cargo/tinystr@0.8.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/tinystr/0.8.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/tinystr"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:tinystr-0.8.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/typenum@1.20.1",
+      "type": "library",
+      "name": "typenum",
+      "version": "1.20.1",
+      "purl": "pkg:cargo/typenum@1.20.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/typenum/1.20.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/typenum"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:typenum-1.20.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/unicode-ident@1.0.27",
+      "type": "library",
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "purl": "pkg:cargo/unicode-ident@1.0.27",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/unicode-ident/1.0.27"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/unicode-ident"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "(MIT OR Apache-2.0) AND Unicode-3.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:unicode-ident-1.0.27.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/unsafe-libyaml@0.2.11",
+      "type": "library",
+      "name": "unsafe-libyaml",
+      "version": "0.2.11",
+      "purl": "pkg:cargo/unsafe-libyaml@0.2.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/unsafe-libyaml/0.2.11"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/unsafe-libyaml"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:unsafe-libyaml-0.2.11.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/untrusted@0.9.0",
+      "type": "library",
+      "name": "untrusted",
+      "version": "0.9.0",
+      "purl": "pkg:cargo/untrusted@0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/untrusted/0.9.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/untrusted"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:untrusted-0.9.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/ureq@2.12.1",
+      "type": "library",
+      "name": "ureq",
+      "version": "2.12.1",
+      "purl": "pkg:cargo/ureq@2.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/ureq/2.12.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/ureq"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:ureq-2.12.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/url@2.5.8",
+      "type": "library",
+      "name": "url",
+      "version": "2.5.8",
+      "purl": "pkg:cargo/url@2.5.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/url/2.5.8"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/url"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:url-2.5.8.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/utf8_iter@1.0.4",
+      "type": "library",
+      "name": "utf8_iter",
+      "version": "1.0.4",
+      "purl": "pkg:cargo/utf8_iter@1.0.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/utf8_iter/1.0.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/utf8_iter"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:utf8_iter-1.0.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/utf8parse@0.2.2",
+      "type": "library",
+      "name": "utf8parse",
+      "version": "0.2.2",
+      "purl": "pkg:cargo/utf8parse@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/utf8parse/0.2.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/utf8parse"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:utf8parse-0.2.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/uuid@1.29.0",
+      "type": "library",
+      "name": "uuid",
+      "version": "1.29.0",
+      "purl": "pkg:cargo/uuid@1.29.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4a0e2d11620c50695fe12bbbfde96b3477fe606e7284c22d505c12ce51214514"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/uuid/1.29.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/uuid"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:uuid-1.29.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/uuid-simd@0.8.0",
+      "type": "library",
+      "name": "uuid-simd",
+      "version": "0.8.0",
+      "purl": "pkg:cargo/uuid-simd@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/uuid-simd/0.8.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/uuid-simd"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:uuid-simd-0.8.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/version_check@0.9.5",
+      "type": "library",
+      "name": "version_check",
+      "version": "0.9.5",
+      "purl": "pkg:cargo/version_check@0.9.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/version_check/0.9.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/version_check"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:version_check-0.9.5.crate"
+        },
+        {
+          "name": "ro:license_raw",
+          "value": "MIT/Apache-2.0"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/vsimd@0.8.0",
+      "type": "library",
+      "name": "vsimd",
+      "version": "0.8.0",
+      "purl": "pkg:cargo/vsimd@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/vsimd/0.8.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/vsimd"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:vsimd-0.8.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
+      "type": "library",
+      "name": "wasi",
+      "version": "0.11.1+wasi-snapshot-preview1",
+      "purl": "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wasi/0.11.1+wasi-snapshot-preview1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wasi"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wasi-0.11.1+wasi-snapshot-preview1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wasip2@1.0.4+wasi-0.2.12",
+      "type": "library",
+      "name": "wasip2",
+      "version": "1.0.4+wasi-0.2.12",
+      "purl": "pkg:cargo/wasip2@1.0.4+wasi-0.2.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wasip2/1.0.4+wasi-0.2.12"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wasip2"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wasip2-1.0.4+wasi-0.2.12.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen@0.2.129",
+      "type": "library",
+      "name": "wasm-bindgen",
+      "version": "0.2.129",
+      "purl": "pkg:cargo/wasm-bindgen@0.2.129",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9bb54f33acc68fd454578d9820b0bde1a1a3d17aa17bb7b6595806d02886d409"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wasm-bindgen/0.2.129"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wasm-bindgen"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wasm-bindgen-0.2.129.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-macro@0.2.129",
+      "type": "library",
+      "name": "wasm-bindgen-macro",
+      "version": "0.2.129",
+      "purl": "pkg:cargo/wasm-bindgen-macro@0.2.129",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2e29d0c35b16e224a7eeb5cd2d25e3e1968fbd65604117b44d3b789d00ee8535"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wasm-bindgen-macro/0.2.129"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wasm-bindgen-macro"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wasm-bindgen-macro-0.2.129.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-macro-support@0.2.129",
+      "type": "library",
+      "name": "wasm-bindgen-macro-support",
+      "version": "0.2.129",
+      "purl": "pkg:cargo/wasm-bindgen-macro-support@0.2.129",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6f501a8bc3719dba86ef8ae4728879c08001bea749eb1333ac5b91e040e2a6b7"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wasm-bindgen-macro-support/0.2.129"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wasm-bindgen-macro-support"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wasm-bindgen-macro-support-0.2.129.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-shared@0.2.129",
+      "type": "library",
+      "name": "wasm-bindgen-shared",
+      "version": "0.2.129",
+      "purl": "pkg:cargo/wasm-bindgen-shared@0.2.129",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wasm-bindgen-shared/0.2.129"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wasm-bindgen-shared"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wasm-bindgen-shared-0.2.129.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/webpki-roots@0.26.11",
+      "type": "library",
+      "name": "webpki-roots",
+      "version": "0.26.11",
+      "purl": "pkg:cargo/webpki-roots@0.26.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/webpki-roots/0.26.11"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/webpki-roots"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "CDLA-Permissive-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:webpki-roots-0.26.11.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/webpki-roots@1.0.11",
+      "type": "library",
+      "name": "webpki-roots",
+      "version": "1.0.11",
+      "purl": "pkg:cargo/webpki-roots@1.0.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f5f280bbb2b287bc8e7de7e3852945a0ff50d1bbcb5ed42b6c7a568c546df171"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/webpki-roots/1.0.11"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/webpki-roots"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "CDLA-Permissive-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:webpki-roots-1.0.11.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-link@0.2.1",
+      "type": "library",
+      "name": "windows-link",
+      "version": "0.2.1",
+      "purl": "pkg:cargo/windows-link@0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows-link/0.2.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows-link"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows-link-0.2.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-sys@0.52.0",
+      "type": "library",
+      "name": "windows-sys",
+      "version": "0.52.0",
+      "purl": "pkg:cargo/windows-sys@0.52.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows-sys/0.52.0"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows-sys"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows-sys-0.52.0.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-sys@0.61.2",
+      "type": "library",
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "purl": "pkg:cargo/windows-sys@0.61.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows-sys/0.61.2"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows-sys"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows-sys-0.61.2.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-targets@0.52.6",
+      "type": "library",
+      "name": "windows-targets",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows-targets@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows-targets/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows-targets"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows-targets-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
+      "type": "library",
+      "name": "windows_aarch64_gnullvm",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_aarch64_gnullvm/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_aarch64_gnullvm"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_aarch64_gnullvm-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_aarch64_msvc@0.52.6",
+      "type": "library",
+      "name": "windows_aarch64_msvc",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_aarch64_msvc@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_aarch64_msvc/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_aarch64_msvc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_aarch64_msvc-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_i686_gnu@0.52.6",
+      "type": "library",
+      "name": "windows_i686_gnu",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_i686_gnu@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_i686_gnu/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_i686_gnu"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_i686_gnu-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_i686_gnullvm@0.52.6",
+      "type": "library",
+      "name": "windows_i686_gnullvm",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_i686_gnullvm@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_i686_gnullvm/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_i686_gnullvm"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_i686_gnullvm-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_i686_msvc@0.52.6",
+      "type": "library",
+      "name": "windows_i686_msvc",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_i686_msvc@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_i686_msvc/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_i686_msvc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_i686_msvc-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_x86_64_gnu@0.52.6",
+      "type": "library",
+      "name": "windows_x86_64_gnu",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_x86_64_gnu@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_x86_64_gnu/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_x86_64_gnu"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_x86_64_gnu-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
+      "type": "library",
+      "name": "windows_x86_64_gnullvm",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_x86_64_gnullvm/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_x86_64_gnullvm"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_x86_64_gnullvm-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_x86_64_msvc@0.52.6",
+      "type": "library",
+      "name": "windows_x86_64_msvc",
+      "version": "0.52.6",
+      "purl": "pkg:cargo/windows_x86_64_msvc@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/windows_x86_64_msvc/0.52.6"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/windows_x86_64_msvc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:windows_x86_64_msvc-0.52.6.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/wit-bindgen@0.57.1",
+      "type": "library",
+      "name": "wit-bindgen",
+      "version": "0.57.1",
+      "purl": "pkg:cargo/wit-bindgen@0.57.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/wit-bindgen/0.57.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/wit-bindgen"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:wit-bindgen-0.57.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/writeable@0.6.4",
+      "type": "library",
+      "name": "writeable",
+      "version": "0.6.4",
+      "purl": "pkg:cargo/writeable@0.6.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/writeable/0.6.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/writeable"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:writeable-0.6.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/yoke@0.8.4",
+      "type": "library",
+      "name": "yoke",
+      "version": "0.8.4",
+      "purl": "pkg:cargo/yoke@0.8.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/yoke/0.8.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/yoke"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:yoke-0.8.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/yoke-derive@0.8.4",
+      "type": "library",
+      "name": "yoke-derive",
+      "version": "0.8.4",
+      "purl": "pkg:cargo/yoke-derive@0.8.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/yoke-derive/0.8.4"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/yoke-derive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:yoke-derive-0.8.4.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerocopy@0.8.63",
+      "type": "library",
+      "name": "zerocopy",
+      "version": "0.8.63",
+      "purl": "pkg:cargo/zerocopy@0.8.63",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e5fe1f8f1b06191a00962174c61aa5005e0bb391a6d80d07e24d115c01a92ed8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerocopy/0.8.63"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerocopy"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "BSD-2-Clause OR Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zerocopy-0.8.63.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerocopy-derive@0.8.63",
+      "type": "library",
+      "name": "zerocopy-derive",
+      "version": "0.8.63",
+      "purl": "pkg:cargo/zerocopy-derive@0.8.63",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "863ad3ac83293fb4d740aedbfdc9240dd8d1a50c1099acd76ce80ce7c7230c7f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerocopy-derive/0.8.63"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerocopy-derive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "NOASSERTION"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "unresolved"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerofrom@0.1.8",
+      "type": "library",
+      "name": "zerofrom",
+      "version": "0.1.8",
+      "purl": "pkg:cargo/zerofrom@0.1.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerofrom/0.1.8"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerofrom"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zerofrom-0.1.8.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerofrom-derive@0.1.8",
+      "type": "library",
+      "name": "zerofrom-derive",
+      "version": "0.1.8",
+      "purl": "pkg:cargo/zerofrom-derive@0.1.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerofrom-derive/0.1.8"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerofrom-derive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zerofrom-derive-0.1.8.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zeroize@1.9.1",
+      "type": "library",
+      "name": "zeroize",
+      "version": "1.9.1",
+      "purl": "pkg:cargo/zeroize@1.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zeroize/1.9.1"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zeroize"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zeroize-1.9.1.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerotrie@0.2.5",
+      "type": "library",
+      "name": "zerotrie",
+      "version": "0.2.5",
+      "purl": "pkg:cargo/zerotrie@0.2.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerotrie/0.2.5"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerotrie"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zerotrie-0.2.5.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerovec@0.11.9",
+      "type": "library",
+      "name": "zerovec",
+      "version": "0.11.9",
+      "purl": "pkg:cargo/zerovec@0.11.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerovec/0.11.9"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerovec"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zerovec-0.11.9.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zerovec-derive@0.11.7",
+      "type": "library",
+      "name": "zerovec-derive",
+      "version": "0.11.7",
+      "purl": "pkg:cargo/zerovec-derive@0.11.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zerovec-derive/0.11.7"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zerovec-derive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unicode-3.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zerovec-derive-0.11.7.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zlib-rs@0.6.8",
+      "type": "library",
+      "name": "zlib-rs",
+      "version": "0.6.8",
+      "purl": "pkg:cargo/zlib-rs@0.6.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zlib-rs/0.6.8"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zlib-rs"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zlib-rs-0.6.8.crate"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:cargo/zmij@1.0.23",
+      "type": "library",
+      "name": "zmij",
+      "version": "1.0.23",
+      "purl": "pkg:cargo/zmij@1.0.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://crates.io/crates/zmij/1.0.23"
+        },
+        {
+          "type": "vcs",
+          "url": "https://crates.io/crates/zmij"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "ro:source",
+          "value": "crates.io"
+        },
+        {
+          "name": "ro:license_source",
+          "value": "registry-cache:zmij-1.0.23.crate"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:cargo/adler2@2.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/ahash@0.8.12",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/getrandom@0.3.4",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/version_check@0.9.5",
+        "pkg:cargo/zerocopy@0.8.63"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/aho-corasick@1.1.5",
+      "dependsOn": [
+        "pkg:cargo/memchr@2.8.3"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/anstream@1.0.0",
+      "dependsOn": [
+        "pkg:cargo/anstyle-parse@1.0.0",
+        "pkg:cargo/anstyle-query@1.1.5",
+        "pkg:cargo/anstyle-wincon@3.0.11",
+        "pkg:cargo/anstyle@1.0.14",
+        "pkg:cargo/colorchoice@1.0.5",
+        "pkg:cargo/is_terminal_polyfill@1.70.2",
+        "pkg:cargo/utf8parse@0.2.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/anstyle@1.0.14",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/anstyle-parse@1.0.0",
+      "dependsOn": [
+        "pkg:cargo/utf8parse@0.2.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/anstyle-query@1.1.5",
+      "dependsOn": [
+        "pkg:cargo/windows-sys@0.61.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/anstyle-wincon@3.0.11",
+      "dependsOn": [
+        "pkg:cargo/anstyle@1.0.14",
+        "pkg:cargo/once_cell_polyfill@1.70.2",
+        "pkg:cargo/windows-sys@0.61.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/anyhow@1.0.104",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/autocfg@1.5.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/base64@0.22.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/bit-set@0.8.0",
+      "dependsOn": [
+        "pkg:cargo/bit-vec@0.8.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/bit-vec@0.8.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/bitflags@2.13.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/block-buffer@0.10.4",
+      "dependsOn": [
+        "pkg:cargo/generic-array@0.14.7"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/borrow-or-share@0.2.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/bumpalo@3.20.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/bytecount@0.6.9",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/cc@1.10.0",
+      "dependsOn": [
+        "pkg:cargo/find-msvc-tools@0.1.15",
+        "pkg:cargo/shlex@2.0.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/cfg-if@1.0.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/clap@4.6.7",
+      "dependsOn": [
+        "pkg:cargo/clap_builder@4.6.7",
+        "pkg:cargo/clap_derive@4.6.7"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/clap_builder@4.6.7",
+      "dependsOn": [
+        "pkg:cargo/anstream@1.0.0",
+        "pkg:cargo/anstyle@1.0.14",
+        "pkg:cargo/clap_lex@1.1.1",
+        "pkg:cargo/strsim@0.11.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/clap_derive@4.6.7",
+      "dependsOn": [
+        "pkg:cargo/heck@0.5.0",
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/clap_lex@1.1.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/colorchoice@1.0.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/cpufeatures@0.2.17",
+      "dependsOn": [
+        "pkg:cargo/libc@0.2.191"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/crc32fast@1.5.3",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/crypto-common@0.1.7",
+      "dependsOn": [
+        "pkg:cargo/generic-array@0.14.7",
+        "pkg:cargo/typenum@1.20.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/digest@0.10.7",
+      "dependsOn": [
+        "pkg:cargo/block-buffer@0.10.4",
+        "pkg:cargo/crypto-common@0.1.7"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/displaydoc@0.2.7",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/email_address@0.2.9",
+      "dependsOn": [
+        "pkg:cargo/serde@1.0.229"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/equivalent@1.0.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/errno@0.3.14",
+      "dependsOn": [
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/windows-sys@0.61.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/fancy-regex@0.14.0",
+      "dependsOn": [
+        "pkg:cargo/bit-set@0.8.0",
+        "pkg:cargo/regex-automata@0.4.18",
+        "pkg:cargo/regex-syntax@0.8.11"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/fastrand@2.5.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/find-msvc-tools@0.1.15",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/flate2@1.1.10",
+      "dependsOn": [
+        "pkg:cargo/crc32fast@1.5.3",
+        "pkg:cargo/miniz_oxide@0.9.1",
+        "pkg:cargo/zlib-rs@0.6.8"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/fluent-uri@0.3.2",
+      "dependsOn": [
+        "pkg:cargo/borrow-or-share@0.2.4",
+        "pkg:cargo/ref-cast@1.0.27",
+        "pkg:cargo/serde@1.0.229"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/form_urlencoded@1.2.2",
+      "dependsOn": [
+        "pkg:cargo/percent-encoding@2.3.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/fraction@0.15.4",
+      "dependsOn": [
+        "pkg:cargo/lazy_static@1.5.1",
+        "pkg:cargo/num@0.4.3"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/futures-core@0.3.34",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/futures-task@0.3.34",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/futures-util@0.3.34",
+      "dependsOn": [
+        "pkg:cargo/futures-core@0.3.34",
+        "pkg:cargo/futures-task@0.3.34",
+        "pkg:cargo/pin-project-lite@0.2.17",
+        "pkg:cargo/slab@0.4.12"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/generic-array@0.14.7",
+      "dependsOn": [
+        "pkg:cargo/typenum@1.20.1",
+        "pkg:cargo/version_check@0.9.5"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/getrandom@0.2.17",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/getrandom@0.3.4",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/r-efi@5.3.0",
+        "pkg:cargo/wasip2@1.0.4+wasi-0.2.12"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/getrandom@0.4.3",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/r-efi@6.0.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/hashbrown@0.17.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/heck@0.5.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/icu_collections@2.4.0",
+      "dependsOn": [
+        "pkg:cargo/displaydoc@0.2.7",
+        "pkg:cargo/potential_utf@0.1.6",
+        "pkg:cargo/utf8_iter@1.0.4",
+        "pkg:cargo/yoke@0.8.4",
+        "pkg:cargo/zerofrom@0.1.8",
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/icu_locale_core@2.4.0",
+      "dependsOn": [
+        "pkg:cargo/displaydoc@0.2.7",
+        "pkg:cargo/litemap@0.8.3",
+        "pkg:cargo/tinystr@0.8.5",
+        "pkg:cargo/writeable@0.6.4",
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/icu_normalizer@2.4.0",
+      "dependsOn": [
+        "pkg:cargo/icu_collections@2.4.0",
+        "pkg:cargo/icu_normalizer_data@2.4.0",
+        "pkg:cargo/icu_properties@2.4.0",
+        "pkg:cargo/icu_provider@2.4.0",
+        "pkg:cargo/smallvec@1.16.4",
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/icu_normalizer_data@2.4.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/icu_properties@2.4.0",
+      "dependsOn": [
+        "pkg:cargo/displaydoc@0.2.7",
+        "pkg:cargo/icu_collections@2.4.0",
+        "pkg:cargo/icu_locale_core@2.4.0",
+        "pkg:cargo/icu_properties_data@2.4.0",
+        "pkg:cargo/icu_provider@2.4.0",
+        "pkg:cargo/zerotrie@0.2.5",
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/icu_properties_data@2.4.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/icu_provider@2.4.0",
+      "dependsOn": [
+        "pkg:cargo/displaydoc@0.2.7",
+        "pkg:cargo/icu_locale_core@2.4.0",
+        "pkg:cargo/writeable@0.6.4",
+        "pkg:cargo/yoke@0.8.4",
+        "pkg:cargo/zerofrom@0.1.8",
+        "pkg:cargo/zerotrie@0.2.5",
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/idna@1.1.0",
+      "dependsOn": [
+        "pkg:cargo/idna_adapter@1.2.2",
+        "pkg:cargo/smallvec@1.16.4",
+        "pkg:cargo/utf8_iter@1.0.4"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/idna_adapter@1.2.2",
+      "dependsOn": [
+        "pkg:cargo/icu_normalizer@2.4.0",
+        "pkg:cargo/icu_properties@2.4.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/indexmap@2.14.2",
+      "dependsOn": [
+        "pkg:cargo/equivalent@1.0.3",
+        "pkg:cargo/hashbrown@0.17.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/is_terminal_polyfill@1.70.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/itoa@1.0.18",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/js-sys@0.3.106",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/futures-util@0.3.34",
+        "pkg:cargo/wasm-bindgen@0.2.129"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/jsonschema@0.29.1",
+      "dependsOn": [
+        "pkg:cargo/ahash@0.8.12",
+        "pkg:cargo/base64@0.22.1",
+        "pkg:cargo/bytecount@0.6.9",
+        "pkg:cargo/email_address@0.2.9",
+        "pkg:cargo/fancy-regex@0.14.0",
+        "pkg:cargo/fraction@0.15.4",
+        "pkg:cargo/idna@1.1.0",
+        "pkg:cargo/itoa@1.0.18",
+        "pkg:cargo/num-cmp@0.1.0",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/percent-encoding@2.3.2",
+        "pkg:cargo/referencing@0.29.1",
+        "pkg:cargo/regex-syntax@0.8.11",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/uuid-simd@0.8.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/lazy_static@1.5.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/libc@0.2.191",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/linux-raw-sys@0.12.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/litemap@0.8.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/lock_api@0.4.14",
+      "dependsOn": [
+        "pkg:cargo/scopeguard@1.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/log@0.4.34",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/memchr@2.8.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/miniz_oxide@0.9.1",
+      "dependsOn": [
+        "pkg:cargo/adler2@2.0.1",
+        "pkg:cargo/simd-adler32@0.3.10"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num@0.4.3",
+      "dependsOn": [
+        "pkg:cargo/num-bigint@0.4.8",
+        "pkg:cargo/num-complex@0.4.6",
+        "pkg:cargo/num-integer@0.1.47",
+        "pkg:cargo/num-iter@0.1.46",
+        "pkg:cargo/num-rational@0.4.2",
+        "pkg:cargo/num-traits@0.2.19"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num-bigint@0.4.8",
+      "dependsOn": [
+        "pkg:cargo/num-integer@0.1.47",
+        "pkg:cargo/num-traits@0.2.19"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num-cmp@0.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/num-complex@0.4.6",
+      "dependsOn": [
+        "pkg:cargo/num-traits@0.2.19"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num-integer@0.1.47",
+      "dependsOn": [
+        "pkg:cargo/num-traits@0.2.19"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num-iter@0.1.46",
+      "dependsOn": [
+        "pkg:cargo/num-integer@0.1.47",
+        "pkg:cargo/num-traits@0.2.19"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num-rational@0.4.2",
+      "dependsOn": [
+        "pkg:cargo/num-bigint@0.4.8",
+        "pkg:cargo/num-integer@0.1.47",
+        "pkg:cargo/num-traits@0.2.19"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/num-traits@0.2.19",
+      "dependsOn": [
+        "pkg:cargo/autocfg@1.5.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/once_cell@1.21.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/once_cell_polyfill@1.70.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/outref@0.5.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/parking_lot@0.12.5",
+      "dependsOn": [
+        "pkg:cargo/lock_api@0.4.14",
+        "pkg:cargo/parking_lot_core@0.9.12"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/parking_lot_core@0.9.12",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/redox_syscall@0.5.18",
+        "pkg:cargo/smallvec@1.16.4",
+        "pkg:cargo/windows-link@0.2.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/percent-encoding@2.3.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/pin-project-lite@0.2.17",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/potential_utf@0.1.6",
+      "dependsOn": [
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/proc-macro2@1.0.107",
+      "dependsOn": [
+        "pkg:cargo/unicode-ident@1.0.27"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/quote@1.0.47",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/r-efi@5.3.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/r-efi@6.0.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/redox_syscall@0.5.18",
+      "dependsOn": [
+        "pkg:cargo/bitflags@2.13.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ref-cast@1.0.27",
+      "dependsOn": [
+        "pkg:cargo/ref-cast-impl@1.0.27"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ref-cast-impl@1.0.27",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/referencing@0.29.1",
+      "dependsOn": [
+        "pkg:cargo/ahash@0.8.12",
+        "pkg:cargo/fluent-uri@0.3.2",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/parking_lot@0.12.5",
+        "pkg:cargo/percent-encoding@2.3.2",
+        "pkg:cargo/serde_json@1.0.154"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/regex-automata@0.4.18",
+      "dependsOn": [
+        "pkg:cargo/aho-corasick@1.1.5",
+        "pkg:cargo/memchr@2.8.3",
+        "pkg:cargo/regex-syntax@0.8.11"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/regex-syntax@0.8.11",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/ring@0.17.14",
+      "dependsOn": [
+        "pkg:cargo/cc@1.10.0",
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/getrandom@0.2.17",
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/untrusted@0.9.0",
+        "pkg:cargo/windows-sys@0.52.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ro-build@0.1.0",
+      "dependsOn": [
+        "pkg:cargo/jsonschema@0.29.1",
+        "pkg:cargo/ro-plan-format@0.1.0",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_yaml_ng@0.10.0",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/thiserror@2.0.21",
+        "pkg:cargo/uuid@1.29.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ro-cli@0.1.0",
+      "dependsOn": [
+        "pkg:cargo/anyhow@1.0.104",
+        "pkg:cargo/clap@4.6.7",
+        "pkg:cargo/ro-build@0.1.0",
+        "pkg:cargo/ro-scan@0.1.0",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_yaml_ng@0.10.0",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/ureq@2.12.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ro-plan-format@0.1.0",
+      "dependsOn": [
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/uuid@1.29.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ro-scan@0.1.0",
+      "dependsOn": [
+        "pkg:cargo/ro-build@0.1.0",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/tempfile@3.27.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/rustix@1.1.5",
+      "dependsOn": [
+        "pkg:cargo/bitflags@2.13.2",
+        "pkg:cargo/errno@0.3.14",
+        "pkg:cargo/libc@0.2.191",
+        "pkg:cargo/linux-raw-sys@0.12.1",
+        "pkg:cargo/windows-sys@0.61.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/rustls@0.23.46",
+      "dependsOn": [
+        "pkg:cargo/log@0.4.34",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/ring@0.17.14",
+        "pkg:cargo/rustls-pki-types@1.15.1",
+        "pkg:cargo/rustls-webpki@0.103.16",
+        "pkg:cargo/subtle@2.6.1",
+        "pkg:cargo/zeroize@1.9.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/rustls-pki-types@1.15.1",
+      "dependsOn": [
+        "pkg:cargo/zeroize@1.9.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/rustls-webpki@0.103.16",
+      "dependsOn": [
+        "pkg:cargo/ring@0.17.14",
+        "pkg:cargo/rustls-pki-types@1.15.1",
+        "pkg:cargo/untrusted@0.9.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/rustversion@1.0.23",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/ryu@1.0.23",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/scopeguard@1.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/serde@1.0.229",
+      "dependsOn": [
+        "pkg:cargo/serde_core@1.0.229",
+        "pkg:cargo/serde_derive@1.0.229"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/serde_core@1.0.229",
+      "dependsOn": [
+        "pkg:cargo/serde_derive@1.0.229"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/serde_derive@1.0.229",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/serde_json@1.0.154",
+      "dependsOn": [
+        "pkg:cargo/itoa@1.0.18",
+        "pkg:cargo/memchr@2.8.3",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/serde_core@1.0.229",
+        "pkg:cargo/zmij@1.0.23"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/serde_yaml_ng@0.10.0",
+      "dependsOn": [
+        "pkg:cargo/indexmap@2.14.2",
+        "pkg:cargo/itoa@1.0.18",
+        "pkg:cargo/ryu@1.0.23",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/unsafe-libyaml@0.2.11"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/sha1_smol@1.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/sha2@0.10.9",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/cpufeatures@0.2.17",
+        "pkg:cargo/digest@0.10.7"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/shlex@2.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/simd-adler32@0.3.10",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/slab@0.4.12",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/smallvec@1.16.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/stable_deref_trait@1.2.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/strsim@0.11.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/subtle@2.6.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/syn@2.0.119",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/unicode-ident@1.0.27"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/syn@3.0.9",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/unicode-ident@1.0.27"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/synstructure@0.14.0",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/tempfile@3.27.0",
+      "dependsOn": [
+        "pkg:cargo/fastrand@2.5.0",
+        "pkg:cargo/getrandom@0.4.3",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/rustix@1.1.5",
+        "pkg:cargo/windows-sys@0.61.2"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/thiserror@2.0.21",
+      "dependsOn": [
+        "pkg:cargo/thiserror-impl@2.0.21"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/thiserror-impl@2.0.21",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/tinystr@0.8.5",
+      "dependsOn": [
+        "pkg:cargo/displaydoc@0.2.7",
+        "pkg:cargo/zerovec@0.11.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/typenum@1.20.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/unicode-ident@1.0.27",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/unsafe-libyaml@0.2.11",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/untrusted@0.9.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/ureq@2.12.1",
+      "dependsOn": [
+        "pkg:cargo/base64@0.22.1",
+        "pkg:cargo/flate2@1.1.10",
+        "pkg:cargo/log@0.4.34",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/rustls-pki-types@1.15.1",
+        "pkg:cargo/rustls@0.23.46",
+        "pkg:cargo/serde@1.0.229",
+        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/url@2.5.8",
+        "pkg:cargo/webpki-roots@0.26.11"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/url@2.5.8",
+      "dependsOn": [
+        "pkg:cargo/form_urlencoded@1.2.2",
+        "pkg:cargo/idna@1.1.0",
+        "pkg:cargo/percent-encoding@2.3.2",
+        "pkg:cargo/serde@1.0.229"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/utf8_iter@1.0.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/utf8parse@0.2.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/uuid@1.29.0",
+      "dependsOn": [
+        "pkg:cargo/js-sys@0.3.106",
+        "pkg:cargo/sha1_smol@1.0.1",
+        "pkg:cargo/wasm-bindgen@0.2.129"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/uuid-simd@0.8.0",
+      "dependsOn": [
+        "pkg:cargo/outref@0.5.2",
+        "pkg:cargo/uuid@1.29.0",
+        "pkg:cargo/vsimd@0.8.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/version_check@0.9.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/vsimd@0.8.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/wasip2@1.0.4+wasi-0.2.12",
+      "dependsOn": [
+        "pkg:cargo/wit-bindgen@0.57.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wasm-bindgen@0.2.129",
+      "dependsOn": [
+        "pkg:cargo/cfg-if@1.0.5",
+        "pkg:cargo/once_cell@1.21.4",
+        "pkg:cargo/rustversion@1.0.23",
+        "pkg:cargo/wasm-bindgen-macro@0.2.129",
+        "pkg:cargo/wasm-bindgen-shared@0.2.129"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wasm-bindgen-macro@0.2.129",
+      "dependsOn": [
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/wasm-bindgen-macro-support@0.2.129"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wasm-bindgen-macro-support@0.2.129",
+      "dependsOn": [
+        "pkg:cargo/bumpalo@3.20.3",
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9",
+        "pkg:cargo/wasm-bindgen-shared@0.2.129"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wasm-bindgen-shared@0.2.129",
+      "dependsOn": [
+        "pkg:cargo/unicode-ident@1.0.27"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/webpki-roots@0.26.11",
+      "dependsOn": [
+        "pkg:cargo/webpki-roots@1.0.11"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/webpki-roots@1.0.11",
+      "dependsOn": [
+        "pkg:cargo/rustls-pki-types@1.15.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/windows-link@0.2.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows-sys@0.52.0",
+      "dependsOn": [
+        "pkg:cargo/windows-targets@0.52.6"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/windows-sys@0.61.2",
+      "dependsOn": [
+        "pkg:cargo/windows-link@0.2.1"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/windows-targets@0.52.6",
+      "dependsOn": [
+        "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
+        "pkg:cargo/windows_aarch64_msvc@0.52.6",
+        "pkg:cargo/windows_i686_gnu@0.52.6",
+        "pkg:cargo/windows_i686_gnullvm@0.52.6",
+        "pkg:cargo/windows_i686_msvc@0.52.6",
+        "pkg:cargo/windows_x86_64_gnu@0.52.6",
+        "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
+        "pkg:cargo/windows_x86_64_msvc@0.52.6"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_aarch64_msvc@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_i686_gnu@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_i686_gnullvm@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_i686_msvc@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_x86_64_gnu@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/windows_x86_64_msvc@0.52.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/wit-bindgen@0.57.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/writeable@0.6.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/yoke@0.8.4",
+      "dependsOn": [
+        "pkg:cargo/stable_deref_trait@1.2.1",
+        "pkg:cargo/yoke-derive@0.8.4",
+        "pkg:cargo/zerofrom@0.1.8"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/yoke-derive@0.8.4",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9",
+        "pkg:cargo/synstructure@0.14.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zerocopy@0.8.63",
+      "dependsOn": [
+        "pkg:cargo/zerocopy-derive@0.8.63"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zerocopy-derive@0.8.63",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@2.0.119"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zerofrom@0.1.8",
+      "dependsOn": [
+        "pkg:cargo/zerofrom-derive@0.1.8"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zerofrom-derive@0.1.8",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9",
+        "pkg:cargo/synstructure@0.14.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zeroize@1.9.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/zerotrie@0.2.5",
+      "dependsOn": [
+        "pkg:cargo/displaydoc@0.2.7",
+        "pkg:cargo/yoke@0.8.4",
+        "pkg:cargo/zerofrom@0.1.8"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zerovec@0.11.9",
+      "dependsOn": [
+        "pkg:cargo/yoke@0.8.4",
+        "pkg:cargo/zerofrom@0.1.8",
+        "pkg:cargo/zerovec-derive@0.11.7"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zerovec-derive@0.11.7",
+      "dependsOn": [
+        "pkg:cargo/proc-macro2@1.0.107",
+        "pkg:cargo/quote@1.0.47",
+        "pkg:cargo/syn@3.0.9"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/zlib-rs@0.6.8",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:cargo/zmij@1.0.23",
+      "dependsOn": []
+    }
+  ],
+  "serialNumber": "urn:uuid:90f536da-ad00-54bb-8745-d631121f0f46"
+}
