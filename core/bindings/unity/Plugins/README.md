@@ -13,8 +13,13 @@
 | 文件 | 平台 | 作用 |
 |---|---|---|
 | `Android/RoUnityBridge.java` | Android | JNI 侧：调 Kotlin 的 `PlanLoader` + `RoCore` |
-| `iOS/RoUnityBridge.mm` | iOS | 导出 `extern "C"` 符号（C# 的 `DllImport("__Internal")` 绑到这里） |
-| `iOS/RoUnityBridgeSwift.swift` | iOS | 薄壳：把 Swift Core 的结果翻译成裸 C 标量 |
+| `iOS/RoUnityBridge.mm` | iOS | **纯转发层**：导出 `extern "C"` 符号（`ro_unity_*`），转发给 `ro_core_*` |
+| `iOS/ro_core.h` | iOS | C ABI 声明（与 `core/swift/include/ro_core.h` **逐字节相同**） |
+
+> ✅ **iOS 侧不再有任何 `.swift` 源文件。**
+> Swift Core 的 C ABI 由 `core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出
+> （规范见 [`spec/c-abi.md`](../../../../spec/c-abi.md)），
+> 客户只需把 **预编译的 XCFramework** 加进 Xcode 工程。
 
 ---
 
@@ -36,19 +41,23 @@
 ### iOS
 
 1. 把 `iOS/RoUnityBridge.mm` 复制到 `Assets/Plugins/iOS/`；
-2. 把 `iOS/RoUnityBridgeSwift.swift` 复制到 `Assets/Plugins/iOS/`（见下方注意事项）；
+2. 把 `iOS/ro_core.h` 复制到 `Assets/Plugins/iOS/`（与 `.mm` **同目录**）；
 3. 把 `ro-core-ios` 的 **XCFramework** 加进 Xcode 工程（拖到 `Framework, Libraries, and Embedded Content`）。
 
-> ⚠️ **Unity 不保证编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件。**
-> 若你的 Unity 版本 / 工程配置不编译它，`RoUnityBridge.mm` **照样能编译**
-> （它在编译期不引用 Swift 类，见下方「为什么用 NSClassFromString」），
-> 但运行时会报告「原生 Core 不可用」。
+> ✅ **不需要任何 `.swift` 源文件。**
 >
-> 那种情况下的正解是：用 **直接导出同名 `ro_unity_*` C ABI 的 `ro-unity` iOS XCFramework**，
-> 此时 `RoUnityBridge.mm` 甚至不需要放进工程（C# 直接绑那个 framework 的符号）。
+> 旧版本这里有一层 Swift 薄壳（`RoUnityBridgeSwift.swift`），靠
+> `NSClassFromString` 在运行时找它。而 **Unity 不保证** 编译
+> `Assets/Plugins/iOS/` 下的 `.swift` 源文件——薄壳缺席时 `.mm` 照样能编译，
+> 但运行时会报「原生 Core 不可用」，而且客户 **很难自查**。
 >
-> 这暴露了一个 **真实的接口缺口**：Swift Core 目前 **没有导出任何 C / ObjC ABI**
-> （`@_cdecl` / `@objc` 一个都没有）——详见本包 `README.md` 的「已知缺口」。
+> 现在 `ro_core_*` 由 **预编译的 XCFramework** 直接导出，
+> 失败模式也变了：**XCFramework 没链接 → 链接期就失败**，
+> 而不是「编译通过、运行期才报原生 Core 不可用」。
+>
+> 想直接用 C ABI（不经过本包的 `.mm`）也行：
+> `#include "ro_core.h"` 然后调 `ro_core_*` 即可，
+> 符号清单与语义见 [`spec/c-abi.md`](../../../../spec/c-abi.md)。
 
 ---
 
@@ -73,24 +82,40 @@ cd core/bindings/unity
 python tools/check_unity_conformance.py
 ```
 
-它会把 C# 名字表 ↔ Java 方法 ↔ `.mm` 符号 ↔ Swift 选择器 **逐个比对**，
+它会把 C# 名字表 ↔ Java 方法 ↔ `.mm` 符号 **逐个比对**，
 连 **参数个数** 一起比。
+
+C ABI 那一侧（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射）
+由 **另一道** 门禁负责：
+
+```bash
+bash scripts/check-c-abi.sh
+```
 
 ---
 
-## 4. 为什么 `.mm` 用 `NSClassFromString` 而不是直接调 Swift 类
+## 4. 为什么 `.mm` 现在只是 **转发层**
 
-Swift 类与 ObjC 代码在 **同一个 Xcode target** 里时，ObjC 侧只能通过编译器生成的
-`<ProductName>-Swift.h` 访问它——而那个头文件名取决于 **游戏工程的名字**
-（Unity 生成的项目名不可预测）。
+Swift 的 `RoEvent` / `RoPlan` / `RoState` 是 **纯 Swift 类型**
+（`public enum` / `public struct`，没有 `@objc`），**不能** 从 Objective-C 直接调用。
+以前这层翻译由 **Swift 薄壳** 承担，`.mm` 通过 `NSClassFromString` 找它。
 
-所以 `.mm`：
+现在这层翻译搬进了 Swift 包本身（`RoCoreC` target），
+并用 `@_cdecl` 导出成 **真正的 C ABI**：
 
-1. 用 `@protocol RoUnityBridgeShim` 约定 **选择器**；
-2. 运行时用 `NSClassFromString(@"RoUnityBridgeSwift")` 找到实现。
+```
+C# [DllImport("__Internal")]
+  → RoUnityBridge.mm          （extern "C" 的 ro_unity_*，签名不变）
+    → ro_core_*               （预编译 XCFramework 里导出的 C 符号）
+      → Swift RoCore / PlanLoader
+```
 
-好处：**薄壳缺席时 `.mm` 照样能编译**，而且会返回「原生 Core 不可用」，
-而不是让整个 iOS 构建挂掉。
+好处：
+
+1. **Unity 工程里一个 `.swift` 都没有** —— 不再依赖「Unity 会不会编译 `.swift`」；
+2. **`.mm` 不再认识任何 Swift 类型** —— 它只做参数转发；
+3. **C# 侧一行都不用改** —— `ro_unity_*` 的符号名与签名保持不变；
+4. **失败模式变好**：XCFramework 没链接 → **链接期** 失败。
 
 ---
 

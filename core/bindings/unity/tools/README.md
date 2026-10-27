@@ -34,7 +34,7 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
 |---|---|
 | **C1** | C# 名字表 ↔ Java 方法名（**含参数个数**） |
 | **C2** | C# 名字表 ↔ `.mm` 的 `extern "C"` 符号 ↔ `DllImport` 的 `EntryPoint` |
-| **C3** | `.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的 `@objc(...)` 选择器 |
+| **C3** | iOS 原生桥 **不依赖 Swift 薄壳**：`Plugins/iOS/` 下无 `.swift`、`.mm` 无 `NSClassFromString` / `@protocol RoUnityBridgeShim`、且 `#include "ro_core.h"` |
 | **C4** | `CallStatic` 的方法名 ↔ Java 方法，且 **实参数一致** |
 | **C5** | `[RuntimeInitializeOnLoadMethod]` 的方法必须是 `static`，且至少有一个 `AfterSceneLoad` |
 | **C6** | `Runtime/Core/**` 不得引用 `UnityEngine`（纯程序集的机器可判定约束） |
@@ -45,6 +45,15 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
 | **C11** | `package.json` 合法 |
 | **C12** | 每个 `.cs` 都被某个 `.asmdef` 覆盖，且都有文件头注释 |
 | **C13** | C# 源码的括号配平（配平不过 = 编译不过） |
+
+> **C3 为什么改了**：旧版 C3 比的是「`.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的
+> `@objc(...)` 选择器」。Swift 薄壳（`RoUnityBridgeSwift.swift`）**已被删除**——
+> 改由 Swift 包本身的 C ABI（`ro_core_*`）承担（见 [`spec/c-abi.md`](../../../../spec/c-abi.md)）。
+> 新的 C3 守的是 **新的硬约束**：iOS 插件目录里 **不得再有 `.swift`**，
+> `.mm` **必须** 包含 `ro_core.h`。
+>
+> C ABI 那一侧的 **四方对账**（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射）
+> 由 **另一道** 门禁负责：`bash scripts/check-c-abi.sh`。
 
 ---
 

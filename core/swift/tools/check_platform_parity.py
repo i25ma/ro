@@ -67,6 +67,18 @@ EXCLUDED_KOTLIN_PACKAGES = {
     "telemetry": "遥测子系统（Swift 侧为 RoTelemetry）",
 }
 
+# ⚠️ **Swift 侧独有、且 **不需要** Kotlin 对应物** 的 target（留痕，避免被当成「悄悄跳过」）：
+#
+#   - `RoCoreC` —— **C ABI 壳**（`spec/c-abi.md`）：它把 Swift Core 用 `@_cdecl`
+#     导出成 `ro_core_*` C 符号，**只** 服务于 C / ObjC / Rust 之类的调用方。
+#     Kotlin 端本来就有 JVM ABI，**不需要** 这层壳。
+#
+# 本脚本是 **从 Kotlin 包清单出发** 去找 Swift 对应物的
+# （`kotlin_packages()` 是入口，`scope` 由它决定），
+# 因此 Swift 侧的 `RoCoreC` **根本不会被访问** —— **不需要** 豁免逻辑。
+# 若将来本脚本改成「从 Swift 清单出发」，就必须在这里显式豁免 `RoCoreC`
+# 并写明理由（**不许**悄悄跳过）。
+
 # Kotlin 顶层类型声明（只认 **列 0** 的声明——嵌套类型不算）。
 KOTLIN_TYPE_RE = re.compile(
     r"^(?:(?:@\w+(?:\([^)]*\))?\s+)*"

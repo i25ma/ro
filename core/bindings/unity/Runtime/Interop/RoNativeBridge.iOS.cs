@@ -4,18 +4,25 @@
 // ## 调用链
 //
 //   C# `[DllImport("__Internal")]` → `RoUnityBridge.mm`（`extern "C"` 符号）
-//     → `RoUnityBridgeSwift.swift`（`@objc` 薄壳）→ Swift `RoCore` / `RoCoreHost`
+//     → `ro_core_*`（**预编译 XCFramework** 导出的 C ABI）
+//       → Swift `RoCore` / `RoCoreHost`
 //
-// ## 为什么中间要一层 Swift 薄壳
+// ## 为什么中间是 C ABI，而不是一层 Swift 薄壳
 //
 // Swift 的 `RoEvent` / `RoPlan` / `RoState` 是 **纯 Swift 类型**
 // （`public enum` / `public struct`，没有 `@objc`），
-// **不能** 从 Objective-C 直接调用。薄壳是唯一知道这些类型的地方，
-// 它把结果转换成裸 C 标量交给 `.mm`。
+// **不能** 从 Objective-C 直接调用。
 //
-// ⚠️ **这也意味着一个真实的接口缺口**：Swift Core 本身 **没有导出任何
-//    C / ObjC ABI**（`@_cdecl` / `@objc` 一个都没有）。
-//    详见本包 README 的「已知缺口」一节。
+// 以前这层翻译由 **随包提供的 Swift 薄壳**（`RoUnityBridgeSwift.swift`）承担，
+// 而 **Unity 不保证** 编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件——
+// 薄壳缺席时 `.mm` 照样能编译，但运行时才报「原生 Core 不可用」。
+//
+// 现在这层翻译在 **Swift 包本身**（`core/swift` 的 `RoCoreC` target），
+// 用 `@_cdecl` 导出成 **真正的 C ABI**（`ro_core_*`）：
+// Unity 工程里 **一个 `.swift` 都不需要**，只需
+// `RoUnityBridge.mm` + `ro_core.h` + 预编译 XCFramework。
+//
+// 规范见 `spec/c-abi.md`；C# 侧 **一行都不用改**（`ro_unity_*` 符号名与签名不变）。
 //
 // ## 编码约定
 //

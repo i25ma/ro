@@ -22,7 +22,8 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
 ------
   C1  C# 名字表 ↔ Java 方法名 ↔ Java 方法元数，逐个对应
   C2  C# 名字表 ↔ `.mm` 的 `extern "C"` 符号 ↔ `DllImport` 的 `EntryPoint`，逐个对应
-  C3  `.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的 `@objc(...)` 选择器，逐个对应
+  C3  iOS 原生桥 **不依赖 Swift 薄壳**：`Plugins/iOS/` 下无 `.swift`、
+      `.mm` 无 `NSClassFromString` / `@protocol RoUnityBridgeShim`、且包含 `ro_core.h`
   C4  `CallStatic` / `Call` 的方法名必须在 `.java` 里存在，且实参数一致
   C5  `[RuntimeInitializeOnLoadMethod]` 的方法必须是 `static`，且至少有一个 `AfterSceneLoad`
   C6  `Runtime/Core/**` 不得引用 `UnityEngine`（纯程序集的机器可判定约束）
@@ -67,7 +68,7 @@ REL_CS_BRIDGE_ANDROID = "Runtime/Interop/RoNativeBridge.Android.cs"
 REL_CS_BRIDGE_IOS = "Runtime/Interop/RoNativeBridge.iOS.cs"
 REL_JAVA = "Plugins/Android/RoUnityBridge.java"
 REL_MM = "Plugins/iOS/RoUnityBridge.mm"
-REL_SWIFT = "Plugins/iOS/RoUnityBridgeSwift.swift"
+REL_IOS_DIR = "Plugins/iOS"
 REL_PACKAGE_JSON = "package.json"
 
 REL_CORE_DIR = "Runtime/Core"
@@ -330,55 +331,11 @@ def count_call_args(text: str, open_paren_index: int) -> int:
     return 0
 
 
-OBJC_SELECTOR_RE = re.compile(r"^\s*[-+]\s*\([^)]*\)\s*([^;{]+);", re.M)
-
 # ObjC 里这些关键字后面跟的 `{}` 是控制流块，不是方法体。
 OBJC_CONTROL_KEYWORDS = (
     "catch", "if", "for", "foreach", "while", "switch", "lock", "using",
     "fixed", "else", "do", "synchronized",
 )
-
-
-def parse_objc_protocol_selectors(text: str) -> dict:
-    """解析 `.mm` 的 `@protocol` 块：{选择器: 参数个数}。"""
-    code = strip_comments(text)
-    match = re.search(r"@protocol\s+RoUnityBridgeShim\s*<[^>]*>(.*?)@end", code, re.S)
-    if not match:
-        return {}
-
-    selectors = {}
-    for decl in OBJC_SELECTOR_RE.finditer(match.group(1)):
-        tail = decl.group(1).strip()
-        labels = re.findall(r"(\w+)\s*:", tail)
-        if labels:
-            selector = "".join(label + ":" for label in labels)
-            selectors[selector] = len(labels)
-        else:
-            # 无参方法：`- (NSString *)roLastError;`
-            selector = tail.split()[0] if tail.split() else ""
-            if selector:
-                selectors[selector] = 0
-    return selectors
-
-
-# 只认 **方法** 上的 `@objc(...)`；类上的 `@objc(RoUnityBridgeSwift)` 要排除。
-SWIFT_OBJC_RE = re.compile(
-    r"@objc\(([A-Za-z_][A-Za-z0-9_:]*)\)\s*"
-    r"(?:(?:public|private|internal|fileprivate|open|final|static|@discardableResult)\s*)*func\b"
-)
-
-
-def parse_swift_selectors(text: str) -> dict:
-    """解析 Swift 薄壳的 `@objc(...)` 选择器：{选择器: 参数个数}。"""
-    code = strip_comments(text)
-    selectors = {}
-    for match in SWIFT_OBJC_RE.finditer(code):
-        selector = match.group(1)
-        if selector in selectors:
-            continue
-        # 参数个数 = 选择器里的冒号数（无参选择器为 0）。
-        selectors[selector] = selector.count(":")
-    return selectors
 
 
 # ---------------------------------------------------------------------------
@@ -521,30 +478,57 @@ def check_c2_ios_names(root: str, report: Report) -> None:
             report.fail("C2", REL_CS_BRIDGE_IOS, "DllImport EntryPoint=%s 在 .mm 里不存在" % name)
 
 
-def check_c3_swift_selectors(root: str, report: Report) -> None:
-    """`.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的 `@objc(...)` 选择器。"""
+def check_c3_no_swift_shell(root: str, report: Report) -> None:
+    """iOS 原生桥 **不依赖 Swift 薄壳**。
+
+    旧版这里比的是「`.mm` 的 `@protocol` 选择器 ↔ Swift 薄壳的 `@objc(...)` 选择器」。
+    现在 Swift 薄壳 **已被删除**（`RoUnityBridgeSwift.swift` 不再随包提供），
+    改由 Swift 包本身的 C ABI（`ro_core_*`）承担——见 `spec/c-abi.md`。
+
+    因此这一项检查的是 **新的硬约束**：
+
+    1. `Plugins/iOS/` 下 **不得有任何 `.swift` 源文件**
+       （Unity **不保证** 编译 `Assets/Plugins/iOS/` 下的 `.swift`）；
+    2. `.mm` 里 **不得** 再出现薄壳机制
+       （`NSClassFromString` / `@protocol RoUnityBridgeShim` / `RoUnityBridgeSwift`）；
+    3. `.mm` **必须** `#include "ro_core.h"`（C ABI 的声明真源）。
+    """
+    ios_dir = os.path.join(root, REL_IOS_DIR)
+    if not os.path.isdir(ios_dir):
+        report.fail("C3", REL_IOS_DIR, "目录缺失")
+        return
+
+    swift_files = []
+    for dirpath, _dirnames, filenames in os.walk(ios_dir):
+        for name in sorted(filenames):
+            if name.endswith(".swift"):
+                rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
+                swift_files.append(rel)
+    if swift_files:
+        report.fail("C3", REL_IOS_DIR,
+                    "iOS 插件目录里不得有 .swift 源文件（Unity 不保证编译它们）：%s"
+                    % ", ".join(swift_files))
+    else:
+        report.ok()
+
     mm_path = os.path.join(root, REL_MM)
-    swift_path = os.path.join(root, REL_SWIFT)
-    if not (os.path.isfile(mm_path) and os.path.isfile(swift_path)):
-        report.fail("C3", REL_SWIFT, "文件缺失")
+    if not os.path.isfile(mm_path):
+        report.fail("C3", REL_MM, "文件缺失")
         return
 
-    protocol = parse_objc_protocol_selectors(read_text(mm_path))
-    swift = parse_swift_selectors(read_text(swift_path))
+    code = strip_comments(read_text(mm_path))
+    for token in ("NSClassFromString", "RoUnityBridgeShim", "RoUnityBridgeSwift"):
+        if token in code:
+            report.fail("C3", REL_MM,
+                        "仍然依赖 Swift 薄壳（出现 `%s`）——应改为直接调用 `ro_core_*`" % token)
+            break
+    else:
+        report.ok()
 
-    if not protocol:
-        report.fail("C3", REL_MM, "没有解析到 @protocol RoUnityBridgeShim 的方法")
-        return
-
-    for selector in sorted(protocol):
-        if selector not in swift:
-            report.fail("C3", REL_SWIFT, "Swift 薄壳缺少 @objc(%s)" % selector)
-        else:
-            report.ok()
-
-    for selector in sorted(swift):
-        if selector not in protocol:
-            report.fail("C3", REL_SWIFT, "@objc(%s) 不在 .mm 的 @protocol 里" % selector)
+    if re.search(r'#include\s*"ro_core\.h"', code):
+        report.ok()
+    else:
+        report.fail("C3", REL_MM, "没有 `#include \"ro_core.h\"`")
 
 
 def check_c4_android_calls(root: str, report: Report) -> None:
@@ -965,7 +949,7 @@ def collect_source_files(root: str) -> list:
 CHECKS = (
     ("C1  Android 名字表 ↔ Java 方法", check_c1_android_names),
     ("C2  iOS 名字表 ↔ extern C ↔ DllImport", check_c2_ios_names),
-    ("C3  ObjC 协议 ↔ Swift 选择器", check_c3_swift_selectors),
+    ("C3  iOS 原生桥不依赖 Swift 薄壳", check_c3_no_swift_shell),
     ("C4  CallStatic ↔ Java 方法与实参", check_c4_android_calls),
     ("C5  RuntimeInitializeOnLoadMethod 入口", check_c5_bootstrap),
     ("C6  纯逻辑程序集不依赖 UnityEngine", check_c6_pure_core),

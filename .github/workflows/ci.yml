@@ -176,6 +176,8 @@ jobs:
         run: bash scripts/check-swift-static.sh
       - name: 遥测线格式三方对账（规范 ↔ Kotlin ↔ Swift）
         run: bash scripts/check-telemetry-wire.sh
+      - name: C ABI 四方对账（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ .mm）
+        run: bash scripts/check-c-abi.sh
       - name: event_id 规范与冻结向量一致（规范 §5.1 ↔ 向量）
         run: bash scripts/check-event-id.sh --only spec
 

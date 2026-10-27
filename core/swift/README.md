@@ -16,6 +16,8 @@ core/swift/
 ├── Package.swift              # SwiftPM 清单（零第三方依赖）
 ├── README.md                  # 本文件
 ├── PARITY.md                  # ★ Core 与 core-abi.md §5.1 的逐行对照（主要验证证据）
+├── include/
+│   └── ro_core.h              # ★ C ABI 声明（**唯一声明真源**，spec/c-abi.md）
 ├── Sources/
 │   ├── RoCore/                # ★ 纯函数调度器（零 I/O / 零线程 / 零时钟 / 零分配）
 │   │   ├── RoEnums.swift      #   冻结枚举（UInt32 raw value）
@@ -28,16 +30,19 @@ core/swift/
 │   ├── RoDigest/              # ★ 纯 Swift SHA-256（唯一实现；plan.bin 校验 / 崩溃摘要 / event_id）
 │   ├── RoTelemetry/           # 遥测子系统：事件 / 会话 / 双时钟 / 幂等键 / outbox / 传输
 │   ├── RoCoreHost/            # 宿主执行层：plan.bin 解码 / 调度 / 线程 / 超时 / 熔断 / 预算
+│   ├── RoCoreC/               # ★ C ABI 壳（c-abi.md）：`@_cdecl` 导出 `ro_core_*`
 │   ├── RoGoldenSupport/       # golden runner 的可复用部分（JSON 解析 + 向量模型 + 输出格式）
 │   └── RoGoldenRunner/        # golden runner 可执行文件
 ├── Tests/
 │   ├── RoCoreTests/           # 行为 + 纯净性扫描 + 冻结向量 + runner 格式
 │   ├── RoDigestTests/         # SHA-256 标准向量（FIPS 180-4）
 │   ├── RoTelemetryTests/      # seq / 幂等 / 补报 / 丢弃策略 / off 模式 / variant_id / 字段闭集 / **event_id 冻结向量**
-│   └── RoCoreHostTests/       # plan.bin 解码 / 编排器 / 执行器
+│   ├── RoCoreHostTests/       # plan.bin 解码 / 编排器 / 执行器
+│   └── RoCoreCTests/          # C ABI 契约（版本号 / 失败路径 / 错误槽 / 幂等）
 └── tools/
     ├── core_mirror.py         # Core 算法的 Python 镜像（本地无 Swift 工具链时的验证替身）
-    └── sha256_mirror.py       # SHA-256 的 Python 镜像（与 hashlib 对拍）
+    ├── sha256_mirror.py       # SHA-256 的 Python 镜像（与 hashlib 对拍）
+    └── check_c_abi.py         # ★ C ABI 四方对账（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ .mm）
 ```
 
 > ⚠️ **SHA-256 为什么单独成一个 target**：它有三个使用方（`RoCoreHost` 校验 `plan.bin` 静态段、
@@ -56,6 +61,7 @@ core/swift/
 | `RoCoreHost` | 「怎么执行」——切线程、超时、异常隔离、熔断、预算、遥测转发 | **不**判断业务门闩（那是 Core 的事） |
 | `RoTelemetry` | 「报什么」——事件目录、会话、双时钟、幂等键、outbox、传输 | **不**上报任何业务语义事件；不做分桶 |
 | `RoAdapter` | 「怎么初始化某个 SDK」 | **不**自行判断同意状态；不持有跨会话状态 |
+| `RoCoreC` | 「怎么被 C / ObjC 调用」——`@_cdecl` 导出 `ro_core_*` | **不**新增任何行为；**不**判定业务门闩 |
 
 ---
 
@@ -164,6 +170,31 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 因此「字典外字段」在类型层面就 **写不进去**，
 不需要运行期检查，也不会被绕过。
 
+### 4.7 Core 的 **C ABI** 是 **壳**，不是 **第二份实现**
+
+`RoCoreC` target 用 `@_cdecl` 导出 10 个 `ro_core_*` 符号
+（规范见 [`spec/c-abi.md`](../../spec/c-abi.md)）：
+
+- 它 **只** 做两件事：把 `plan.bin` 解码成会话、把 `RoCore.onEvent` 的结果
+  翻译成 **裸 C 标量**；
+- 它 **不** 重新实现调度算法——算法仍然 **只有** `RoCore` 一份；
+- 它 **只用基本类型**，**绝不** 跨语言传 Swift `struct`
+  （struct 的内存布局不保证与 C 一致）；
+- 错误文本与 `plan_id` 都写进 **调用方提供的缓冲区**，**不返回裸指针**。
+
+> **为什么它不能进 `RoCore`**：`RoCore` 有零 I/O / 零线程 / 零时钟 / 零分配的
+> 机械约束（`CorePurityScanTests` 逐符号扫描），而 C ABI 必须持有会话表
+> （要分配、要加锁）。它是 **宿主层** 的壳。
+
+**它解决了什么**：Unity **不保证** 编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件。
+以前 iOS 桥靠一层随包提供的 Swift 薄壳，薄壳缺席时 `.mm` 照样能编译，
+但运行时报「原生 Core 不可用」——客户 **很难自查**。
+现在 C ABI 在 **预编译的 XCFramework** 里，Unity 工程里 **一个 `.swift` 都没有**。
+
+**它怎么被保证**：声明真源是 `include/ro_core.h`，
+四方对账（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射）由
+`tools/check_c_abi.py` + `scripts/check-c-abi.sh` 强制。
+
 ---
 
 ## 5. 跨端一致性
@@ -197,6 +228,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 | runner 输出格式 | 同一镜像生成 `.out`，逐行校验格式与契约示例 | ✅ 吻合（空动作行无尾随空格） |
 | SHA-256 | `tools/sha256_mirror.py` 与 `hashlib` 对拍 | ✅ 8/8 一致 |
 | 源码结构 | 34 个 `.swift` 文件的括号配平、占位符扫描 | ✅ 无问题 |
+| C ABI 四方对账 | `tools/check_c_abi.py`（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射） | ✅ 10 个符号逐个一致 |
 
 ### CI 必须闭合的缺口
 
@@ -205,8 +237,13 @@ Core 只读它。闩锁一旦置位就永久成立 ——
    - `CorePurityScanTests`：Core 的零 I/O / 零线程 / 零时钟 / 无强解包；
    - `GoldenVectorsTests`：64 条冻结用例逐条复现 + runner 格式；
    - `RoTelemetryTests`：seq 连续、幂等、补报、丢弃策略、off 模式、variant_id、字段闭集；
-   - `RoCoreHostTests`：SHA-256、plan.bin 严格解码、编排器、执行器。
+   - `RoCoreHostTests`：SHA-256、plan.bin 严格解码、编排器、执行器；
+   - `RoCoreCTests`：C ABI 的版本号 / 失败路径 / 错误槽 / 幂等。
 3. `scripts/check-golden.sh` —— Swift 与 Kotlin 的 runner 输出 **逐字节相同**。
+
+> ⚠️ **`RoCoreC` 的 Swift 代码同样 **从未被编译器检查过**——
+> `tools/check_c_abi.py` 只能证明 **ABI 的形状** 一致，
+> 证明不了 **它能编译**、更证明不了 **行为正确**。
 
 ---
 
@@ -216,7 +253,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 |---|---|
 | **没有** Swift 适配器实现（AppsFlyer / MAX / OneSignal / Firebase 的 iOS adapter） | 适配器是 **独立 artifact**（`ro/adapters/adapters/ro-adapter-*-ios/`），由 **别的 agent** 按 `spec/adapter-interface.md` 写；本目录只提供 **协议** 与 **零反射注册表** |
 | **没有** 打包成 XCFramework / CocoaPods / SPM 发行物 | 发行流程在 `ro/.github/workflows/release.yml` 与主计划里；本目录只出源码包 |
-| **没有** Unity / Cocos 的 C++ 胶水层 | `ro/core/bindings/` 由别的 agent 负责 |
+| **没有** Unity / Cocos 的 C++ 胶水层 | `ro/core/bindings/` 由别的 agent 负责。**但** Swift 侧的 C ABI（`RoCoreC` / `include/ro_core.h`）**已经**提供好了——见 §4.7 |
 | **没有** gzip 压缩的 HTTP 传输 | spec §6.3 写的是「批量 POST + gzip」；gzip 需要压缩算法，而本仓要求 **零第三方依赖**。`RoTelemetryTransport` 是 **可插拔** 的，客户可自行实现带 gzip 的传输 |
 | **没有** plan.bin 的 **生成**（构建侧） | 构建侧在 Rust（`ro/crates/ro-build`）；本目录只 **解码** |
 | **没有** YAML 解析器 | plan 是 **二进制**；YAML 由构建侧消化（`PlanLoader` 里没有任何 YAML/JSON 解析） |

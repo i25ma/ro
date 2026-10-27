@@ -43,13 +43,14 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 | 平台 | 复制什么 | 还要做什么 |
 |---|---|---|
 | **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core` 的 **AAR** 也放进 `Assets/Plugins/Android/` |
-| **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/RoUnityBridgeSwift.swift` → `Assets/Plugins/iOS/` | 把 `ro-core-ios` 的 **XCFramework** 加进 Xcode 工程 |
+| **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/` | 把 `ro-core-ios` 的 **XCFramework** 加进 Xcode 工程 |
 
 > ⚠️ **Android 的 AAR 必须存在**，否则构建会报 `package com.ro.core does not exist`。
 >
-> ⚠️ **iOS 的 `.swift` 文件**：Unity 不保证编译 `Assets/Plugins/iOS/` 下的 Swift 源文件。
-> 若你的工程没编译它，日志里会出现「原生 Core 不可用」——此时改用
-> **直接导出同名 `ro_unity_*` C ABI 的 `ro-unity` iOS XCFramework**。
+> ✅ **iOS 侧不再需要任何 `.swift` 源文件**——Swift Core 的 C ABI（`ro_core_*`）
+> 由 **预编译的 XCFramework** 直接导出。
+> （旧版本这里有一层 Swift 薄壳，而 Unity 不保证编译 `Assets/Plugins/iOS/` 下的
+> Swift 源文件；那层薄壳已经删掉了。）
 > 细节见 [`core/bindings/unity/Plugins/README.md`](../../core/bindings/unity/Plugins/README.md)。
 
 ---
@@ -271,7 +272,7 @@ ro-cli bypass-scan path/to/your/unity/project      # 0 findings
 | 症状 | 多半是 | 怎么查 |
 |---|---|---|
 | 日志说「已降级为「全部手动初始化」」 | `plan.bin` 缺失、版本不匹配、或 `static_hash` 对不上 | 确认 `plan.bin` 在包里；确认 core 与 plan 版本同源；编辑器里用 `Tools ▸ RO ▸ 校验 plan.bin` |
-| 日志说「原生 Core 不可用」 | Android 缺 AAR；iOS 缺 XCFramework 或 Swift 薄壳没被编译 | 见 §1.2 |
+| 日志说「原生 Core 不可用」 | Android 缺 AAR；iOS 缺 XCFramework（现在 **不再** 与 Swift 薄壳有关） | 见 §1.2 |
 | ATT 弹窗出现时归因已经跑了 | **第 5 步没删干净** | `ro-cli bypass-scan` 看 findings |
 | 某个 SDK 一直不初始化 | 它的 `trigger` 没到，或 `requires` 的条件没满足 | 看遥测事件 `ro.sdk.init.skipped` 的原因码；`consent` 条件**永远不会**因超时而放行 |
 | 登录后才初始化的 SDK 不动 | 登录状态没喂进来 | 确认登出时也调用 `OnLoginChanged(RoAbi.LoginStateLoggedOut)` |

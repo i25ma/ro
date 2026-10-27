@@ -59,9 +59,9 @@ CASES = (
     ),
     (
         "C3",
-        "Plugins/iOS/RoUnityBridgeSwift.swift",
-        "@objc(roPlanId:)",
-        "@objc(roPlanIdX:)",
+        "Plugins/iOS/RoUnityBridge.mm",
+        '#include "ro_core.h"',
+        '#include "ro_core_v2.h"',
     ),
     (
         "C4",

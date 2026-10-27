@@ -27,7 +27,7 @@
 │        │                                                                   │
 │        ├── IRoCoreBridge  ──┬── Android: JNI  ──▶ RoUnityBridge.java       │
 │        │                   └── iOS: P/Invoke ─▶ RoUnityBridge.mm            │
-│        │                                    └──▶ RoUnityBridgeSwift.swift   │
+│        │                                    └──▶ ro_core_*（C ABI）        │
 │        │                                        └──▶ Swift RoCore / PlanLoader│
 │        │                                                                   │
 │        ├── IRoAdapterFactory  ──▶ 客户注册的适配器（零反射）                  │
@@ -57,7 +57,7 @@
 | `Runtime/Core/` | 纯逻辑：ABI 常量、状态、宿主执行层、空闲观察器、来源接口 | ❌ **不依赖**（`noEngineReferences: true`） |
 | `Runtime/Interop/` | 原生桥：JNI / P/Invoke / 名字表 / 线程准备 | ✅ |
 | `Runtime/*.cs` | Unity 宿主：bootstrap、运行时、调度器、计划定位器 | ✅ |
-| `Plugins/` | 原生胶水（Java / ObjC++ / Swift） | —— |
+| `Plugins/` | 原生胶水（Java / ObjC++ / C 头） | —— |
 | `Editor/` | 编辑器菜单（打包前校验 `plan.bin`） | ✅ 仅编辑器 |
 | `Tests/` | EditMode / PlayMode 测试 | ✅ 仅编辑器 |
 | `ci/` | CI 片段 + 最小测试工程 | —— |
@@ -86,7 +86,11 @@
 | 平台 | 要做的事 |
 |---|---|
 | Android | ① `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/`；② 把 `ro-core` 的 AAR 也放进 `Assets/Plugins/Android/` |
-| iOS | ① `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`；② `Plugins/iOS/RoUnityBridgeSwift.swift` → `Assets/Plugins/iOS/`；③ 把 `ro-core-ios` 的 XCFramework 加进 Xcode 工程 |
+| iOS | ① `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`；② `Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/`；③ 把 `ro-core-ios` 的 XCFramework 加进 Xcode 工程 |
+
+> ✅ **iOS 侧不再需要任何 `.swift` 源文件**——Swift Core 的 C ABI
+> （`ro_core_*`）由 `core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出，
+> 规范见 [`spec/c-abi.md`](../../../spec/c-abi.md)。
 
 细节见 [`Plugins/README.md`](Plugins/README.md)。
 
@@ -189,7 +193,7 @@ ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 
 | # | 缺口 | 影响 | 谁来解 |
 |---|---|---|---|
-| 1 | **Swift Core 没有导出任何 C / ObjC ABI**（`@_cdecl` / `@objc` 一个都没有） | iOS 的桥必须经过一层 Swift 薄壳；而 **Unity 不保证编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件** | 给 `core/swift/**` 加一个 `@_cdecl` C ABI（该目录另有 owner），或让 `ro-unity` iOS XCFramework 直接导出同名 `ro_unity_*` 符号 |
+| 1 | ~~**Swift Core 没有导出任何 C / ObjC ABI**~~ | ✅ **已修**：`core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出 `ro_core_*`（[`spec/c-abi.md`](../../../spec/c-abi.md)）。Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h` + 预编译 XCFramework，**不再有任何 `.swift`** | —— |
 | 2 | **`.NET` 无法安全地强杀托管线程** | init 超时只做 **记账**，线程会继续跑完（守护线程） | 与 Kotlin 侧的限制同源；需要真中断要由适配器自己保证 |
 | 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器，或用后续的适配器包 | 主计划 T3.3–T3.6 |
 | 4 | **Unity Editor 测试在本环境跑不了** | 见下节 | 有 Unity licence 的 CI |
@@ -210,7 +214,8 @@ ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 | 5 | **Android JNI 通路真的通** | 出包安装，看 `[RO] RO 已装配: plan_id=...` |
 | 6 | **iOS P/Invoke 通路真的通** | 同上（macOS + Xcode） |
 | 7 | **空闲线程在真机上不崩** | 静置 60 秒，观察日志 |
-| 8 | **Kotlin / Swift Core 的 API 名字与胶水一致** | 已用 `tools/check_unity_conformance.py` 做了 **胶水 ↔ C#** 的一致性检查；**胶水 ↔ Kotlin/Swift 核心 API** 的对应关系是 **人工核对** 的（见 `Plugins/Android/RoUnityBridge.java` 顶部注释里引用的具体源文件位置） |
+| 8 | **Kotlin / Swift Core 的 API 名字与胶水一致** | Android 侧仍需人工核对（见 `Plugins/Android/RoUnityBridge.java` 顶部注释里引用的具体源文件位置）；**iOS 侧已机器化**：`scripts/check-c-abi.sh` 把 Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发 **四方对账** |
+| 9 | **`.mm` 与 `ro_core.h` 能被 Xcode 编译** | macOS + Xcode 出包；本机没有 Xcode |
 
 ### 已经跑过的检查
 
@@ -218,6 +223,9 @@ ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 cd core/bindings/unity
 python tools/check_unity_conformance.py --verbose   # 13 项检查，170 条断言
 python tools/selftest_conformance.py                # 13 个用例全部被抓住
+
+cd ../../..
+bash scripts/check-c-abi.sh                         # C ABI 四方对账（Swift ↔ 头 ↔ 头 ↔ .mm）
 ```
 
 ---

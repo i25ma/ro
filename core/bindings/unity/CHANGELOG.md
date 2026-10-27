@@ -7,6 +7,29 @@
 
 ---
 
+## [未发布]
+
+### 变更
+
+- **iOS 桥不再依赖 Swift 薄壳**：Swift Core 现在导出 **真正的 C ABI**
+  （`ro_core_*`，见 [`spec/c-abi.md`](../../../spec/c-abi.md)），
+  `RoUnityBridge.mm` 降级为 **纯转发层**（`ro_unity_*` → `ro_core_*`）。
+  - **删除** `Plugins/iOS/RoUnityBridgeSwift.swift`：
+    Unity **不保证** 编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件，
+    薄壳缺席时 `.mm` 照样能编译、但运行时才报「原生 Core 不可用」——
+    客户 **很难自查**。现在 **失败模式前移到链接期**（XCFramework 没链接 → 链接失败）。
+  - **新增** `Plugins/iOS/ro_core.h`：C ABI 声明
+    （与 `core/swift/include/ro_core.h` **逐字节相同**）。
+  - **C# 侧一行未改**：`ro_unity_*` 的符号名与签名保持不变。
+
+### 新增
+
+- **静态检查**（`tools/check_unity_conformance.py` 的 C3 项重写）：
+  iOS 插件目录里 **不得再有 `.swift`**、`.mm` **必须** 包含 `ro_core.h`。
+- **C ABI 四方对账**（`scripts/check-c-abi.sh`）：Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射。
+
+---
+
 ## [1.0.0] — 2026-10-26
 
 首个版本（主计划 **T3.1**：Unity Adapter —— `RuntimeInitializeOnLoadMethod` 挂载 + IL2CPP 桥）。

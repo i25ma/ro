@@ -14,6 +14,7 @@
 // | `RoDigest`      | **纯 Swift SHA-256**（零第三方依赖；plan.bin 校验 / event_id） | ❌ 纯计算，无副作用     |
 // | `RoTelemetry`   | 遥测子系统（telemetry-spec.md）：事件 / 会话 / 双时钟 / outbox | ✅ 允许                 |
 // | `RoCoreHost`    | 宿主执行层：plan.bin 解码、调度、线程、超时、熔断、预算        | ✅ 允许                 |
+// | `RoCoreC`       | **C ABI 壳**（c-abi.md）：`@_cdecl` 导出 `ro_core_*` 符号     | ✅ 允许（会话表要加锁） |
 // | `RoTrigger`     | 触发源：把平台的「时机信号」翻译成 Core 事件（T1.7）           | ✅ 允许                 |
 // | `RoLogin`       | 登录态来源抽象与协调器（T3.9）                                | ✅ 允许                 |
 // | `RoGovern`      | 崩溃熔断（T4.4）+ 远程降级与开关（T4.5）                       | ✅ 允许                 |
@@ -52,6 +53,13 @@ let package = Package(
         .library(name: "RoTelemetry", targets: ["RoTelemetry"]),
         // 宿主执行层：Unity / Cocos 的 iOS 壳层依赖它。
         .library(name: "RoCoreHost", targets: ["RoCoreHost"]),
+        // C ABI 壳（c-abi.md）：导出 `ro_core_*` C 符号。
+        //
+        // ⚠️ **为什么需要它**：Swift 的 `RoCore` 是纯 Swift 类型，没有 C / ObjC ABI，
+        // 而 **Unity 不保证** 编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件。
+        // 有了这个 product，Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h`
+        // + 预编译 XCFramework —— **一个 `.swift` 都不需要**。
+        .library(name: "RoCoreC", targets: ["RoCoreC"]),
         // 触发源（T1.7）。
         .library(name: "RoTrigger", targets: ["RoTrigger"]),
         // 登录态来源抽象（T3.9）。
@@ -78,6 +86,12 @@ let package = Package(
         .target(name: "RoDigest"),
         .target(name: "RoTelemetry", dependencies: ["RoCore", "RoDigest"]),
         .target(name: "RoCoreHost", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoDigest"]),
+        // C ABI 壳（c-abi.md）：`@_cdecl` 导出 `ro_core_*` 符号。
+        //
+        // ⚠️ 它 **不能** 进 `RoCore`：RoCore 的机械约束是零 I/O / 零线程 / 零时钟 /
+        // 零分配（CorePurityScanTests 逐符号扫描），而 C ABI 必须持有会话表
+        // （要分配、要加锁）。它是 **宿主层** 的壳。
+        .target(name: "RoCoreC", dependencies: ["RoCore", "RoCoreHost"]),
         // 触发源：需要 `RoOrchestrator`（编排器适配器），与 Kotlin 端同样依赖宿主层。
         .target(name: "RoTrigger", dependencies: ["RoCore", "RoCoreHost"]),
         // 登录态：条件超时计时用遥测子系统的双时钟。
@@ -93,6 +107,7 @@ let package = Package(
         .testTarget(name: "RoDigestTests", dependencies: ["RoDigest"]),
         .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry", "RoDigest"]),
         .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoDigest"]),
+        .testTarget(name: "RoCoreCTests", dependencies: ["RoCoreC", "RoCoreHost", "RoCore"]),
         .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoAdapter", "RoCoreHost", "RoTrigger"]),
         .testTarget(name: "RoLoginTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoLogin"]),
         .testTarget(name: "RoGovernTests", dependencies: ["RoCore", "RoTelemetry", "RoGovern"]),

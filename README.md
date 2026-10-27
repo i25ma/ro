@@ -34,6 +34,7 @@ orchestrator.yaml ──[ro-cli build]──▶ plan.bin（版本化 + hash 绑�
 |---|---|
 | [`orchestrator.schema.json`](spec/orchestrator.schema.json) | YAML 的合法形状与默认值（`consent.onTimeout` 默认 `deny`） |
 | [`core-abi.md`](spec/core-abi.md) | Core 的**唯一权威**：数据结构 · 调度算法（§5.1）· 宿主义务（§5.2） |
+| [`c-abi.md`](spec/c-abi.md) | Swift Core 对外的 **C ABI 契约**（`ro_core_*`）：符号清单 · 缓冲约定 · 线程安全 · 版本协商 |
 | [`gate-semantics.md`](spec/gate-semantics.md) | 同意门闩的**可执行行为规范**：超时 / 未知 / 拒绝 / 撤销 × 默认策略 × 降级动作 |
 | [`gate-whitelist.json`](spec/gate-whitelist.json) | 扫描器的**合规 init 形态白名单**（机器可读，`bypass-scan` 直接消费） |
 | [`plan-layout.md`](spec/plan-layout.md) · [`plan-format.md`](spec/plan-format.md) | `plan.bin` 的字节布局 · YAML→IR 映射 · 12 个错误码 |
