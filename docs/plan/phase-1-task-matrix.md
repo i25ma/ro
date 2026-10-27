@@ -58,7 +58,7 @@
 | T1.5 | 宿主执行层：读 `plan.bin` → 装配 → 转发事件 | M1 | T1.1 | `core/kotlin/.../host/{PlanLoader,PlanHeader,HostExecutor,RoOrchestrator}.kt`、`core/swift/Sources/RoCoreHost/`；ABI 不匹配 → **整份计划拒绝**（fail-safe 降级），Kotlin / Swift / Unity 三端一致 | **已实现** |
 | T1.6 | 宿主执行层：线程调度 + 主线程切换 + 超时中断 + 异常隔离 | M1 | T1.5 | `core/kotlin/.../host/{BudgetExecutor,HealthGuard}.kt`、`core/swift/Sources/RoCoreHost/{RoScheduler,BudgetExecutor,HealthGuard}.swift` | **已实现** |
 | T1.7 | 触发源：`firstFrame`（Choreographer / CADisplayLink）/ `consent` / `manual` / `idle` | M1 | T1.5 | Kotlin：`core/kotlin/.../trigger/`（`TriggerSource`/`TriggerSink` + 4 个来源 + `RoTriggers` 门面 + 平台钩子接口）；Swift：`core/swift/Sources/RoTrigger/`（**对等移植**，由 `check_platform_parity.py` 锁定） | **部分实现**（两端组件齐备；**「100 次启动的帧时间戳断言」需真机**；**Swift 代码本机未编译**） |
-| T1.8 | Telemetry 端上子系统（8 事件 / 双时钟 / 会话上下文 / 去重 / 分级队列 / outbox / 幂等键 / 传输层 + `variant_id`） | M1 | T1.6 | `spec/telemetry-spec.md`（`spec_version = 1.1`，31 字段闭集）+ Kotlin `core/kotlin/.../telemetry/` + Swift `core/swift/Sources/RoTelemetry/`；跨仓字段一致性由 `ro-cloud/services/collector/spec_consistency_test.go` 逐字比对 | **部分实现**（**归因误差 ≤±10ms 需与真机测量对比**） |
+| T1.8 | Telemetry 端上子系统（8 事件 / 双时钟 / 会话上下文 / 去重 / 分级队列 / outbox / 幂等键 / 传输层 + `variant_id`） | M1 | T1.6 | `spec/telemetry-spec.md`（`spec_version = 1.2`，31 字段闭集 + **§5.1 幂等键的规范编码**）+ Kotlin `core/kotlin/.../telemetry/` + Swift `core/swift/Sources/RoTelemetry/`；跨仓字段一致性由 `ro-cloud/crates/rocloud-collector/tests/spec_consistency_test.rs` 逐字比对；**`event_id` 的跨端一致性由 `ro/golden/telemetry/event_id_vectors.txt` 冻结向量钉住**（Kotlin / Swift / 服务端三端各自断言） | **部分实现**（**归因误差 ≤±10ms 需与真机测量对比**） |
 | T1.9 | 服务端 Collector：幂等去重 + 时序对齐 + `seq` 完整性校验 + 冲突提示 | M1 | T1.8 | **产物在私有仓** `ro-cloud/services/collector/`：重复 `event_id` 只落一条、跨 SDK 同 id 只标记不丢弃、`(session_id, seq)` 自然键兜底、闭集外字段丢弃并点名、整批校验、按 `variant_id` 切分三类编排指标 | **已实现** |
 | T1.10 | 性能与体积基线（AAR ≤120KB / 二进制 ≤150KB / 冷启动 ≤8ms p95 / 20 台设备） | M1 | T1.8 | `harness/`（测量内核与阈值就位） | **受阻（需真机或客户）** |
 
@@ -167,7 +167,7 @@
 | 适配器 SPI 只有一份定义 | `crates/ro-scan/tests/spi_uniqueness.rs` | `com.ro.adapter` 全仓唯一，且全部位于 `adapters/adapter-api/` |
 | 语料与清单一致 | `crates/ro-scan/tests/fixture_corpus.rs` | manifest 逐条断言，且**没有未登记的 fixture** |
 | 跨端 golden 一致 | `scripts/check-golden.sh` | Kotlin 与 Swift 输出逐字节相同（Swift 侧缺编译器时用 Python 镜像，并打印「镜像不证明 Swift 能编译」） |
-| Swift 模块依赖自洽 | `core/swift/tools/check_swift_imports.py` | 读 `Package.swift` 拿每个 target 的依赖表；`import` 了未声明的模块 → 失败（16 target / 59 文件） |
+| Swift 模块依赖自洽 | `core/swift/tools/check_swift_imports.py` | 读 `Package.swift` 拿每个 target 的依赖表；`import` 了未声明的模块 → 失败（18 target / 60 文件） |
 | Swift 分隔符配平 | `core/swift/tools/check_swift_braces.py` | 剥掉字符串与注释后括号是否配平（61 文件） |
 | 跨端组件对等 | `core/swift/tools/check_platform_parity.py` | Kotlin 组件层每有一个类型，Swift 就必须有一个（4 包 / 52 类型 / 52 已对应） |
 | **遥测线格式三方对账** | `scripts/lib/telemetry_wire.py`（由 `scripts/check-telemetry-wire.sh` 包装） | 规范 §3 字段字典 ↔ Kotlin `TelemetryPayload` 属性类型 ↔ Swift `payload.set` 实参形态，逐字段比对（31/31/31）；**未知实参形态一律判失败**，绝不静默放过 |

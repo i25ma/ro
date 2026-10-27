@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`Sources/RoCoreHost/Sha256.swift` 的 **Python 镜像**（验证用，不是发布产物）。
+"""`Sources/RoDigest/Sha256.swift` 的 **Python 镜像**（验证用，不是发布产物）。
 
 同 `core_mirror.py` 的理由：本机没有 Swift 工具链，SHA-256 无法本地执行，
 因此用 Python 复刻同一套算法，再和标准库 `hashlib` 对拍。
@@ -33,7 +33,7 @@ def rotr(value, amount):
 
 
 def sha256(message):
-    """Sha256.hash —— 与 Sources/RoCoreHost/Sha256.swift 同构。"""
+    """Sha256.hash —— 与 Sources/RoDigest/Sha256.swift 同构。"""
     h = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,

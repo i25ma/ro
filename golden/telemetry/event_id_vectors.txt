@@ -1,0 +1,34 @@
+# RO Telemetry · event_id 冻结向量
+#
+# 规范：spec/telemetry-spec.md §5.1（幂等键的规范编码）
+# 参考实现：scripts/lib/event_id.py（规范的可执行形态）
+# 断言方：Kotlin 端 EventId / Swift 端 RoEventId / 服务端兜底 compute_event_id
+#
+# 格式：<id> | <session_id> | <sdk_id> | <event_type> | <seq> | <expected>
+#   sdk_id    = -1 表示「本事件不属于任何 SDK」
+#   expected  = 32 个小写十六进制字符
+#
+# ⚠️ 本文件是**测试夹具**，不是协议产物：
+#   session_id 不得包含 '|' 或换行符（否则列会错位）。
+#   算法本身对任意 UTF-8 都成立 —— 这里的限制只是夹具格式的限制。
+#
+# ⚠️ 冻结向量**不得**为了让某个实现「通过」而手改 expected：
+#   改了它，三端断言同时变红 —— 这正是它存在的意义。
+
+v01 | s-1 | 0 | ro.sdk.init.end | 0 | 75daf1f26cc086a7b9a298d16f7204d1
+v02 | s-1 | 0 | ro.sdk.init.begin | 0 | fb2d40b8d366d32805e80c35042b98fb
+v03 | s-1 | 1 | ro.sdk.init.end | 0 | 897512c61ba271069787ee542c01ff6f
+v04 | s-1 | 0 | ro.sdk.init.end | 1 | e1e96c161e26a9facf5091cf8919c9d9
+v05 | s-2 | 0 | ro.sdk.init.end | 0 | f37244cda74e59a014cd9e27647cffc8
+v06 | s-1 | -1 | ro.session.start | 0 | a51a0ef3b9e8feb75f09352d63f8885d
+v07 | s-1 | -1 | ro.session.end | 7 | 22b945e7c54bedd52a48c95afd12bcaa
+v08 | s-1 | 0 | ro.consent.state | 3 | 59dfc9b4b84aad93f1dc506624cfc5a2
+v09 | s-1 | 0 | ro.budget.exceeded | 0 | d111dfc8de0f8e047e2783837d9efadb
+v10 | 中文会话-🎯 | 0 | ro.sdk.init.end | 0 | 5a2c68b97750e1eb7e188750f37a3672
+v11 | ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss | 0 | ro.sdk.init.end | 0 | 1b4874c96dfe4cd758a288c4fd02c70a
+v12 | s-1 | 31 | ro.sdk.init.end | 0 | 02f2475fb42608b05accf29a1fbacdf2
+v13 | s-1 | 0 | ro.sdk.init.end | 4294967295 | c2d6b4dfa446ec1c6ecee303fe2f86c0
+v14 | s-1 | -1 | ro.consent.state | 4294967295 | f7dfb530b6b0a5f2a96e7310d2590234
+v15 | a | 0 | ro.sdk.init.end | 0 | 10a0096cdee43ca275746a9c884e8de9
+v16 | ab | 0 | ro.sdk.init.end | 0 | 80851ba1bd13716a3ed4778ee34eb537
+v17 |  | 0 | ro.sdk.init.end | 0 | 66a59d03b2a39f96bc2e361c8cbee4a3

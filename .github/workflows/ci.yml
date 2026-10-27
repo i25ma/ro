@@ -94,6 +94,9 @@ jobs:
         if: steps.probe.outputs.present == 'true'
         working-directory: core/kotlin
         run: ./gradlew --no-daemon :ro-core:build :ro-core:test
+      - name: event_id 跨端一致性（冻结向量 ↔ Kotlin 实算）
+        if: steps.probe.outputs.present == 'true'
+        run: bash scripts/check-event-id.sh --only kotlin
       - name: 跳过说明
         if: steps.probe.outputs.present != 'true'
         run: |
@@ -126,6 +129,9 @@ jobs:
         if: steps.probe.outputs.present == 'true'
         working-directory: core/swift
         run: swift test
+      - name: event_id 跨端一致性（冻结向量 ↔ Swift 实算）
+        if: steps.probe.outputs.present == 'true'
+        run: bash scripts/check-event-id.sh --only swift
       - name: 跳过说明
         if: steps.probe.outputs.present != 'true'
         run: |
@@ -170,6 +176,8 @@ jobs:
         run: bash scripts/check-swift-static.sh
       - name: 遥测线格式三方对账（规范 ↔ Kotlin ↔ Swift）
         run: bash scripts/check-telemetry-wire.sh
+      - name: event_id 规范与冻结向量一致（规范 §5.1 ↔ 向量）
+        run: bash scripts/check-event-id.sh --only spec
 
   # ---------------------------------------------------------------------------
   # 5. 跨平台确定性：同一份 YAML → 三平台产出同一份 plan.bin

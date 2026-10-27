@@ -1,5 +1,5 @@
 import XCTest
-import RoCoreHost
+import RoDigest
 
 /// SHA-256 的标准测试向量（FIPS 180-4）。
 ///

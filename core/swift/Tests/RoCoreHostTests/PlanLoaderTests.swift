@@ -1,6 +1,7 @@
 import XCTest
 import RoCore
 import RoCoreHost
+import RoDigest
 
 /// `plan.bin` 的 **严格** 解码测试（`spec/plan-layout.md`）。
 final class PlanLoaderTests: XCTestCase {

@@ -25,18 +25,28 @@ core/swift/
 │   │   ├── RoAction.swift     #   ABI 类型
 │   │   └── RoCore.swift       #   ★ 唯一入口 onEvent + §5.1 算法本体
 │   ├── RoAdapter/             # 适配器协议（adapter-interface.md §3.2）+ 零反射注册表
+│   ├── RoDigest/              # ★ 纯 Swift SHA-256（唯一实现；plan.bin 校验 / 崩溃摘要 / event_id）
 │   ├── RoTelemetry/           # 遥测子系统：事件 / 会话 / 双时钟 / 幂等键 / outbox / 传输
 │   ├── RoCoreHost/            # 宿主执行层：plan.bin 解码 / 调度 / 线程 / 超时 / 熔断 / 预算
 │   ├── RoGoldenSupport/       # golden runner 的可复用部分（JSON 解析 + 向量模型 + 输出格式）
 │   └── RoGoldenRunner/        # golden runner 可执行文件
 ├── Tests/
 │   ├── RoCoreTests/           # 行为 + 纯净性扫描 + 冻结向量 + runner 格式
-│   ├── RoTelemetryTests/      # seq / 幂等 / 补报 / 丢弃策略 / off 模式 / variant_id / 字段闭集
-│   └── RoCoreHostTests/       # SHA-256 / plan.bin 解码 / 编排器 / 执行器
+│   ├── RoDigestTests/         # SHA-256 标准向量（FIPS 180-4）
+│   ├── RoTelemetryTests/      # seq / 幂等 / 补报 / 丢弃策略 / off 模式 / variant_id / 字段闭集 / **event_id 冻结向量**
+│   └── RoCoreHostTests/       # plan.bin 解码 / 编排器 / 执行器
 └── tools/
     ├── core_mirror.py         # Core 算法的 Python 镜像（本地无 Swift 工具链时的验证替身）
     └── sha256_mirror.py       # SHA-256 的 Python 镜像（与 hashlib 对拍）
 ```
+
+> ⚠️ **SHA-256 为什么单独成一个 target**：它有三个使用方（`RoCoreHost` 校验 `plan.bin` 静态段、
+> `RoGovern` 算崩溃堆栈摘要、`RoTelemetry` 算 `event_id`）。
+> 它**不能**进 `RoCore` —— `RoCore` 的机械约束是**零 I/O / 零线程 / 零时钟 / 零分配**
+> （`CorePurityScanTests` 逐符号扫描），而 SHA-256 必然要分配数组；
+> 它也**不能**进 `RoCoreHost` —— `RoCoreHost` 依赖 `RoTelemetry`，而 `RoTelemetry` 需要 SHA-256，
+> 那样会**成环**。所以它住在自己的 `RoDigest` target 里，三方都依赖它，
+> **全仓仍然只有这一份 SHA-256 实现**。
 
 ### 职责边界
 

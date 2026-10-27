@@ -22,6 +22,7 @@
 #   8. check-golden.sh                  跨端 golden 一致性  硬门禁（实现未齐备时 SKIP）
 #   9. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
 #  10. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
+#  11. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
 #
 # 退出码
 # ------
@@ -85,6 +86,7 @@ run_one "check-spec-consistency.sh" "规范一致性"
 run_one "check-swift-static.sh" "Swift 侧静态自洽"
 run_one "check-telemetry-wire.sh" "遥测线格式三方对账"
 run_one "check-golden.sh" "跨端 golden 一致性"
+run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "perf-gate.sh" "性能闸门"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then

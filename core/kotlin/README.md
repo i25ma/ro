@@ -78,7 +78,7 @@ Windows 下用 `gradlew.bat` 代替 `./gradlew`（参数完全一致）。
 - `roTest` 用 JavaExec 跑 `com.ro.testkit.RoTestMain`，断言失败 → 退出码非 0 → **Gradle 构建失败**。
 
 因此 `gradle test` / `gradle build` / `gradle check` 都会真正跑测试，CI 的门禁语义不变
-（CI 日志里会看到 `:roTest` 跑出 100 条 `[PASS]`，随后 `:test NO-SOURCE`）。
+（CI 日志里会看到 `:roTest` 跑出 104 条 `[PASS]`，随后 `:test NO-SOURCE`）。
 
 ### 2.4 依赖
 
@@ -155,7 +155,7 @@ ro/core/kotlin/
     │   └── json/                ← 极简 JSON
     └── test/kotlin/com/ro/
         ├── testkit/             ← 零依赖测试骨架（TestKit / SourceScan / RoTestMain）
-        └── test/                ← 9 组用例（100 条）
+        └── test/                ← 10 组用例（104 条）
 ```
 
 ---
@@ -308,7 +308,7 @@ RoCore.onEventInto(plan, event, nowMs, state, out: RoActionBuffer): Boolean
 
 ---
 
-## 9. 测试清单（100 条，全部通过）
+## 9. 测试清单（104 条，全部通过）
 
 | 组 | 条数 | 覆盖什么 |
 |---|---|---|
@@ -317,6 +317,7 @@ RoCore.onEventInto(plan, event, nowMs, state, out: RoActionBuffer): Boolean
 | `SourceScan` | 10 | 见 §5 的表格（含 **无 Android SDK 依赖**、**适配器 SPI 只有一份定义**） |
 | `HostLayer` | 19 | `plan.bin` 严格解码（合法 / hash 不匹配 / 版本不匹配 / 截断 / magic 错 / 长度不符 / entry_count 越界 / 动态段覆盖 / 越界 field_mask / 未知 sdk_id）；编排器（首帧、同意被拒、降级）；异常隔离与熔断；预算；adapter_not_found；零反射注册表；遥测关闭时 SDK 行为不变 |
 | `Telemetry` | 12 | seq 连续；重试幂等（10 次重试 = 1 个 event_id）；失败重试 event_id 不变；**outbox 补报（模拟进程被杀）原 session_id / 原 seq 无空洞**；先落盘→再发送→确认才清；**P0 永不丢**；丢弃顺序（先 P2 后 P1）；P1 批量（5 条 / 10 秒）；P0 立即、P2 会话末；**off 模式零副作用**；variant_id 存在 / 不存在 / 绝不缓存；event_id 确定性 |
+| `EventIdVectors` | 4 | **17 条冻结向量逐条复现**（遥测规范 §5.1）；向量文件格式合法（6 列 / 32 位小写 hex）；**编码自定界**（拼接歧义不撞）；`seq` 越出 uint32 必须显式失败 |
 | `TriggerSources` | 7 | firstFrame **帧回调前不触发**、**回调后只触发一次**、**记住帧时间戳**、**顺序断言**；idle **不占主线程**；manual；consent；端到端（firstFrame 驱动编排器，幂等） |
 | `LoginSources` | 7 | **3 种来源形态注入后调度行为完全一致**；登出后 `requires:[login]` 不被误触发；**改选热生效（无需重启）**；只认三值；条件超时 → `logged_out` + `login_pending` 上报；**负载里没有任何用户标识**；**API 不接受字符串参数** |
 | `Govern` | 12 | native 崩溃 → **下次启动禁用该 SDK**（游戏仍可玩）；**连续 3 次 → 永久熔断 + 告警**；`ro.sdk.circuit.open` 载荷；**stack_digest 只报摘要**（事件与落盘都不含原始堆栈）；java 故障域同路径；轮询间隔 **默认 60s / 上限 60s**；合法覆盖被接受并缓存；**离线回退缓存**；**改静态段 → 整份拒绝 + 告警**；`plan_id`/`static_hash` 不符 → 拒绝；**kill-switch 生效**；动态覆盖改 trigger/priority 且 **不改入参** |

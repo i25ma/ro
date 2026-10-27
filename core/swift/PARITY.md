@@ -189,7 +189,7 @@ SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core
 |---|---|---|
 | **算法正确性** | `tools/core_mirror.py` —— 把 `RoCore.swift` 的算法 **逐行** 复刻成 Python，跑 **全部 26 向量 / 64 用例** | ✅ **64/64 全部吻合**（`mirror agrees with all 64 cases`） |
 | **runner 输出格式** | 同一镜像按 runner 的格式函数生成 `.out`，逐行校验：无尾随空格、每行一个冒号、末尾保留换行符；前两行与契约 §4 的示例 **逐字节相同** | ✅ 通过（22 行空动作行 **均无** 尾随空格） |
-| **SHA-256** | `tools/sha256_mirror.py` —— 复刻 `Sha256.swift`，与标准库 `hashlib` 对拍（含 `""`/`"abc"`/56 字节/1000 字节/256 字节边界） | ✅ 8/8 一致 |
+| **SHA-256** | `tools/sha256_mirror.py` —— 复刻 `Sources/RoDigest/Sha256.swift`（**独立 `RoDigest` target**：RoCore 禁分配、RoCoreHost 依赖 RoTelemetry 会成环），与标准库 `hashlib` 对拍（含 `""`/`"abc"`/56 字节/1000 字节/256 字节边界） | ✅ 8/8 一致 |
 | **Core 纯净性** | `Tests/RoCoreTests/CorePurityScanTests.swift` —— 扫描 `Sources/RoCore/*.swift`（去注释/字符串后）禁止 I/O、线程、时钟、`UUID()`、`print`、强解包、任何 `import` | 🔶 **源码层已满足**（人工核对）；**测试需 CI 执行** |
 | **改动范围** | `git -C ro status --short` | ✅ 只出现 `ro/core/swift/**` |
 | **Swift 编译 / 单测** | — | ❌ **本机无工具链，从未执行** |

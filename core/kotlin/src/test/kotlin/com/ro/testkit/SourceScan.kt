@@ -64,4 +64,20 @@ object SourceScan {
                 "找不到 golden/core/vectors.json，试过：" + candidates.joinToString { it.path },
             )
     }
+
+    /** `golden/telemetry/event_id_vectors.txt` 的位置（遥测规范 §5.1 的冻结向量）。 */
+    fun eventIdVectorsFile(): File {
+        val moduleRoot = moduleRoot()
+        val candidates = listOf(
+            File(moduleRoot, "../../golden/telemetry/event_id_vectors.txt"),
+            File(moduleRoot, "../golden/telemetry/event_id_vectors.txt"),
+            File(moduleRoot, "golden/telemetry/event_id_vectors.txt"),
+            File("golden/telemetry/event_id_vectors.txt"),
+            File("../golden/telemetry/event_id_vectors.txt"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: throw TestFailure(
+                "找不到 golden/telemetry/event_id_vectors.txt，试过：" + candidates.joinToString { it.path },
+            )
+    }
 }

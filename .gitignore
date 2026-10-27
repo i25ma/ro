@@ -20,6 +20,10 @@ DerivedData/
 node_modules/
 *.tsbuildinfo
 
+# Python（门禁脚本与镜像工具的字节码缓存）
+__pycache__/
+*.py[cod]
+
 # 产物
 *.bin
 plan.bin

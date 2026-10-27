@@ -11,6 +11,7 @@
 // |-----------------|-------------------------------------------------------------|------------------------|
 // | `RoCore`        | **纯函数调度器**（core-abi.md §3 / §5.1）                     | ❌ 全部禁止             |
 // | `RoAdapter`     | 适配器协议（adapter-interface.md §3.2）+ 零反射注册表          | ❌ 协议本身是纯声明     |
+// | `RoDigest`      | **纯 Swift SHA-256**（零第三方依赖；plan.bin 校验 / event_id） | ❌ 纯计算，无副作用     |
 // | `RoTelemetry`   | 遥测子系统（telemetry-spec.md）：事件 / 会话 / 双时钟 / outbox | ✅ 允许                 |
 // | `RoCoreHost`    | 宿主执行层：plan.bin 解码、调度、线程、超时、熔断、预算        | ✅ 允许                 |
 // | `RoTrigger`     | 触发源：把平台的「时机信号」翻译成 Core 事件（T1.7）           | ✅ 允许                 |
@@ -69,22 +70,29 @@ let package = Package(
     targets: [
         .target(name: "RoCore"),
         .target(name: "RoAdapter"),
-        .target(name: "RoTelemetry", dependencies: ["RoCore"]),
-        .target(name: "RoCoreHost", dependencies: ["RoCore", "RoAdapter", "RoTelemetry"]),
+        // SHA-256 的**唯一**实现。三个使用方（RoCoreHost / RoGovern / RoTelemetry）
+        // 都依赖它 —— 口径不一致比重复代码更危险，同一件事只写一次。
+        //
+        // ⚠️ 它**不能**进 `RoCore`：RoCore 的机械约束是零 I/O / 零线程 / 零时钟 /
+        // 零分配（CorePurityScanTests 逐符号扫描），而 SHA-256 必然要分配数组。
+        .target(name: "RoDigest"),
+        .target(name: "RoTelemetry", dependencies: ["RoCore", "RoDigest"]),
+        .target(name: "RoCoreHost", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoDigest"]),
         // 触发源：需要 `RoOrchestrator`（编排器适配器），与 Kotlin 端同样依赖宿主层。
         .target(name: "RoTrigger", dependencies: ["RoCore", "RoCoreHost"]),
         // 登录态：条件超时计时用遥测子系统的双时钟。
         .target(name: "RoLogin", dependencies: ["RoCore", "RoTelemetry"]),
-        // 熔断 / 远程策略：SHA-256 复用宿主层的纯 Swift 实现，
+        // 熔断 / 远程策略：SHA-256 复用 `RoDigest` 的纯 Swift 实现，
         // JSON 解析复用包内的最小解析器（`RoGoldenSupport`）。
-        .target(name: "RoGovern", dependencies: ["RoCore", "RoTelemetry", "RoCoreHost", "RoGoldenSupport"]),
+        .target(name: "RoGovern", dependencies: ["RoCore", "RoTelemetry", "RoCoreHost", "RoGoldenSupport", "RoDigest"]),
         // 内容通道：过期判断用遥测子系统的双时钟。
         .target(name: "RoContent", dependencies: ["RoTelemetry"]),
         .target(name: "RoGoldenSupport", dependencies: ["RoCore"]),
         .executableTarget(name: "RoGoldenRunner", dependencies: ["RoCore", "RoGoldenSupport"]),
         .testTarget(name: "RoCoreTests", dependencies: ["RoCore", "RoGoldenSupport"]),
-        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry"]),
-        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost"]),
+        .testTarget(name: "RoDigestTests", dependencies: ["RoDigest"]),
+        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry", "RoDigest"]),
+        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoDigest"]),
         .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoAdapter", "RoCoreHost", "RoTrigger"]),
         .testTarget(name: "RoLoginTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoLogin"]),
         .testTarget(name: "RoGovernTests", dependencies: ["RoCore", "RoTelemetry", "RoGovern"]),

@@ -80,6 +80,13 @@ tasks.register<JavaExec>("goldenRun") {
     mainClass.set("com.ro.golden.GoldenRunnerKt")
 }
 
+tasks.register<JavaExec>("eventIdRun") {
+    group = "verification"
+    description = "event_id runner：读入冻结向量，跑自己的 EventId，输出规范化结果（遥测规范 §5.1）"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.ro.golden.EventIdRunnerKt")
+}
+
 tasks.named("check") {
     dependsOn("roTest")
 }

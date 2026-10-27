@@ -1,5 +1,6 @@
 import Foundation
 import RoCoreHost
+import RoDigest
 
 /// **堆栈摘要**（sha256 → 十六进制，截断到 64 个字符）。
 ///
@@ -14,7 +15,7 @@ public enum RoStackDigest {
 
     /// 计算摘要；`rawStack` 为空时返回 `nil`。
     ///
-    /// > SHA-256 复用宿主层的 **纯 Swift** 实现（`RoCoreHost/Sha256.swift`）——
+    /// > SHA-256 复用 `RoDigest` 的 **纯 Swift** 实现（`RoDigest/Sha256.swift`）——
     /// > 本仓要求 **零第三方依赖**，不能用 CryptoKit / swift-crypto。
     public static func of(_ rawStack: String?) -> String? {
         guard let rawStack = rawStack, !rawStack.isEmpty else { return nil }

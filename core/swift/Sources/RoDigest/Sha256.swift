@@ -4,8 +4,22 @@
 /// 而本仓要求 **SwiftPM 离线可解析**——不能依赖 CryptoKit（仅 Apple 平台），
 /// 也不能依赖 swift-crypto（第三方）。
 ///
-/// 参考：FIPS 180-4。测试向量见 `Tests/RoCoreHostTests/Sha256Tests.swift`
-/// （`""` / `"abc"` / 跨块长度的标准向量）。
+/// 参考：FIPS 180-4。测试向量见 `Tests/RoDigestTests/Sha256Tests.swift`
+///（`""` / `"abc"` / 跨块长度的标准向量）。
+///
+/// ## 为什么单独成一个 target
+///
+/// SHA-256 有 **三个**使用方：`RoCoreHost`（plan.bin 静态段校验）、
+/// `RoGovern`（崩溃堆栈摘要）、`RoTelemetry`（`event_id`，遥测规范 §5.1）。
+///
+/// 它**不能**放进 `RoCore`：`RoCore` 的机械约束是 **零 I/O / 零线程 / 零时钟 / 零分配**
+/// （`Tests/RoCoreTests/CorePurityScanTests.swift` 逐符号扫描），
+/// 而 SHA-256 必然要分配数组。放进 `RoCoreHost` 也不行：
+/// `RoCoreHost` 依赖 `RoTelemetry`，而 `RoTelemetry` 需要 SHA-256 —— 那样会成环。
+///
+/// 所以它住在自己的 `RoDigest` target 里：三个使用方都依赖它，
+/// **全仓仍然只有这一份 SHA-256 实现**。
+/// 口径不一致比重复代码更危险 —— 同一件事只写一次。
 public enum Sha256 {
 
     private static let k: [UInt32] = [
