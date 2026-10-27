@@ -292,11 +292,13 @@ def build_sbom(args: argparse.Namespace) -> dict:
 
     # 本地 crate（工作区成员 + 显式指定的跨仓 crate）→ 清单路径。
     local_manifests: dict[str, str] = workspace_member_manifests(args.workspace_root)
+    pinned_root = os.path.abspath(args.pinned_root) if args.pinned_root else os.getcwd()
     for spec in args.pinned_manifest or []:
         if "=" not in spec:
             raise SbomError(f"--pinned-manifest 需要 name=path 形态，收到 {spec!r}")
         name, rel = spec.split("=", 1)
-        path = os.path.abspath(rel)
+        # 路径按 pinned_root 解析（不是 cwd）—— 跨仓引用时这两者不是同一个目录。
+        path = os.path.abspath(os.path.join(pinned_root, rel))
         # 既接受**清单文件**，也接受**crate 目录**。
         # 接受目录是必须的：跨仓引用的写法天然是 `../ro/crates/ro-plan-format`，
         # 而把目录当成清单文件用会让许可证静默退化成 NOASSERTION
@@ -508,7 +510,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--pinned-manifest",
         action="append",
-        help="跨仓 crate：name=清单路径（可重复）",
+        help="跨仓 crate：name=清单路径（可重复）。路径按 --pinned-root 解析",
+    )
+    parser.add_argument(
+        "--pinned-root",
+        default="",
+        help=(
+            "跨仓 crate 路径的基准目录（默认：当前目录）。"
+            "**必须显式指定**，否则同一个 `path` 字段会按 cwd 解析 —— "
+            "闭源仓的 cwd 与公开仓的根不是同一个目录，"
+            "解析错了会让许可证静默退化成 NOASSERTION。"
+        ),
     )
     parser.add_argument("--pinned-repo", default="", help="被 pin 的公开仓名")
     parser.add_argument("--pinned-commit", default="", help="被 pin 的 commit")
