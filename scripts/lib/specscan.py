@@ -511,6 +511,124 @@ def cmd_judgement(args) -> int:
 
 
 # ---------------------------------------------------------------------------
+# ④ thresholds（熔断阈值：规范 ↔ Kotlin ↔ Swift）
+# ---------------------------------------------------------------------------
+#
+# 为什么需要它
+# ------------
+# `core-abi.md` §5.6 把两个熔断阈值 **写死**（T-1 连续失败 = 3、T-2 永久熔断 = 3）。
+# 规范写了数字、两端实现各写一个常量 —— **三处各写各的**，
+# 而「都是 3」这件事**没有任何检查**保证过。
+#
+# 这类缺陷的形状与 `event_id` 那次一模一样：**每份实现各自自洽**，
+# 只有把规范与两端放在一起才暴露。阈值漂移的后果是
+# 「规范说 3 次熔断，端上 2 次就熔断」——客户按规范验证必然失败。
+#
+# 判定：规范 §5.6 的 T-1 / T-2 数值，必须与
+#   Kotlin `HealthGuard.DEFAULT_FAILURE_THRESHOLD` / `CrashCircuitBreaker.DEFAULT_PERMANENT_THRESHOLD`
+#   Swift   `HealthGuard.defaultFailureThreshold`   / `CrashCircuitBreaker.defaultPermanentThreshold`
+# **四处全等**。
+
+THRESHOLD_SPEC_ROW_RE = re.compile(r"^\|\s*(T-\d)\s*\|")
+
+KOTLIN_CONST_RE = re.compile(r"const\s+val\s+([A-Z0-9_]+)\s*=\s*(\d+)")
+SWIFT_LET_RE = re.compile(r"(?:static\s+)?let\s+([a-zA-Z0-9_]+)\s*(?::[^=]+)?=\s*(\d+)")
+
+
+def _read(path: str):
+    return read_text(path)
+
+
+def _spec_threshold_table(path: str):
+    """解析 `core-abi.md` §5.6 的阈值表 → {T-1: 值, T-2: 值}。
+
+    行的第一列是 `T-1` / `T-2`，阈值写在**第二列**里，形如
+    `**连续失败阈值 = 3**` —— 取其中的数字。
+    """
+    text = _read(path)
+    if text is None:
+        return None
+    out = {}
+    for line in text.splitlines():
+        m = THRESHOLD_SPEC_ROW_RE.match(line.strip())
+        if not m:
+            continue
+        cells = [c.strip() for c in line.strip().split("|")[1:-1]]
+        if len(cells) < 2:
+            continue
+        num = re.search(r"(\d+)", cells[1])
+        if num:
+            out[m.group(1)] = int(num.group(1))
+    return out
+
+
+def _kotlin_const(path: str, name: str):
+    text = _read(path)
+    if text is None:
+        return None
+    for m in KOTLIN_CONST_RE.finditer(text):
+        if m.group(1) == name:
+            return int(m.group(2))
+    return None
+
+
+def _swift_let(path: str, name: str):
+    text = _read(path)
+    if text is None:
+        return None
+    for m in SWIFT_LET_RE.finditer(text):
+        if m.group(1) == name:
+            return int(m.group(2))
+    return None
+
+
+def cmd_thresholds(args) -> int:
+    hits = 0
+    root = args.root
+
+    abi_path = os.path.join(root, "spec", "core-abi.md")
+    spec = _spec_threshold_table(abi_path)
+    if not spec:
+        print("HIT\tcore-abi.md\t-\tmissing-thresholds\t§5.6 的 T-1 / T-2 阈值表解析不到")
+        return 1
+
+    sources = [
+        ("T-1", "Kotlin HealthGuard", "DEFAULT_FAILURE_THRESHOLD",
+         _kotlin_const(os.path.join(
+             root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core",
+             "host", "HealthGuard.kt"), "DEFAULT_FAILURE_THRESHOLD")),
+        ("T-1", "Swift HealthGuard", "defaultFailureThreshold",
+         _swift_let(os.path.join(
+             root, "core", "swift", "Sources", "RoCoreHost", "HealthGuard.swift"),
+             "defaultFailureThreshold")),
+        ("T-2", "Kotlin CrashCircuitBreaker", "DEFAULT_PERMANENT_THRESHOLD",
+         _kotlin_const(os.path.join(
+             root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core",
+             "govern", "CrashCircuitBreaker.kt"), "DEFAULT_PERMANENT_THRESHOLD")),
+        ("T-2", "Swift CrashCircuitBreaker", "defaultPermanentThreshold",
+         _swift_let(os.path.join(
+             root, "core", "swift", "Sources", "RoGovern", "CrashCircuitBreaker.swift"),
+             "defaultPermanentThreshold")),
+    ]
+
+    for key, label, const, value in sources:
+        want = spec.get(key)
+        if value is None:
+            print("HIT\t%s\t%s\tmissing\t%s 里找不到 %s" % (label, key, const))
+            hits += 1
+        elif value != want:
+            print("HIT\t%s\t%s\tmismatch\t%s = %d，规范 §5.6 要求 %d"
+                  % (label, key, const, value, want))
+            hits += 1
+        else:
+            print("PASS\t%s\t%s\tmatch\t%s = %d" % (label, key, const, value))
+
+    print("SCAN\tspec=%s\thits=%d"
+          % (",".join("%s=%d" % kv for kv in sorted(spec.items())), hits))
+    return 1 if hits else 0
+
+
+# ---------------------------------------------------------------------------
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="RO 规范一致性 / 硬编码判断扫描")
@@ -539,6 +657,10 @@ def main(argv=None) -> int:
     p.add_argument("--file", required=True)
     p.add_argument("--sdk-enum", default="")
     p.set_defaults(func=cmd_judgement)
+
+    p = sub.add_parser("thresholds")
+    p.add_argument("--root", required=True)
+    p.set_defaults(func=cmd_thresholds)
 
     args = parser.parse_args(argv)
     try:

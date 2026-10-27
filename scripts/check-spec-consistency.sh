@@ -30,6 +30,8 @@
 #   S-5 golden/core/vectors.json：entry_count == entries.length；
 #       每个 entry 的 sdk_id 存在于枚举表；deps_mask 的每个置位 bit 指向存在的 sdk_id；
 #       trigger ∈ [0,3]、action ∈ [0,3]、reason ∈ [0,11]、event ∈ [0,4]
+#   S-6 熔断阈值：spec/core-abi.md §5.6 的 T-1 / T-2 数值
+#       == Kotlin / Swift 两端实现里的常量（**四处全等**）
 #
 # 失败方式
 # --------
@@ -92,6 +94,26 @@ else
   else
     ro_pass "S-5 通过：golden/core/vectors.json 自洽"
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# S-6：熔断阈值（规范 §5.6 ↔ Kotlin ↔ Swift）
+# ---------------------------------------------------------------------------
+# 为什么需要它：规范把两个阈值写死成 3，两端实现各写一个常量——
+# **三处各写各的**，而「都是 3」这件事此前没有任何检查保证。
+# 阈值漂移的后果是「规范说 3 次熔断，端上 2 次就熔断」，客户按规范验证必然失败。
+TMP_THRESH="$(mktemp)"
+trap 'rm -f "$TMP_ENUMS" "$TMP_VEC" "$TMP_THRESH"' EXIT
+set +e
+"$PY" "$RO_LIB_DIR/specscan.py" thresholds --root "$ROOT" >"$TMP_THRESH" 2>&1
+THRESH_RC=$?
+set -e
+cat "$TMP_THRESH"
+if [ "$THRESH_RC" -ne 0 ]; then
+  ro_fail "S-6 失败：熔断阈值与规范 §5.6 不一致"
+  FAILED=1
+else
+  ro_pass "S-6 通过：熔断阈值（规范 §5.6 ↔ Kotlin ↔ Swift）一致"
 fi
 
 if [ "$FAILED" -ne 0 ]; then

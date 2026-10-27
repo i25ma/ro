@@ -19,6 +19,17 @@
 # 服务端那一侧（Go）由私有仓的 `spec_consistency_test.go` 对同一份公开规范校验，
 # 于是形成完整链条：**规范 ↔ Kotlin ↔ 规范 ↔ Go** 与 **规范 ↔ Swift**。
 #
+# 本脚本做 **两轮**对账：
+#
+#   ① `wire`    —— **字段字典**（§3）的逐字段类型对账；
+#   ② `catalog` —— **事件目录**（§2，8 个封闭事件）、**severity**、
+#                  **传输分级**（§6.1 的 P0/P1/P2）、**reason 枚举**（§2.2）、
+#                  以及 reason 的 **数值 ↔ 名称恒等映射**（core-abi §4.3）的对账。
+#
+# ② 存在的理由：事件目录是 **封闭集合**，而服务端只认规范里的 8 个。
+# 端上多一个 `ro.login.state`，服务端会 **整条拒收**，客户端 **看不到错误**，
+# 而此前 **没有任何门禁** 会发现这件事（字段字典没变，字段类型对账照样全绿）。
+#
 # 本脚本只做编排，判定逻辑在 `scripts/lib/telemetry_wire.py`。
 #
 # 用法
@@ -66,16 +77,29 @@ fi
 
 PY="$(ro_need_python)"
 
-printf '\n--- 遥测线格式三方对账 ---\n'
-set +e
-"$PY" "$CHECKER" wire --root "$ROOT"
-RC=$?
-set -e
+FAILED=0
 
-if [ "$RC" -ne 0 ]; then
-  ro_fail "遥测线格式三方对账不一致（规范 ↔ Kotlin ↔ Swift）"
+run_round() {
+  local sub="$1"
+  local title="$2"
+  printf '\n--- %s ---\n' "$title"
+  local rc
+  set +e
+  "$PY" "$CHECKER" "$sub" --root "$ROOT"
+  rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
+    ro_fail "$title 不一致"
+    FAILED=1
+  else
+    ro_pass "$title 通过"
+  fi
+}
+
+run_round "wire" "遥测线格式三方对账（字段字典）"
+run_round "catalog" "遥测闭集三方对账（事件目录 / severity / 传输分级 / reason）"
+
+if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi
-
-ro_pass "遥测线格式三方对账通过（规范 ↔ Kotlin ↔ Swift）"
 exit 0
