@@ -100,7 +100,7 @@
 | T4.1 | 运行时预算执行器：init 累计预算 + 单项超时 + 预算耗尽降级 | M4 | T1.5 | `core/kotlin/.../host/BudgetExecutor.kt`、`core/swift/Sources/RoCoreHost/BudgetExecutor.swift` | **已实现** |
 | T4.2 | CI 性能闸门：`ro-cli perf-gate` 子命令 + 阈值判定 + CI 门禁（冷启动 / 包体 / 内存） | M4 | T0.4,T0.5 | `crates/ro-cli/src/cmd_perf.rs`、`scripts/perf-gate.sh`、`harness/PERF-REPORT-SCHEMA.md`、`harness/{android,ios}/thresholds.yaml`；失败余量 + 绝对阈值 + 方差判定 | **部分实现**（**需真机产出的 `perf-report.json` 才能真正触发判定**） |
 | T4.3 | Health Guard：Java/OC 异常隔离 + 单 SDK 熔断 + 降级动作 | M4 | T1.3 | `core/kotlin/.../host/HealthGuard.kt`、`core/swift/Sources/RoCoreHost/HealthGuard.swift` | **已实现** |
-| T4.4 | Native crash 熔断：检测 + 上报 + 下次启动禁用该 SDK | M4 | T4.3 | Kotlin：`core/kotlin/.../govern/`（`CrashSignal` / `CrashStateStore` / `CrashCircuitBreaker` / `RoStackDigest` / `RoAlertSink`）+ `host/SdkDisableGate.kt`；Swift：`core/swift/Sources/RoGovern/`（**对等移植**） | **部分实现**（**native 信号处理器需 NDK / `libunwind`**——状态机、持久化、跨启动禁用、永久熔断、摘要与告警均已就位） |
+| T4.4 | Native crash 熔断：检测 + 上报 + 下次启动禁用该 SDK | M4 | T4.3 | Kotlin：`core/kotlin/.../govern/`（`CrashSignal` / `CrashStateStore` / `CrashCircuitBreaker` / `RoStackDigest` / `RoAlertSink`）+ `host/SdkDisableGate.kt`；Swift：`core/swift/Sources/RoGovern/`（**对等移植**）；**native**：`core/android-native/`（POSIX 信号处理器 · 崩溃现场文件 · JNI 桥） | **部分实现**（native 信号处理器 **源码已交付**：`core/android-native/` + 合同 `spec/crash-handler.md`；纯 C 核心单测 45 条本机全绿、JNI 与 Java 编译通过；**未闭合**：Android NDK 构建（本机与 CI 均无 NDK）+ 真机验证） |
 | T4.5 | 远程降级与开关（云端下发 kill-switch，≤60s 生效） | M4 | T1.5 | 端上：Kotlin `core/kotlin/.../govern/RemotePolicy*.kt` + `SdkDisableRegistry.kt`；Swift `core/swift/Sources/RoGovern/`（**对等移植**）；下发服务：**私有仓** `ro-cloud/services/dispatch/`（静态段不可变守卫 + 动态段 4 旋钮白名单 + 越权 409 + 审计 + 60s 轮询契约 + 离线兜底） | **部分实现**（**「≤60s 实际生效」需真机**） |
 
 ---

@@ -182,6 +182,42 @@ jobs:
         run: bash scripts/check-event-id.sh --only spec
 
   # ---------------------------------------------------------------------------
+  # 4b. native 崩溃库（主计划 T4.4）
+  #
+  #     这个 job 闭合的是 **别处闭不了** 的那几环：
+  #     · POSIX 信号处理器 + dl_iterate_phdr 模块枚举 —— **只有 POSIX 编译器**能编译；
+  #       开发机（Windows）没有 gcc/clang，只能靠这里。
+  #     · 信号处理器的 **集成测试**（fork → 子进程 SIGSEGV → 现场落盘 →
+  #       恢复默认处理并 re-raise）—— 需要能真的触发信号。
+  #     · JNI 桥（用 JDK 的 jni.h 编译）与 Java 门面（javac --release 8）。
+  #
+  #     ⚠️ **这里闭合不了的两环**（别把它们记在 CI 头上）：
+  #     · **Android NDK 构建**（CMakeLists.txt）—— 本 job 没有 NDK，
+  #       只能由客户侧的 Android 构建验证；
+  #     · **真机崩溃捕获的正确性** —— 没有任何 CI 能替代真机。
+  # ---------------------------------------------------------------------------
+  native-crash:
+    name: native 崩溃库 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: native 崩溃库门禁（静态对账 + C 单测 + POSIX 信号处理器集成测试 + JNI/Java 编译）
+        run: bash scripts/check-crash-native.sh
+
+  # ---------------------------------------------------------------------------
   # 5. 跨平台确定性：同一份 YAML → 三平台产出同一份 plan.bin
   # ---------------------------------------------------------------------------
   determinism-build:

@@ -24,6 +24,7 @@
 #  10. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
 #  11. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
 #  12. check-c-abi.sh                   C ABI 四方对账      硬门禁（Swift ↔ C 头 ↔ Unity 头 ↔ .mm）
+#  13. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
 #
 # 退出码
 # ------
@@ -89,6 +90,7 @@ run_one "check-telemetry-wire.sh" "遥测线格式三方对账"
 run_one "check-golden.sh" "跨端 golden 一致性"
 run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "check-c-abi.sh" "C ABI 四方对账"
+run_one "check-crash-native.sh" "native 崩溃库对账"
 run_one "perf-gate.sh" "性能闸门"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
