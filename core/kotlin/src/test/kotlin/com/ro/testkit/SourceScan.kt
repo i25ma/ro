@@ -80,4 +80,20 @@ object SourceScan {
                 "找不到 golden/telemetry/event_id_vectors.txt，试过：" + candidates.joinToString { it.path },
             )
     }
+
+    /** `golden/crash/digest_vectors.txt` 的位置（遥测规范 §3.1 的摘要冻结向量）。 */
+    fun crashDigestVectorsFile(): File {
+        val moduleRoot = moduleRoot()
+        val candidates = listOf(
+            File(moduleRoot, "../../golden/crash/digest_vectors.txt"),
+            File(moduleRoot, "../golden/crash/digest_vectors.txt"),
+            File(moduleRoot, "golden/crash/digest_vectors.txt"),
+            File("golden/crash/digest_vectors.txt"),
+            File("../golden/crash/digest_vectors.txt"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: throw TestFailure(
+                "找不到 golden/crash/digest_vectors.txt，试过：" + candidates.joinToString { it.path },
+            )
+    }
 }
