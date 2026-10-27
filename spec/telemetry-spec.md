@@ -1,13 +1,24 @@
-# RO Telemetry Spec v1.2（`spec_version = 1.2`）
+# RO Telemetry Spec v1.3（`spec_version = 1.3`）
 
 > **本文件是 RO 端上遥测的公开合同附件。** 客户按它可验证「你们的 SDK 报了什么、没报什么」——
 > 直接支撑 ADR-006 的「可证明的边界」。
 >
-> 规范级别：v1（随端上 SDK 版本发布）。事件目录的变更必须走 [§7 兼容性](#7-兼容性)。
+> 规范级别：v1（随端上 SDK 版本发布）。事件目录的变更必须走 [§9 兼容性](#9-兼容性)。
 >
 > **本规范只描述"报什么"（事件与字段），不描述"怎么报"（传输细节）**——传输见 [§6](#6-传输与可靠性)，
 > 但只描述行为契约，不绑定具体 HTTP 客户端实现。
 
+> **v1.3 变更**：把两处**此前未定义**的语义写死，**事件目录与字段字典一字未改**
+> （仍是 8 个事件 / 31 个字段）：
+> - §2.2.1 **reason 的终局性** —— `login_pending` 是闭集里**唯一**一个**非终局**的 reason；
+>   它表示「宿主停止等待登录态」的诊断信号，**不**表示「该 SDK 被决定不初始化」。
+> - §2.3 **登录态的可观测性边界** —— 登录态**不**作为独立遥测事件，
+>   登录维度唯一的可观测点是 `ro.sdk.init.skipped(reason = login_pending)`。
+>
+> **为什么升版本而字段集合没变**：这两条都是**合同条款**，不是实现细节 ——
+> 客户按本规范验证「你们报了什么」，条款此前欠定就会让验证无据。
+> 语义被**明确**（而不是被**修改**）属于 §9 允许的 minor 变更。
+>
 > **v1.2 变更**：§5 新增 **§5.1 幂等键的规范编码** —— 把 `event_id` 的**字节编码**、
 > **哈希算法**、**截断长度**、**输出格式**写死，并给出**冻结向量**。
 > v1.1 只规定了输入**顺序**，**没规定字节编码**，导致三份实现各写各的（见 §5.1 的告警框）。
@@ -45,14 +56,14 @@
 ## 2. 事件目录（封闭集合，8 个）
 
 > **封闭集合** = 除下表 8 个之外，RO 不得产生任何 `ro.*` 事件。
-> 新增事件类型必须升规范版本号（见 [§7](#7-兼容性)）。
+> 新增事件类型必须升规范版本号（见 [§9](#9-兼容性)）。
 
 | event_type | severity | 触发时机 | 必填字段 | 可选字段 |
 |---|---|---|---|---|
 | `ro.session.start` | info | 会话上下文建立后 | `session_id`, `seq`, `t_mono`, `t_wall`, `platform`, `app_version` | `cold_start`, `device_class`, `variant_id` |
 | `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id` |
 | `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id` |
-| `ro.sdk.init.skipped` | warn | 决定不初始化 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id` |
+| `ro.sdk.init.skipped` | warn | 决定不初始化（**`login_pending` 除外** —— 它是**非终局**的诊断事件，见 §2.2.1） | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id` |
 | `ro.sdk.circuit.open` | error | 熔断打开 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `consecutive_failures`, `fault_domain` | `stack_digest` |
 | `ro.consent.state` | info | 同意状态变更 | `session_id`, `seq`, `t_mono`, `t_wall`, `state`, `source` | `reason` |
 | `ro.budget.exceeded` | warn | 预算超限 | `session_id`, `seq`, `t_mono`, `t_wall`, `budget_kind`, `actual`, `limit` | `sdk_id` |
@@ -76,6 +87,69 @@
 
 > **`reason` 与 Core ABI 的 reason 码一一对应**——见 [`core-abi.md`](core-abi.md) §4.3。
 > Core 产出的 reason 数值直接映射为本节的小写枚举名，映射表是**恒等映射**（数值 1 ↔ `consent_denied`，……，数值 7 ↔ `depend_blocked`）。
+
+#### 2.2.1 reason 的终局性（v1.3 新增 · **必读**）
+
+`ro.sdk.init.skipped` 这个**事件名**自带一个隐含承诺：「这个 SDK 被**决定不初始化**」。
+但 `reason` 闭集里**有一个取值不承载这个承诺** —— 它是**非终局**的。
+
+| reason | 终局性 | 含义 | 同一会话内该 SDK 之后还可能 init 吗 |
+|---|---|---|---|
+| `consent_denied` | **终局** | 用户明确拒绝同意 | 否（除非同意回升，见 `gate-semantics.md` §6.2） |
+| `consent_unknown` | **终局** | 同意状态未知或超时（安全默认按拒绝处理） | 否（除非同意回升） |
+| `budget` | **终局** | 预算耗尽 | 否 |
+| `circuit_open` | **终局** | 该 SDK 已被熔断 | 否 |
+| `disabled` | **终局** | 该 SDK 被配置关掉（`enabled: false`） | 否 |
+| `depend_blocked` | **终局** | 被依赖方被跳过 → 连带跳过 | 否（除非同意回升） |
+| **`login_pending`** | **非终局** | 宿主**停止等待登录态**时的诊断信号 | **是** |
+
+> **`login_pending` 为什么是非终局的**：Core 对「等登录」只保持 **pending**、**不产出任何动作**
+> （[`core-abi.md`](core-abi.md) §5.1 第 c 步 / §5.3）——登出 ≠ 永久拒绝，用户可能稍后再登录。
+> 因此这条 `skipped` **不是**「这个 SDK 被决定不初始化」的结论，而是
+> 「**宿主等不到登录、停止等待了**」的**诊断事件**。
+>
+> **可观测后果**：同一 `session_id` 内，同一个 SDK 在一条
+> `ro.sdk.init.skipped(reason = login_pending)` **之后仍可能出现**
+> `ro.sdk.init.begin` / `ro.sdk.init.end`。
+> 这与 [`gate-semantics.md`](gate-semantics.md) §6.5「跳过事件可以重复出现」是**同一条规则的两个面**：
+> 遥测的去重规则（§5 的 L3 层）只约束 **`init` 至多一次**，**不约束 `skipped`**。
+>
+> **谁产出它**：`login_pending(3)` 是**宿主产出**的 reason（`core-abi.md` §5.4），
+> Core **永远不产出**它。端上由登录态协调器在**等待超时**时产出（`core-abi.md` §5.3）。
+>
+> **它带什么**：负载只有 `sdk_id` 与 `reason` 两个枚举值 ——
+> **没有 user id / token / 邮箱**（RO 不持有用户标识）。
+
+### 2.3 登录态的可观测性边界（v1.3 新增）
+
+**结论：登录态不作为独立遥测事件上报。** 事件目录永远是 **8 个**，`ro.login.*` 这一族**不存在**。
+
+| 问题 | 答案 |
+|---|---|
+| 登录态有没有独立事件？ | **没有**。RO 不产生任何 `ro.login.*` 事件。 |
+| 登录态会不会以字段形式出现？ | **不会**。§3 的 31 个字段里没有任何一个承载登录态（`state` 是**同意态**，不是登录态）。 |
+| 登录维度怎么归因？ | 只有一个出口：`ro.sdk.init.skipped` 的 `reason = login_pending`（**只含枚举，不含任何标识**）。 |
+
+**为什么登录态不进遥测**：
+
+1. **登录态是用户维度状态。** 「这个用户登录了没有」即使写成枚举，也是**用户属性**。
+   RO 的立场是「**消费**登录态作为调度条件」，不是「**观测**账号生命周期」——
+   把登录态变成周期性上报的事件，等于 RO 开始持续披露用户状态，
+   与 §7.2 的隐私立场、以及主计划 §2.6.6「RO 不持有任何用户标识」冲突。
+2. **主计划没有要求它。** T3.9 的验收标准 ④ 只要求「RO 端上**不携带任何用户标识**」，
+   **没有**要求「登录态必须作为遥测事件上报」。
+3. **诊断上没有缺口。** 登录维度唯一需要归因的问题是
+   「等不到登录 → 该 SDK 没初始化」——它已由 `reason = login_pending` 覆盖；
+   登录成功后的初始化照常产生 `ro.sdk.init.begin` / `ro.sdk.init.end`，
+   客户用自己的账号系统数据对一下时间戳即可。
+
+**因此**：`ro.sdk.init.skipped(reason = login_pending)` 是**登录维度唯一的可观测点**。
+
+> ⚠️ **这条边界是闭集的一部分**：任何人往 Kotlin / Swift 的事件枚举里加第 9 个
+> `ro.*` 事件（哪怕叫 `ro.login.state`），`scripts/check-telemetry-wire.sh` 的
+> **事件目录对账**都会当场报红 —— 规范 ↔ Kotlin ↔ Swift 三方必须一致，
+> 且事件数必须**恰好是 8**。
+> 真要加，必须先升规范版本、并同步服务端闭集（见 §9 与 §10）。
 
 ---
 
@@ -115,10 +189,10 @@
 | `device_class` | string(32) | 设备档位分档（**不含任何设备标识**） |
 | `variant_id` | string(64) | **实验变体标识**（如 `exp_2026q3_sku_b`）。⚠️ 必须是**分组名**，**不得包含用户标识，也不得是用户 id 的哈希**（否则等同于采集用户标识，违反 §6）。未参与实验时**不上报此字段** |
 
-> **字段闭集是本规范作为合同附件的前提**：本表覆盖全部 31 个字段，与 [§6](#6-隐私与合规)
+> **字段闭集是本规范作为合同附件的前提**：本表覆盖全部 31 个字段，与 [§7](#7-隐私与合规)
 > 的采集清单**一一对应**。不允许出现"字典里有、采集清单里没有"或反之的字段。
 >
-> **新增字段 = 规范版本 minor+1**（见 [§7](#7-兼容性)），**不允许在不改版本号的情况下新增字段**。
+> **新增字段 = 规范版本 minor+1**（见 [§9](#9-兼容性)），**不允许在不改版本号的情况下新增字段**。
 
 ---
 
@@ -376,6 +450,7 @@ Orchestrator.setVariantProvider {
 | 新增**可选**字段（如 v1.1 的 `variant_id`） | ✅ | minor |
 | 新增事件类型 | ✅（需更新本规范的事件目录） | minor |
 | 明确既有规则的**字节级编码**（如 v1.2 的 `event_id` 编码） | ✅（不改变字段集合与语义） | minor |
+| 明确**此前未定义**的既有事件语义（不改变字段集合 / 事件目录 / 触发时机）<br>（如 v1.3 的 `login_pending` 终局性、登录态不作为独立事件） | ✅ | minor |
 | **删除**字段或事件 | ❌ | —— |
 | 修改字段语义 / 枚举值含义 | ❌ | —— |
 | 修改事件触发时机 | ❌ | —— |
