@@ -108,28 +108,38 @@ fi
 # ---- 汇总表 ---------------------------------------------------------------
 printf '\n\033[1m===== 汇总 =====\033[0m\n'
 printf '脚本\t对应断言/检查\t结果\t说明\n' >"$TMP_LOG"
-FAILED=0
 for row in "${RESULTS[@]}"; do
   IFS='|' read -r name assertion status note <<<"$row"
   printf '%s\t%s\t%s\t%s\n' "$name" "$assertion" "$status" "$note" >>"$TMP_LOG"
-  [ "$status" = "FAIL" ] && FAILED=1
 done
 "$PY" "$RO_LIB_DIR/summary.py" <"$TMP_LOG"
 
 PASS_COUNT=0
 SKIP_COUNT=0
+FAIL_COUNT=0
 for row in "${RESULTS[@]}"; do
   IFS='|' read -r _ _ status _ <<<"$row"
   case "$status" in
     PASS) PASS_COUNT=$((PASS_COUNT + 1)) ;;
     SKIP) SKIP_COUNT=$((SKIP_COUNT + 1)) ;;
+    FAIL) FAIL_COUNT=$((FAIL_COUNT + 1)) ;;
   esac
 done
 
-echo "总计: ${#RESULTS[@]} 项 · 通过 $PASS_COUNT · 跳过 $SKIP_COUNT · 失败 $FAILED"
+# ⚠️ **失败数必须是「计数」，不是布尔标志。**
+# 之前这里打的是布尔标志，于是「4 项门禁失败」会被写成「失败 1」——
+# 看汇总的人（和排查的人）会以为只挂了一项，从而去查错的方向。
+# 这个坑真的踩过：一次并发运行挂了 4 项，汇总却显示「失败 1」。
+# 现在 `PASS + SKIP + FAIL` 恒等于总数，对不上就说明统计本身有 bug。
+if [ $((PASS_COUNT + SKIP_COUNT + FAIL_COUNT)) -ne "${#RESULTS[@]}" ]; then
+  echo "结果: 失败 —— 汇总统计与总数不一致（统计逻辑有 bug）" >&2
+  exit 1
+fi
 
-if [ "$FAILED" -ne 0 ]; then
-  echo "结果: 失败 —— 有硬门禁未通过"
+echo "总计: ${#RESULTS[@]} 项 · 通过 $PASS_COUNT · 跳过 $SKIP_COUNT · 失败 $FAIL_COUNT"
+
+if [ "$FAIL_COUNT" -ne 0 ]; then
+  echo "结果: 失败 —— $FAIL_COUNT 项硬门禁未通过（见上方汇总表）"
   exit 1
 fi
 echo "结果: 通过"
