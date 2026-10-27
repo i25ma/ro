@@ -10,6 +10,11 @@
 #   ro-cli-windows-x64   x86_64-pc-windows-msvc
 #   RoCoreC.xcframework  iOS 设备 + iOS 模拟器（静态库，C ABI 壳；Unity / 原生 iOS 宿主用）
 #
+# 每个产物需要哪些环境（工具链 / runner）声明在 **`release-targets.json`**，
+# 由 `scripts/check-release-plan.sh` 机械核对，并断言
+# **某一类产物的构建环境不得成为其它产物发布的前置条件**。
+# 换句话说：Windows 的 ro-cli 不需要 Xcode，macOS 的 XCFramework 也不需要 MSVC。
+#
 # 安全模型（主计划 ADR-007：发布产物必须签名 + 带构建来源证明）
 #   · cosign **keyless** 签名（OIDC，不存私钥）→ 每个归档一个 .sigstore.json 证书包
 #   · SLSA provenance（intoto.jsonl）→ 证明「这个产物由哪次构建产生」
@@ -117,8 +122,11 @@ jobs:
   # ---------------------------------------------------------------------------
   # 1b. iOS XCFramework（C ABI 壳 · 静态库）
   #
-  #     为什么单独一个 job：它**只能在 macOS + Xcode 上构建**，而 CLI 的四个平台
-  #     产物都不需要 Xcode。混在一起会让「CLI 能不能出包」被「Xcode 能不能用」拖累。
+  #     单独一个 job 的原因：**它需要 Xcode，CLI 的四个平台都不需要。**
+  #     Xcode 是 macOS runner 自带的，Windows / Linux runner 上根本没有 ——
+  #     所以「Windows 的发布要不要等 Xcode」这个问题必须有答案，
+  #     而答案在 `release-targets.json` 里声明、由 `scripts/check-release-plan.sh` 机械校验：
+  #     **iOS 构建失败不得卡住 CLI 发布**（见下面 `collect` 的 `if`）。
   #
   #     产物：RoCoreC.xcframework（iOS 设备 arm64 + iOS 模拟器 arm64/x86_64）
   #     用途：Unity 工程与原生 iOS 宿主**不需要编译任何 .swift 源文件**，
@@ -159,17 +167,34 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           # 命名沿用 release-* 前缀：collect job 的 pattern 就是 release-*，
-          # 所以它会自动进汇总 → provenance → GitHub Release 这条链。
+          # 所以产物齐的时候它会自动进汇总 → provenance → GitHub Release 这条链。
+          #
+          # ⚠️ 注意这条链是**软依赖**：collect 的 `if` 允许 iOS 产物缺席，
+          #    所以 macOS 上 Xcode 出问题时，CLI 产物照发（见 release-targets.json）。
           name: release-ro-core-ios-xcframework
           path: dist/
           retention-days: 30
 
   # ---------------------------------------------------------------------------
   # 2. 汇总产物 + 生成 SHA256SUMS + 准备 provenance 的 subjects
+  #
+  #     ⚠️ **`needs` 里有 xcframework，但它**不是**硬依赖。**
+  #     `if: always() && needs.build.result == 'success'` 是这里的关键：
+  #       · iOS 产物**建成时** → 它进 SHA256SUMS，也进 SLSA provenance 的 subjects
+  #         （一份校验和清单、一份 provenance，覆盖全部产物）；
+  #       · iOS 产物**建不成时**（macOS runner 上 Xcode 出问题）→ **CLI 照样发布**。
+  #
+  #     为什么要这样：`ro-cli` 的 Windows 产物**根本不需要 Xcode**，
+  #     让它替 macOS 的工具链操心，等于「Windows 的发布被 Xcode 卡住」。
+  #     这条耦合曾经真的存在（`needs: [build, xcframework]` 且没有 `if`），
+  #     现在由 `scripts/check-release-plan.sh` 机械守着。
+  #     代价：iOS 构建失败时整条流水线**仍然红** —— 这是对的，
+  #     因为 iOS 产物确实没打出来，该有人知道。
   # ---------------------------------------------------------------------------
   collect:
     name: 汇总产物与校验和
     needs: [build, xcframework]
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read

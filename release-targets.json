@@ -1,0 +1,80 @@
+{
+  "_comment": [
+    "发布产物的**环境需求声明**。",
+    "",
+    "为什么要有这份文件：以前每个平台的构建要求只散落在 workflow 脚本里，",
+    "于是「Windows 的 ro-cli 需不需要 Xcode」这种问题只能靠读脚本猜。",
+    "而猜错的代价是**实打实的**：曾经 `collect` job 写着 `needs: [build, xcframework]`，",
+    "于是 macOS 上 Xcode 一坏，**Windows 的 CLI 产物也发不出去** ——",
+    "Windows 机器上根本没装 Xcode，却要替它操心。",
+    "",
+    "现在每个产物在这里声明三件事：",
+    "  · `requires`  —— 构建它需要哪些工具链；",
+    "  · `runner`    —— 在哪种 runner 上构建；",
+    "  · `built_by` / `published_by` —— 谁构建、谁发布。",
+    "",
+    "`scripts/check-release-plan.sh` 会机械核对这份声明与 `.github/workflows/release.yml` 一致，",
+    "并断言**A 产物的发布不会被 B 产物的构建环境卡住**（除非 A 的环境覆盖 B 的）。",
+    "这条断言就是为了让上面那个坑不再复发。"
+  ],
+  "principle": "每个产物声明自己的环境需求。某一类产物的构建环境不得成为其它产物发布的前置条件 —— Windows 的 ro-cli 不需要 Xcode，macOS 的 XCFramework 也不需要 MSVC。",
+  "group_note": "同一次 tag 发布只有一个 Release，因此产物之间存在「发布目标」上的先后顺序 —— 那是共享目的地，不是环境依赖。环境依赖只由 `requires` 决定。",
+  "artifacts": [
+    {
+      "id": "ro-cli-linux-x64",
+      "kind": "binary",
+      "target": "x86_64-unknown-linux-gnu",
+      "runner": "ubuntu-latest",
+      "requires": ["rust-toolchain:stable"],
+      "built_by": "build",
+      "artifact": "release-ro-cli-linux-x64",
+      "published_by": "collect"
+    },
+    {
+      "id": "ro-cli-macos-arm64",
+      "kind": "binary",
+      "target": "aarch64-apple-darwin",
+      "runner": "macos-latest",
+      "requires": ["rust-toolchain:stable"],
+      "built_by": "build",
+      "artifact": "release-ro-cli-macos-arm64",
+      "published_by": "collect"
+    },
+    {
+      "id": "ro-cli-macos-x64",
+      "kind": "binary",
+      "target": "x86_64-apple-darwin",
+      "runner": "macos-latest",
+      "requires": ["rust-toolchain:stable"],
+      "built_by": "build",
+      "artifact": "release-ro-cli-macos-x64",
+      "published_by": "collect"
+    },
+    {
+      "id": "ro-cli-windows-x64",
+      "kind": "binary",
+      "target": "x86_64-pc-windows-msvc",
+      "runner": "windows-latest",
+      "requires": ["rust-toolchain:stable"],
+      "built_by": "build",
+      "artifact": "release-ro-cli-windows-x64",
+      "published_by": "collect"
+    },
+    {
+      "id": "ro-core-ios-xcframework",
+      "kind": "xcframework",
+      "target": "arm64-apple-ios + arm64/x86_64-apple-ios-simulator",
+      "runner": "macos-latest",
+      "requires": ["rust-toolchain:stable", "xcode", "swiftpm"],
+      "built_by": "xcframework",
+      "artifact": "release-ro-core-ios-xcframework",
+      "published_by": "collect",
+      "note": "本机（Windows 开发机）**不构建**它 —— 它只在 macOS CI 上产出。本机的门禁 `check-xcframework.sh` 只做**不需要 Xcode** 的静态核对，产物字节由 macOS CI 闭合。"
+    }
+  ],
+  "toolchain_notes": {
+    "rust-toolchain:stable": "由 dtolnay/rust-toolchain@stable 提供；三个平台都需要。",
+    "xcode": "**只有** macOS runner 自带。这是 iOS 产物的专属需求 —— 任何 Windows / Linux 产物都不得声明它。",
+    "swiftpm": "随 Xcode 提供。只有 iOS 产物需要。"
+  }
+}
