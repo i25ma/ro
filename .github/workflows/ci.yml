@@ -202,6 +202,14 @@ jobs:
       # 校验、解压、原子安装、幂等这几段**逻辑**是对的。
       - name: 在线安装器（两份入口 ↔ 声明 ↔ 端到端安装链）
         run: bash scripts/check-install-script.sh
+      # 上传协议：公开规范 `spec/upload-protocol.md` 声明的 `plan.sdks[]`
+      # 字段类型，必须与 `ro-cli upload` **实际发出的 payload** 逐字段一致。
+      #
+      # 历史上客户端把 `enabled` 发成 JSON 布尔、服务端按 i32 解析 →
+      # 整条 upload 链路 400 全废，而双方的各自的单测都是绿的。
+      # 这道门禁要求 ro-cli 已构建（本 job 上一步已 cargo build）。
+      - name: 上传协议（公开规范 ↔ 客户端 payload 逐字段）
+        run: bash scripts/check-upload-protocol.sh
 
   # ---------------------------------------------------------------------------
   # 4b. native 崩溃库（主计划 T4.4）

@@ -200,7 +200,18 @@ fn build_request(
                 "priority": e.priority,
                 "requires_mask": e.requires_mask,
                 "deps_mask": e.deps_mask,
-                "enabled": e.enabled,
+                // ⚠️ **这里必须发整数，不能发布尔。**
+                //
+                // 计划二进制里 `SdkEntry.enabled` 是 `bool`（静态段把它打包成一个 bit），
+                // 但**上线路径**要求的是整数 0/1 —— 公开协议 `spec/upload-protocol.md`
+                // §3.2 的 `plan.sdks[]` 示例写的是 `"enabled": 1`，服务端 `PlanSdk.enabled`
+                // 的类型也是 `i32`。
+                //
+                // 直接透传 `e.enabled` 会让 JSON 里出现 `true`，服务端反序列化直接
+                // 400：`invalid type: boolean true, expected i32`。
+                // **整条 upload 链路因此完全不可用**，而客户端与服务端各自的
+                // 单测都是绿的 —— 各自自洽不等于彼此一致。
+                "enabled": if e.enabled { 1 } else { 0 },
             })
         })
         .collect();

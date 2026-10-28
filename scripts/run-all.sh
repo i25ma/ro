@@ -29,6 +29,7 @@
 #  15. check-xcframework.sh             XCFramework 打包  硬门禁（契约 ↔ Package.swift ↔ CI 接线）
 #  16. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
 #  17. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
+#  18. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
 #
 # 退出码
 # ------
@@ -99,6 +100,7 @@ run_one "check-sbom.sh" "SBOM 一致性"
 run_one "check-xcframework.sh" "XCFramework 打包链路"
 run_one "check-release-plan.sh" "发布计划（渠道一致性 ↔ 环境解耦）"
 run_one "check-install-script.sh" "在线安装器（声明一致 ↔ 端到端）"
+run_one "check-upload-protocol.sh" "上传协议（公开规范 ↔ 客户端 payload）"
 run_one "perf-gate.sh" "性能闸门"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then

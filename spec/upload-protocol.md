@@ -92,6 +92,34 @@ X-RO-Protocol-Version: 1
 | `segments.dynamic_base64` | 是 | 动态段原始字节（**唯一允许被下发改写的部分**） |
 | `source.config_sha256` | 否 | 源 YAML 的哈希，用于「同一份 YAML 是否被反复上传」的对账 |
 
+#### `plan.sdks[]` 的字段类型（协议 v1 冻结）
+
+> 这张表是**机器可读**的：`tools/check_upload_protocol.py` 按它核对客户端实际发出的
+> payload，闭源仓的 `upload_protocol_test.rs` 按它核对服务端的反序列化。
+> **表与示例冲突时以表为准**，两者不一致会被门禁当场报红。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `sdk_id` | int | SDK 编号（`spec/sdk-enum.json`：`sdk_id ∈ [0,31]`） |
+| `adapter_id` | int | 适配器编号 |
+| `trigger` | int | 触发源枚举值（`consent` / `firstFrame` / `idle` / `manual`） |
+| `priority` | int | 优先级，数值越小越先 |
+| `requires_mask` | int | 状态依赖位掩码（bit N = 依赖 sdk_id N） |
+| `deps_mask` | int | 顺序依赖位掩码（bit N = 依赖 sdk_id N） |
+| `enabled` | int | **必须是 0/1 整数，不是布尔** |
+
+> ⚠️ **`enabled` 在线路上是整数，静态段里才是 bit。**
+>
+> 计划二进制（`ro-plan-format`）的 `SdkEntry.enabled` 是 `bool` —— 那是**二进制布局**，
+> 不是**线路格式**。上线路径一律用整数 0/1。
+>
+> 历史上客户端曾把 `bool` 直接透传成 JSON `true`，服务端按 `i32` 反序列化直接 400
+> （`invalid type: boolean true, expected i32`）—— **整条 upload 链路不可用**，
+> 而客户端与服务端**各自的单测都是绿的**：各自自洽不等于彼此一致。
+>
+> `plan.sdks[]` 只是可读性摘要、服务端不依赖它做判定，但它**仍然必须能被解析** ——
+> 解析不了就是整条请求 400。
+
 ### 3.3 幂等性
 
 `plan_id` 由内容派生 → **重复上传同一份计划是幂等的**：
