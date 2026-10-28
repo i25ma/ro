@@ -73,6 +73,64 @@
     "这份清单也是「macOS 仅仅针对 Apple 渠道」最直接的形态：",
     "**Apple 专属工具只出现在 macos runner 的能力里**，其它 runner 一个都没有。"
   ],
+  "install": {
+    "_comment": [
+      "**在线安装器的配置**。`install.sh`（POSIX 入口）与 `install.ps1`（Windows 原生入口）两份共用这里。",
+      "",
+      "为什么要有这一段：安装器要回答「去哪个仓库下什么文件」—— 这是**部署事实**。",
+      "写死在脚本里就成了第二份真源。两份脚本里的这些值，由",
+      "`scripts/check-install-script.sh` 与本文件逐项双向核对。",
+      "",
+      "为什么不干脆让脚本用 `jq` 读本文件：在线安装器跑在**客户的机器**上，",
+      "而 jq 不是所有系统都装了（macOS 要 brew，Alpine 要 apk，最小化镜像没有）。",
+      "所以「脚本内嵌 + 门禁锁死」—— 这与发布计划用的是同一套纪律：",
+      "**静态文件 + 机械双向相等断言**，而不是运行时依赖一个解析器。"
+    ],
+    "repo": "ro-runtime/ro",
+    "base_url": "https://github.com",
+    "shasums_file": "SHA256SUMS",
+    "binary_name": "ro-cli",
+    "default_bin_dir": "$HOME/.local/bin",
+    "asset_name": "install.sh"
+  },
+  "platform_map": {
+    "_comment": [
+      "**运行环境 → 发布产物的 target triple** 的映射表。",
+      "",
+      "安装器回答的是「我现在在什么平台上，该下哪个包」；",
+      "发布流水线回答的是「我们发布了哪些 target」。这张表是前者的唯一真源 ——",
+      "脚本内嵌的同一张表由门禁与之**双向相等**地比对。",
+      "",
+      "键的命名是 `<os>-<arch>`，arch 取 `uname -m` 的归一化形式。",
+      "",
+      "**键的集合必须与 `artifacts` 里 cli 类产物的 target 集合双向相等**：",
+      "少一个键 = 有产物谁也装不上；多一个键 = 有平台会去下一个不存在的文件。",
+      "",
+      "注意：linux-arm64 **不在表里** —— 因为我们还没发布它。",
+      "脚本遇到没发布的平台时必须**明确报错并指向从源码安装**，",
+      "而不是去下一个不存在的文件（那会得到一个 404 页面而不是二进制）。"
+    ],
+    "linux-x86_64": {
+      "os": "Linux",
+      "arch": "x86_64",
+      "target": "x86_64-unknown-linux-gnu"
+    },
+    "macos-x86_64": {
+      "os": "Darwin",
+      "arch": "x86_64",
+      "target": "x86_64-apple-darwin"
+    },
+    "macos-aarch64": {
+      "os": "Darwin",
+      "arch": "aarch64",
+      "target": "aarch64-apple-darwin"
+    },
+    "windows-x86_64": {
+      "os": "Windows",
+      "arch": "x86_64",
+      "target": "x86_64-pc-windows-msvc"
+    }
+  },
   "artifacts": [
     {
       "id": "ro-cli-linux-x64",

@@ -194,6 +194,14 @@ jobs:
       # Xcode 之类的要求只属于「构建」，不属于「检查」。
       - name: 发布计划（环境需求声明 ↔ 产物解耦）
         run: bash scripts/check-release-plan.sh
+      # 在线安装器：两份入口（install.sh / install.ps1）↔ release-targets.json
+      # 的声明一致性，外加对着**本机 mock Release** 的端到端安装链。
+      #
+      # ⚠️ 这道门禁**证不了**「真的能从网上装上」—— 真实的 TLS 与真实的
+      # GitHub 行为要等有远端、有第一次 tag。它证的是：URL 拼接、sha256
+      # 校验、解压、原子安装、幂等这几段**逻辑**是对的。
+      - name: 在线安装器（两份入口 ↔ 声明 ↔ 端到端安装链）
+        run: bash scripts/check-install-script.sh
 
   # ---------------------------------------------------------------------------
   # 4b. native 崩溃库（主计划 T4.4）

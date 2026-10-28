@@ -59,6 +59,8 @@ sdks:
 
 ## 30 秒上手
 
+### 从源码装（贡献者 / 离线环境）
+
 ```bash
 cargo install --path crates/ro-cli
 
@@ -66,6 +68,44 @@ ro-cli init                      # 扫工程依赖 → 生成 orchestrator.yaml 
 ro-cli validate orchestrator.yaml
 ro-cli build orchestrator.yaml --out plan.bin
 ```
+
+### 在线安装（终端用户）
+
+> ⚠️ **这条命令目前还用不了** —— 本仓**还没有远端**，也**还没有发布过任何 tag**，
+> 所以 GitHub Release 上一个资产都没有。下面的命令要等**第一次发布**之后才会生效。
+> 现在要用，请走上面的 `cargo install --path`。
+
+```bash
+# POSIX（Linux / macOS / Windows 的 Git Bash、WSL）
+curl -fsSL https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.sh | sh
+
+# Windows 原生（PowerShell 5.1+）
+irm https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.ps1 | iex
+```
+
+安装器做三件事：**判定平台 → 下载该平台的预编译包 → 校验 SHA-256 → 装到
+`~/.local/bin/ro-cli`**（不需要管理员权限）。
+
+它和本仓其它东西一样，**不按平台分叉**：
+
+| 维度 | 做法 |
+|---|---|
+| 平台表 | `release-targets.json` 的 `platform_map` 是**唯一真源**，两份入口内嵌的同一张表由门禁与之双向比对 |
+| 归档格式 | 两个平台族都用 `.tar.gz`（Windows 也不例外 —— PowerShell 侧用系统自带的 `tar.exe`） |
+| 来源校验 | **SHA-256 硬失败**：清单拿不到、清单里查不到这个归档，都直接拒绝安装。绝不「拿不到就靠 TLS 蒙混过关」 |
+| 严格模式 | `--require-signature` 额外用 `cosign` 离线验签（验归档自己的 `.sigstore.json` bundle） |
+| 私有化部署 | `--base-url` / `RO_INSTALL_BASE_URL` 覆盖下载源，可指向客户内网镜像 |
+
+常用参数：`--version`（指定版本）、`--bin-dir`（安装目录）、`--check`（只打印地址不安装）、
+`--force`（强制重装）、`--base-url`（换源）、`--require-signature`（验签）。
+
+> 这道安装链由 `scripts/check-install-script.sh` 机械守着（声明一致性 + 端到端安装链），
+> 端到端部分对着**本机 mock Release** 真的跑一遍「下载 → 校验 → 解压 → 原子安装 → 幂等」，
+> 并验证「归档被篡改」「清单里的摘要被改」「清单缺失」三种情况**必须失败**，
+> 而且失败原因**必须**是 sha256 校验（不是解压失败替它背锅）。
+>
+> 但它**证不了**「真的能从网上装上」—— 真实的 TLS 与真实的 GitHub 行为要等有远端、有第一次 tag。
+> **门禁全绿 ≠ 能从网上装上。**
 
 ## 设计约束（不可协商）
 
