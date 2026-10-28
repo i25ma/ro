@@ -30,6 +30,8 @@
 #  16. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
 #  17. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
 #  18. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
+#  19. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
+#  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（C1–C13 + 检查器自检）
 #
 # 退出码
 # ------
@@ -102,6 +104,12 @@ run_one "check-release-plan.sh" "发布计划（渠道一致性 ↔ 环境解耦
 run_one "check-install-script.sh" "在线安装器（声明一致 ↔ 端到端）"
 run_one "check-upload-protocol.sh" "上传协议（公开规范 ↔ 客户端 payload）"
 run_one "perf-gate.sh" "性能闸门"
+# 闸门的**失败路径**必须被执行过 —— 在接上设备农场之前，真机报告不存在，
+# perf-gate 只会走 SKIP 分支。「它能不能拦住回归」至今一次都没被验证过。
+run_one "check-perf-gate-selftest.sh" "性能闸门失败路径自检"
+# Unity 绑定的静态一致性 + 检查器自检。**不需要 Unity，也不需要 licence**，
+# 因此可以现在就接；真编译那两半另见 core/bindings/unity/ci/README.md。
+run_one "check-unity-conformance.sh" "Unity 静态一致性"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

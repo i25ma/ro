@@ -14,6 +14,8 @@
 #   determinism          跨平台确定性：同一份 YAML → 同一份 plan.bin
 #   golden-core          跨端 golden vectors 逐字节一致性
 #   artifact-archival    tag 构建时归档 ro-cli 二进制
+#   native-crash         native 崩溃库对账 + POSIX 信号处理器集成测试
+#   unity-static-conformance  Unity 绑定静态一致性（不需要 Unity，也不需要 licence）
 #
 # 全部 shell 步骤统一用 bash（Windows runner 上即 Git Bash），
 # 保证同一套脚本在三平台行为一致。
@@ -210,6 +212,15 @@ jobs:
       # 这道门禁要求 ro-cli 已构建（本 job 上一步已 cargo build）。
       - name: 上传协议（公开规范 ↔ 客户端 payload 逐字段）
         run: bash scripts/check-upload-protocol.sh
+      # 性能闸门的**失败路径**自检。
+      #
+      # ⚠️ 这一项看着多余，其实不是：真机报告不存在时 perf-gate 只会走
+      #    SKIP 分支并退 0 —— 也就是说「它能不能拦住回归」至今**一次都
+      #    没被验证过**。用合成报告把超标 / 缺字段 / 达标三条分支都跑一遍，
+      #    并断言**输出里点名了指标与阈值**（只断言「退出了非 0」是不够的：
+      #    那可能是因为报告读不出来，而不是因为阈值拦住了）。
+      - name: 性能闸门失败路径自检
+        run: bash scripts/check-perf-gate-selftest.sh
 
   # ---------------------------------------------------------------------------
   # 4b. native 崩溃库（主计划 T4.4）
@@ -246,6 +257,45 @@ jobs:
           java-version: '17'
       - name: native 崩溃库门禁（静态对账 + C 单测 + POSIX 信号处理器集成测试 + JNI/Java 编译）
         run: bash scripts/check-crash-native.sh
+
+  # ---------------------------------------------------------------------------
+  # 4c. Unity 绑定的静态一致性（主计划 T3.1 的**可闭合那一半**）
+  #
+  #     T3.1 的验收标准是「三个 Unity 版本 × Mono/IL2CPP 均可编译运行」。
+  #     那一半需要 `game-ci/unity-test-runner` → 需要有效的 `UNITY_LICENSE`，
+  #     而且片段在 `core/bindings/unity/ci/unity-tests.yml`（**不在
+  #     .github/workflows/ 下**，所以从来没跑过）。启用步骤见
+  #     `core/bindings/unity/ci/README.md`。
+  #
+  #     但**静态一致性检查这一半不需要 Unity，也不需要 licence** ——
+  #     它是纯文本检查，挡住三类真机上才会炸的问题：
+  #       ① C# 与原生胶水的名字对不上；
+  #       ② 工作线程里调用了 Unity API；
+  #       ③ 托管异常逃出原生边界。
+  #     所以这一半现在就接，不等 licence。
+  #
+  #     ⚠️ 它**证不了**「Unity 真的编译通过」—— 那要等 licence。
+  # ---------------------------------------------------------------------------
+  unity-static-conformance:
+    name: Unity 静态一致性
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 静态一致性 + 检查器自检
+        run: bash scripts/check-unity-conformance.sh
+
+      # 自检没过 = 检查器本身坏了 → 上面那步的「全绿」不可信。
+      # 这一步是独立的，所以这里再单独跑一次并显式标注。
+      - name: 检查器自检（单独一次）
+        run: python core/bindings/unity/tools/selftest_conformance.py
 
   # ---------------------------------------------------------------------------
   # 5. 跨平台确定性：同一份 YAML → 三平台产出同一份 plan.bin
