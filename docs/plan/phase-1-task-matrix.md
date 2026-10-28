@@ -5,7 +5,7 @@
 >
 > 主计划全文保存在**闭源仓**的 `doc/` 目录，不随公开仓发布——见 [`README.md`](README.md)。
 
-- **快照日期**：2026-10-27（Phase 1 收官轮 · 5 条规范不一致定稿后）
+- **快照日期**：2026-10-28（Phase 1 收官轮**之后** · 发布平台一致性 + 在线安装器两轮后）
 - **对应主计划**：v3.5 §4.1
 - **任务总数**：47（T0.x 11 · T1.x 10 · T2.x 6 · T3.x 9 · T4.x 5 · T5.x 6）
 
@@ -25,7 +25,7 @@
 > `受阻（需真机或客户）` 是**环境限制**，不是"做不了"——这些任务的设计是成立的，
 > 只是**验收证据必须来自真机、客户或 CI runner**，本环境拿不到就不标完成。
 
-**分布**：已实现 12 · 已实现·待 CI 验证 3 · 部分实现 15 · 未开始 1 · 受阻 16（合计 47）。
+**分布**：已实现 13 · 已实现·待 CI 验证 4 · 部分实现 14 · 未开始 0 · 受阻 16（合计 47）。
 
 ---
 
@@ -35,13 +35,13 @@
 |---|---|---|---|---|---|
 | T0.1 | 完成 D1–D6 六项决策并记录到 ADR | M0 | — | `docs/adr/ADR-001.md` … `ADR-010.md`、`docs/adr/README.md`（10 份，每份含决策 / 理由 / 被否方案 / 影响面 / 复议条件五段） | **已实现** |
 | T0.2 | 建立开源仓与私有仓骨架（含 §2.7.2 断言 1/2/3 作为 CI 作业） | M0 | T0.1 | `ro/`（Apache-2.0）与 `ro-cloud/`（商业授权）两个独立 git 仓，均有初始提交；`LICENSE`、`NOTICE`、`CONTRIBUTING.md`、`.gitignore`、`.gitattributes`；`.github/workflows/ci.yml` 的 `boundary-assertions` 作业跑断言 ① / ② / ③ | **已实现·待 CI 验证**（macOS 的 `xcodebuild` 一环只能由 CI 产出） |
-| T0.3 | CI 基建：双端构建 + PR 门禁 + 产物归档 | M0 | T0.2 | `ci.yml` 9 个作业（`rust` / `kotlin` / `swift` / `boundary-assertions` / `determinism-build` / `determinism-compare` / `golden-core` / `artifact-archival`）、`codeql.yml`、`release.yml` | **已实现·待 CI 验证**（"每次 PR 自动跑且阻断合并"要 GitHub 侧生效） |
+| T0.3 | CI 基建：双端构建 + PR 门禁 + 产物归档 | M0 | T0.2 | `ci.yml` 9 个作业（`rust` / `kotlin` / `swift` / `boundary-assertions` / `native-crash` / `determinism-build` / `determinism-compare` / `golden-core` / `artifact-archival`）、`codeql.yml`、`release.yml` | **已实现·待 CI 验证**（"每次 PR 自动跑且阻断合并"要 GitHub 侧生效） |
 | T0.4 | Android 归因工具链（Macrobenchmark → p50/p95/TTID JSON） | M0 | T0.3 | `harness/android/ColdStartBenchmark.kt`、`PerfReportWriter.kt`、`thresholds.yaml`；输出 schema 与 T4.2 的 `ro-cli perf-gate` 同源 | **受阻（需真机或客户）** |
 | T0.5 | iOS 归因工具链（XCTApplicationLaunchMetric + Instruments → JSON） | M0 | T0.3 | `harness/ios/ColdStartLaunchTests.swift`、`PerfReportWriter.swift`、`thresholds.yaml` | **受阻（需真机或客户）** |
 | T0.6 | 采集现状基线表（2 款试点游戏的逐 SDK 归因） | M0 | T0.4,T0.5 | 产物为《基线归因表 v1》，**含客户信息，不入公开仓** | **受阻（需真机或客户）** |
 | T0.7 | 冻结 `orchestrator.yaml` schema v1（含 `requires: login` 与 `dependsOn`） | M0 | T0.1 | `spec/orchestrator.schema.json`（`requires` 值域 `consent`/`login`；`dependsOn` 与 `requires` 正交；自依赖/重复 → `E005`、成环 → `E006`） | **已实现** |
 | T0.8 | 冻结 `ro-cli build` 可执行级规范（映射表 / 继承 / 12 错误码 / 物理编码 / 变体测试 V1–V8） | M0 | T0.7 | `spec/plan-format.md`、`spec/plan-layout.md`、`crates/ro-build/`、`golden/build/`（E001–E012 每码 ≥1 向量，E006 含依赖环 + 继承环两种）；确定性回归 + V1–V8 + 拓扑序确定性测试全绿 | **已实现·待 CI 验证**（三平台同 sha256 需 CI 矩阵） |
-| T0.9 | `ro-cli` 骨架 + 9 个子命令（三平台产物） | M0 | T0.8,T0.11 | `crates/ro-cli/src/`（`init`/`validate`/`build`/`diff`/`apply`/`bypass-scan`/`upload`/`perf-gate`/`plan`）、`crates/ro-scan/src/`、`fixtures/source/`；`release.yml` 已配 cargo-dist | **部分实现**（**cosign + SLSA 本机未安装 → 签名校验就绪前不得发布产物**，ADR-007 硬规则 3） |
+| T0.9 | `ro-cli` 骨架 + 9 个子命令（三平台产物） | M0 | T0.8,T0.11 | `crates/ro-cli/src/`（`init`/`validate`/`build`/`diff`/`apply`/`bypass-scan`/`upload`/`perf-gate`/`plan`）、`crates/ro-scan/src/`、`fixtures/source/`；`release.yml` 用 `cargo build --release -p ro-cli --target <triple>` 直接构建（**不再用 cargo-dist**），三平台统一 `tar -czf` 归档 | **已实现·待 CI 验证**（**cosign keyless 签名 + SLSA provenance 已接好** —— 签名 / provenance / verify 三段都在，verify 失败会让整条流水线失败；剩下的是 CI secret（Sigstore OIDC）与第一次打 tag —— 拿不到就**签名校验就绪前不得发布产物**，ADR-007 硬规则 3） |
 | T0.10 | 风险与依赖确认：2 家试点客户书面确认参与 | M0 | T0.1 | 内部记录，**不入公开仓** | **受阻（需真机或客户）** |
 | T0.11 | SDK / adapter 枚举表 v1（＝指纹库 v1） | M0 | T0.7 | `spec/sdk-enum.json`、`spec/adapter-enum.json`；4 个 managed SDK + advisory；编号只增不复用；`sdk_id ∈ [0,31]`；只放结构事实（CI `forbidden-keys` 校验） | **已实现** |
 
@@ -59,7 +59,7 @@
 | T1.6 | 宿主执行层：线程调度 + 主线程切换 + 超时中断 + 异常隔离 | M1 | T1.5 | `core/kotlin/.../host/{BudgetExecutor,HealthGuard}.kt`、`core/swift/Sources/RoCoreHost/{RoScheduler,BudgetExecutor,HealthGuard}.swift` | **已实现** |
 | T1.7 | 触发源：`firstFrame`（Choreographer / CADisplayLink）/ `consent` / `manual` / `idle` | M1 | T1.5 | Kotlin：`core/kotlin/.../trigger/`（`TriggerSource`/`TriggerSink` + 4 个来源 + `RoTriggers` 门面 + 平台钩子接口）；Swift：`core/swift/Sources/RoTrigger/`（**对等移植**，由 `check_platform_parity.py` 锁定） | **部分实现**（两端组件齐备；**「100 次启动的帧时间戳断言」需真机**；**Swift 代码本机未编译**） |
 | T1.8 | Telemetry 端上子系统（8 事件 / 双时钟 / 会话上下文 / 去重 / 分级队列 / outbox / 幂等键 / 传输层 + `variant_id`） | M1 | T1.6 | `spec/telemetry-spec.md`（`spec_version = 1.3`，31 字段闭集 + **§5.1 幂等键的规范编码** + **§2.2.1 reason 的终局性** + **§2.3 登录态的可观测性边界（登录态**不**作为独立事件）**）+ Kotlin `core/kotlin/.../telemetry/` + Swift `core/swift/Sources/RoTelemetry/`；跨仓字段一致性由 `ro-cloud/crates/rocloud-collector/tests/spec_consistency_test.rs` 逐字比对；**`event_id` 的跨端一致性由 `ro/golden/telemetry/event_id_vectors.txt` 冻结向量钉住**（Kotlin / Swift / 服务端三端各自断言）；**事件目录 / severity / 传输分级 / reason 枚举的跨端一致性由 `ro/scripts/check-telemetry-wire.sh` 的 `catalog` 轮对账**（规范 ↔ Kotlin ↔ Swift，事件数必须恰好是 8） | **部分实现**（**归因误差 ≤±10ms 需与真机测量对比**） |
-| T1.9 | 服务端 Collector：幂等去重 + 时序对齐 + `seq` 完整性校验 + 冲突提示 | M1 | T1.8 | **产物在私有仓** `ro-cloud/services/collector/`：重复 `event_id` 只落一条、跨 SDK 同 id 只标记不丢弃、`(session_id, seq)` 自然键兜底、闭集外字段丢弃并点名、整批校验、按 `variant_id` 切分三类编排指标 | **已实现** |
+| T1.9 | 服务端 Collector：幂等去重 + 时序对齐 + `seq` 完整性校验 + 冲突提示 | M1 | T1.8 | **产物在私有仓** `ro-cloud/crates/rocloud-collector/`（**不是 `services/`** —— 那三个目录是 Phase 2 骨架）：重复 `event_id` 只落一条、跨 SDK 同 id 只标记不丢弃、`(session_id, seq)` 自然键兜底、闭集外字段丢弃并点名、整批校验、按 `variant_id` 切分三类编排指标 | **已实现** |
 | T1.10 | 性能与体积基线（AAR ≤120KB / 二进制 ≤150KB / 冷启动 ≤8ms p95 / 20 台设备） | M1 | T1.8 | `harness/`（测量内核与阈值就位） | **受阻（需真机或客户）** |
 
 ---
@@ -101,7 +101,7 @@
 | T4.2 | CI 性能闸门：`ro-cli perf-gate` 子命令 + 阈值判定 + CI 门禁（冷启动 / 包体 / 内存） | M4 | T0.4,T0.5 | `crates/ro-cli/src/cmd_perf.rs`、`scripts/perf-gate.sh`、`harness/PERF-REPORT-SCHEMA.md`、`harness/{android,ios}/thresholds.yaml`；失败余量 + 绝对阈值 + 方差判定 | **部分实现**（**需真机产出的 `perf-report.json` 才能真正触发判定**） |
 | T4.3 | Health Guard：Java/OC 异常隔离 + 单 SDK 熔断 + 降级动作 | M4 | T1.3 | `core/kotlin/.../host/HealthGuard.kt`、`core/swift/Sources/RoCoreHost/HealthGuard.swift` | **已实现** |
 | T4.4 | Native crash 熔断：检测 + 上报 + 下次启动禁用该 SDK | M4 | T4.3 | Kotlin：`core/kotlin/.../govern/`（`CrashSignal` / `CrashStateStore` / `CrashCircuitBreaker` / `RoStackDigest` / `RoAlertSink`）+ `host/SdkDisableGate.kt`；Swift：`core/swift/Sources/RoGovern/`（**对等移植**）；**native**：`core/android-native/`（POSIX 信号处理器 · 崩溃现场文件 · JNI 桥） | **部分实现**（native 信号处理器 **源码已交付**：`core/android-native/` + 合同 `spec/crash-handler.md`；纯 C 核心单测 45 条本机全绿、JNI 与 Java 编译通过；**未闭合**：Android NDK 构建（本机与 CI 均无 NDK）+ 真机验证） |
-| T4.5 | 远程降级与开关（云端下发 kill-switch，≤60s 生效） | M4 | T1.5 | 端上：Kotlin `core/kotlin/.../govern/RemotePolicy*.kt` + `SdkDisableRegistry.kt`；Swift `core/swift/Sources/RoGovern/`（**对等移植**）；下发服务：**私有仓** `ro-cloud/services/dispatch/`（静态段不可变守卫 + 动态段 4 旋钮白名单 + 越权 409 + 审计 + 60s 轮询契约 + 离线兜底） | **部分实现**（**「≤60s 实际生效」需真机**） |
+| T4.5 | 远程降级与开关（云端下发 kill-switch，≤60s 生效） | M4 | T1.5 | 端上：Kotlin `core/kotlin/.../govern/RemotePolicy*.kt` + `SdkDisableRegistry.kt`；Swift `core/swift/Sources/RoGovern/`（**对等移植**）；下发服务：**私有仓** `ro-cloud/crates/rocloud-dispatch/`（静态段不可变守卫 + 动态段 4 旋钮白名单 + 越权 409 + 审计 + 60s 轮询契约 + 离线兜底） | **部分实现**（**「≤60s 实际生效」需真机**） |
 
 ---
 
@@ -112,9 +112,9 @@
 | T5.1 | 2–3 个真实游戏接入 RO（试点，跑通完整发版周期） | M5 | T3.3–T3.9,T4.1–T4.5 | 客户工程，**不入公开仓** | **受阻（需真机或客户）** |
 | T5.2 | 效果归因报告：试点接入前 vs 接入后对比（p50 / p95 / 包体 / crash-free） | M5 | T5.1 | 报告含客户数据，**不入公开仓** | **受阻（需真机或客户）** |
 | T5.3 | 接入文档：5 分钟快速接入指南 + API 参考 + 故障排查 + 客户侧签名校验片段 | M5 | T5.1 | `docs/onboarding/quickstart-5min.md`、`docs/onboarding/README.md`、`docs/onboarding/unity.md`、`docs/client-profiles.md` | **部分实现**（**「没参与开发的工程师 ≤1 小时接入」需实测**） |
-| T5.4 | 云端控制台 v0：策略下发 + 性能看板 + 告警 + 运行期内容通道客户端接口 | M5 | T1.5,T4.5 | 私有仓 `ro-cloud/services/console/`（每 SDK 耗时 / 时机 / 结果 + 告警页 + 审计 + 策略下发转发）+ 端上内容通道接口 `core/kotlin/.../content/RoContentChannel.kt`；Swift `core/swift/Sources/RoContent/`（**对等移植**） | **部分实现**（**「≥1 个试点客户主动打开看板 ≥3 次/周」需客户**） |
+| T5.4 | 云端控制台 v0：策略下发 + 性能看板 + 告警 + 运行期内容通道客户端接口 | M5 | T1.5,T4.5 | 私有仓 `ro-cloud/crates/rocloud-console/`（每 SDK 耗时 / 时机 / 结果 + 告警页 + 审计 + 策略下发转发）+ 端上内容通道接口 `core/kotlin/.../content/RoContentChannel.kt`；Swift `core/swift/Sources/RoContent/`（**对等移植**） | **部分实现**（**「≥1 个试点客户主动打开看板 ≥3 次/周」需客户**） |
 | T5.5 | 定价模型与商务材料（1 页定价说明） | M5 | T5.4 | **含商务信息，不入公开仓** | **受阻（需真机或客户）** |
-| T5.6 | v1 复盘 + v2 范围确定（哪些假设被证伪、v2 是否做多商店出包编排） | M5 | T5.1–T5.5 | 复盘文档，**含内部信息，不入公开仓** | **未开始** |
+| T5.6 | v1 复盘 + v2 范围确定（哪些假设被证伪、v2 是否做多商店出包编排） | M5 | T5.1–T5.5 | 闭源仓 `doc/phase-1-retrospective.md`（**含内部信息，不入公开仓**）：§3 列出 **23 条被证伪的假设**（归纳为 6 种错误模式 + 6 条教训）、§8 给出 v2 范围结论（**多商店出包编排暂不投入** —— 从「既定排期」降级为「有前置条件的候选」，附两道启动条件） | **已实现**（三个交付项完成 2 个；**「真实客户原话」有意留空** —— T5.1 / T5.2 尚无客户数据，编出来比空着更糟） |
 
 ---
 
@@ -150,9 +150,10 @@
 > 但「未同意时 `AppsFlyerLib.init` 未被调用」这条断言需要真实 SDK 二进制 + 真机 + 字节码检查，
 > 本环境一样都给不了——**没有证据就不标完成**。
 >
-> T0.9 还有一处环境依赖：发布产物的 **cosign 签名 + SLSA provenance** 需要
-> Sigstore 的 OIDC 凭据与 CI secret，本环境不具备——**签名校验就绪前不得发布产物**
-> （ADR-007 硬规则 3）。
+> T0.9 的发布签名链（**cosign keyless 签名 + SLSA provenance**）**已在 `release.yml` 接好** ——
+> 签名、provenance、verify 三段都在，verify 失败会让整条流水线失败。
+> 剩下的是 **CI secret（Sigstore OIDC）与第一次打 tag**，本环境拿不到 ——
+> **签名校验就绪前不得发布产物**（ADR-007 硬规则 3）。
 
 ---
 
