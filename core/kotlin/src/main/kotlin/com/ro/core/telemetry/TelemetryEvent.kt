@@ -48,6 +48,92 @@ enum class TelemetryEventType(
     companion object {
         /** 目录里全部事件名（供测试断言「恰好 8 个」）。 */
         val ALL_EVENT_TYPES: List<String> = entries.map { it.eventType }
+
+        /**
+         * 必填字段（规范 §2 的「必填字段」列，**线上字段名**）。
+         *
+         * 这份声明是 **机器可读的合同副本**——
+         * `scripts/lib/telemetry_wire.py` 的 `carriers` 子命令会把它与
+         * **规范 §2 表格**、**Swift 侧同名声明**、**本实现的实际写入点**三方对账。
+         *
+         * > **为什么 Kotlin 也要声明**：Swift 侧早有这份声明，Kotlin 侧此前没有。
+         * > 没有它，「端上到底会往这个事件上写哪些字段」就只能靠**读代码**——
+         * > 而**声明**能被机器逐条核对。
+         */
+        fun requiredFields(type: TelemetryEventType): List<String> = when (type) {
+            SESSION_START -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "platform", "app_version",
+            )
+            SDK_INIT_BEGIN -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "sdk_id", "trigger", "priority",
+            )
+            SDK_INIT_END -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "sdk_id", "duration_ms", "result",
+            )
+            SDK_INIT_SKIPPED -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "sdk_id", "reason",
+            )
+            SDK_CIRCUIT_OPEN -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "sdk_id", "consecutive_failures", "fault_domain",
+            )
+            CONSENT_STATE -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "state", "source",
+            )
+            BUDGET_EXCEEDED -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "budget_kind", "actual", "limit",
+            )
+            SESSION_END -> listOf(
+                "session_id", "seq", "t_mono", "t_wall", "total_init_ms", "sdk_count",
+            )
+        }
+
+        /**
+         * 可选字段（规范 §2 的「可选字段」列，**线上字段名**）。
+         *
+         * v1.6 起，`ro.sdk.init.*` 三族事件也携带会话上下文
+         * （`platform` / `app_version` / `cold_start` / `device_class`）——
+         * 原因见规范 §2.4.1：此前这 4 个字段**只有** `ro.session.start` 一个携带者，
+         * 而 `ro.session.start` 是 P2（会话末才发）、且**在生产代码里根本没有调用点**。
+         */
+        fun optionalFields(type: TelemetryEventType): List<String> = when (type) {
+            SESSION_START -> listOf(
+                "cold_start", "device_class", "variant_id",
+            )
+            SDK_INIT_BEGIN -> listOf(
+                "requires_consent", "attempt", "variant_id", "sdk_version", "host_engine",
+                "platform", "app_version", "cold_start", "device_class",
+            )
+            SDK_INIT_END -> listOf(
+                "result_detail", "variant_id", "sdk_version", "host_engine",
+                "platform", "app_version", "cold_start", "device_class",
+            )
+            SDK_INIT_SKIPPED -> listOf(
+                "consent_state", "variant_id", "sdk_version", "host_engine",
+                "platform", "app_version", "cold_start", "device_class",
+            )
+            SDK_CIRCUIT_OPEN -> listOf(
+                "stack_digest",
+            )
+            CONSENT_STATE -> listOf(
+                "reason",
+            )
+            BUDGET_EXCEEDED -> listOf(
+                "sdk_id",
+            )
+            SESSION_END -> listOf(
+                "deferred_count", "partial",
+            )
+        }
+
+        /**
+         * 该事件是否允许携带 `variant_id`（规范 §2 的可选字段列里只有 4 个事件列了它）。
+         *
+         * **判定必须来自 [optionalFields]**（而不是另写一份名单）——
+         * 那份声明会被 `telemetry_wire.py carriers` 与规范逐条对账，
+         * 这里再从它派生，判定就与合同**同源**。
+         */
+        fun supportsVariantId(type: TelemetryEventType): Boolean =
+            optionalFields(type).contains("variant_id")
     }
 }
 

@@ -2,6 +2,7 @@ package com.ro.test
 
 import com.ro.core.telemetry.EventId
 import com.ro.core.telemetry.EventQueue
+import com.ro.core.telemetry.HostSessionContext
 import com.ro.core.telemetry.Outbox
 import com.ro.core.telemetry.SessionContext
 import com.ro.core.telemetry.TelemetryClient
@@ -179,11 +180,19 @@ fun telemetrySuite(r: TestRegistry) {
         test("P0 立即发送；P2 会话末才 flush") {
             val clock = FakeClock()
             val transport = RecordingTransport()
-            val client = TelemetryClient(SessionContext("s-prio", clock), transport)
+            val client = TelemetryClient(
+                SessionContext("s-prio", clock),
+                transport,
+                hostSessionContext = HostSessionContext(
+                    platform = "android",
+                    appVersion = "1.0.0",
+                    coldStart = true,
+                ),
+            )
             client.circuitOpen(0, 3, "java")
             Check.assertEquals(1, transport.sendCount, "P0 必须立即发送")
             Check.assertEquals("ro.sdk.circuit.open", transport.sent[0].type.eventType, "P0 的事件名不对")
-            client.sessionStart("android", "1.0.0", true)
+            client.sessionStart()
             client.flush()
             Check.assertEquals(1, transport.sendCount, "P2 不得提前发送")
             client.flush(force = true)
@@ -300,6 +309,122 @@ fun telemetrySuite(r: TestRegistry) {
             val c = EventId.compute("s", 0, "ro.sdk.init.begin", 0)
             val d = EventId.compute("s", 0, "ro.sdk.init.end", 1)
             Check.assertEquals(4, setOf(a, b, c, d).size, "四个不同的事件必须得到不同的 id")
+        }
+
+        // -------------------------------------------------------------- 会话上下文（spec §2.4）
+
+        test("会话上下文：init 三族事件自带 platform / app_version / cold_start / device_class") {
+            val clock = FakeClock()
+            val client = TelemetryClient(
+                SessionContext("s-hsc", clock),
+                RecordingTransport(),
+                hostSessionContext = HostSessionContext(
+                    platform = "android",
+                    appVersion = "2.3.4",
+                    coldStart = true,
+                    deviceClass = "high",
+                ),
+            )
+            val events = listOf(
+                client.sdkInitBegin(0, 0, 10, false)!!,
+                client.sdkInitEnd(0, 5, "ok")!!,
+                client.sdkInitSkipped(1, 1, null)!!,
+            )
+            for (event in events) {
+                val name = event.type.eventType
+                Check.assertEquals("android", event.payload.platform, "$name 必须带 platform")
+                Check.assertEquals("2.3.4", event.payload.appVersion, "$name 必须带 app_version")
+                Check.assertEquals(true, event.payload.coldStart == true, "$name 必须带 cold_start")
+                Check.assertEquals("high", event.payload.deviceClass, "$name 必须带 device_class")
+            }
+        }
+
+        test("会话上下文：宿主没注入 → 4 个字段**不存在**；sessionStart 产不出合法事件") {
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val client = TelemetryClient(SessionContext("s-nohsc", clock), transport)
+
+            val event = client.sdkInitEnd(0, 5, "ok")!!
+            Check.assertNull(event.payload.platform, "宿主没注入 → platform 必须是 null")
+            Check.assertNull(event.payload.appVersion, "宿主没注入 → app_version 必须是 null")
+            Check.assertNull(event.payload.coldStart, "宿主没注入 → cold_start 必须是 null")
+            Check.assertNull(event.payload.deviceClass, "宿主没注入 → device_class 必须是 null")
+            Check.assertFalse(
+                event.toJson().contains("platform"),
+                "没有值时 JSON 里 **不能** 出现 platform（不是空串）",
+            )
+
+            // `ro.session.start` 的 platform / app_version 是**必填** → 缺了就产不出合法事件。
+            Check.assertNull(client.sessionStart(), "宿主没注入 → sessionStart 不得产生事件")
+            Check.assertEquals(0, transport.sendCount, "没有事件就不该有发送")
+        }
+
+        test("会话上下文：注入一次，全会话复用（不出现第二个真源）") {
+            val clock = FakeClock()
+            val client = TelemetryClient(
+                SessionContext("s-once", clock),
+                RecordingTransport(),
+                hostSessionContext = HostSessionContext(
+                    platform = "ios",
+                    appVersion = "1.0.0",
+                    coldStart = false,
+                ),
+            )
+            val start = client.sessionStart()!!
+            val begin = client.sdkInitBegin(0, 0, 10, false)!!
+            Check.assertEquals(
+                start.payload.platform,
+                begin.payload.platform,
+                "sessionStart 与 init 事件的 platform 必须是**同一份**",
+            )
+            Check.assertEquals(
+                start.payload.appVersion,
+                begin.payload.appVersion,
+                "sessionStart 与 init 事件的 app_version 必须是**同一份**",
+            )
+        }
+
+        // -------------------------------------------------------------- variant_id 的携带者
+
+        test("variant_id：只有规范允许的 4 个事件才带；其余事件**不得**带") {
+            val clock = FakeClock()
+            val client = TelemetryClient(
+                SessionContext("s-var", clock),
+                RecordingTransport(),
+                hostSessionContext = HostSessionContext(platform = "android", appVersion = "1.0.0"),
+                variantProvider = { "exp_2026q3_sku_b" },
+            )
+
+            val allowed = listOf(
+                client.sessionStart()!!,
+                client.sdkInitBegin(0, 0, 10, false)!!,
+                client.sdkInitEnd(0, 5, "ok")!!,
+                client.sdkInitSkipped(1, 1, null)!!,
+            )
+            for (event in allowed) {
+                Check.assertEquals(
+                    "exp_2026q3_sku_b",
+                    event.payload.variantId,
+                    "${event.type.eventType} 允许带 variant_id",
+                )
+            }
+
+            val forbidden = listOf(
+                client.circuitOpen(0, 3, "java")!!,
+                client.consentState(1, 1, null)!!,
+                client.budgetExceeded("init_total", 400, 350, 0)!!,
+                client.sessionEnd(400, 2, 1, false)!!,
+            )
+            for (event in forbidden) {
+                Check.assertNull(
+                    event.payload.variantId,
+                    "${event.type.eventType} **不得**带 variant_id（规范 §2 的可选字段列里没有它）",
+                )
+                Check.assertFalse(
+                    event.toJson().contains("variant_id"),
+                    "${event.type.eventType} 的 JSON 里 **不能** 出现 variant_id",
+                )
+            }
         }
     }
 }

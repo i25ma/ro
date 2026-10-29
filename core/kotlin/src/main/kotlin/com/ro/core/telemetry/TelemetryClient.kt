@@ -18,6 +18,9 @@ package com.ro.core.telemetry
  *   **只有宿主知道**（绑定层的常量）；`null` = 宿主没声明 → 该字段**不存在**。
  * @property sdkVersions `sdk_id → 版本号` 对照——遥测规范 §3 的 `sdk_version`。
  *   宿主在接入时提供（一个 SDK 一个版本）；查不到 → 该字段**不存在**。
+ * @property hostSessionContext 宿主会话上下文——遥测规范 §2.4 的
+ *   `platform` / `app_version` / `cold_start` / `device_class`。
+ *   **宿主注入一次，全会话复用**；`null` = 宿主没注入 → 这 4 个字段**不存在**。
  */
 class TelemetryClient(
     val session: SessionContext,
@@ -27,6 +30,7 @@ class TelemetryClient(
     variantProvider: VariantProvider? = null,
     hostEngine: String? = null,
     sdkVersions: Map<Int, String> = emptyMap(),
+    hostSessionContext: HostSessionContext? = null,
 ) {
 
     /**
@@ -60,24 +64,48 @@ class TelemetryClient(
     @Volatile
     var sdkVersions: Map<Int, String> = sdkVersions
 
+    /**
+     * 宿主会话上下文（遥测规范 §2.4）——
+     * `platform` / `app_version` / `cold_start` / `device_class`。
+     *
+     * **由宿主注入一次，全会话复用**（规范 §2.4.2）。
+     * 这 4 个字段挂在 **两族事件** 上（`ro.session.start` 与 `ro.sdk.init.*`），
+     * 如果每个发事件的调用点各传一份，就出现了**两个真源**，迟早漂移。
+     *
+     * `null` = 宿主没注入 → 这 4 个字段**不存在**（不是空串、不是 `"unknown"`）。
+     *
+     * 为什么可后设：App 版本号常常随配置一起到达，
+     * 而遥测客户端在更早的时候就已经建好了（与 [hostEngine] 同理）。
+     */
+    @Volatile
+    var hostSessionContext: HostSessionContext? = hostSessionContext
+
     /** `off` 模式下本客户端 **完全惰性**：不分配序号、不落盘、不发送。 */
     val isEnabled: Boolean get() = transport.mode != TelemetryMode.OFF
 
     // ------------------------------------------------------------------ 事件
 
-    /** `ro.session.start`。 */
-    fun sessionStart(
-        platform: String,
-        appVersion: String,
-        coldStart: Boolean,
-        deviceClass: String? = null,
-    ): TelemetryEvent? = emit(TelemetryEventType.SESSION_START, null) {
-        it.copy(
-            platform = platform,
-            appVersion = appVersion,
-            coldStart = coldStart,
-            deviceClass = deviceClass,
-        )
+    /**
+     * `ro.session.start`。
+     *
+     * **会话上下文由宿主在构造期注入一次**（规范 §2.4.2）——
+     * 本方法**不再接受**平台 / 版本等参数：那 4 个字段同时挂在 `ro.sdk.init.*` 上，
+     * 每个发事件的调用点各传一份就会出现**两个真源**，迟早漂移。
+     *
+     * @return 产生的事件；宿主**没注入**会话上下文时返回 `null` 且**不产生事件**
+     *   —— `ro.session.start` 的 `platform` / `app_version` 是**必填**，
+     *   缺了就产不出合法事件（服务端按必填校验拒收，见规范 §2.4.2）。
+     */
+    fun sessionStart(): TelemetryEvent? {
+        val ctx = hostSessionContext ?: return null
+        return emit(TelemetryEventType.SESSION_START, null) {
+            it.copy(
+                platform = ctx.platform,
+                appVersion = ctx.appVersion,
+                coldStart = ctx.coldStart,
+                deviceClass = ctx.deviceClass,
+            )
+        }
     }
 
     /** `ro.sdk.init.begin`。 */
@@ -95,7 +123,7 @@ class TelemetryClient(
             priority = priority,
             requiresConsent = requiresConsent,
             attempt = attempt,
-        )
+        ).withHostSessionContext()
     }
 
     /** `ro.sdk.init.end`。 */
@@ -112,7 +140,7 @@ class TelemetryClient(
             result = result,
             // `ok` 时不上报 result_detail（telemetry-spec.md §3）。
             resultDetail = if (result == TelemetryNames.RESULT_OK) null else resultDetail,
-        )
+        ).withHostSessionContext()
     }
 
     /** `ro.sdk.init.skipped`。 */
@@ -126,7 +154,7 @@ class TelemetryClient(
             hostEngine = this@TelemetryClient.hostEngine,
             reason = TelemetryNames.reason(reason),
             consentState = consentState?.let { state -> TelemetryNames.consentState(state) },
-        )
+        ).withHostSessionContext()
     }
 
     /** `ro.sdk.circuit.open`。 */
@@ -233,6 +261,22 @@ class TelemetryClient(
 
     // ------------------------------------------------------------------ 内部
 
+    /**
+     * 把宿主会话上下文（规范 §2.4）写进 payload。
+     *
+     * **宿主没注入就不写** —— 字段**不存在**，不是空串、不是 `"unknown"`
+     * （与 `variant_id` / `device_class` / `sdk_version` 同一套规矩，见规范 §3）。
+     */
+    private fun TelemetryPayload.withHostSessionContext(): TelemetryPayload {
+        val ctx = this@TelemetryClient.hostSessionContext ?: return this
+        return copy(
+            platform = ctx.platform,
+            appVersion = ctx.appVersion,
+            coldStart = ctx.coldStart,
+            deviceClass = ctx.deviceClass,
+        )
+    }
+
     private fun emit(
         type: TelemetryEventType,
         sdkId: Int?,
@@ -242,7 +286,16 @@ class TelemetryClient(
         val seq = session.nextSeq()
         val now = session.now()
         // 变体：每次现问一次客户；返回 null → 字段 **不存在**（不是空串）。
-        val variant = variantProvider?.currentVariant()
+        //
+        // ⚠️ **只有规范 §2 的可选字段列里列了 `variant_id` 的事件才准带它**
+        // （`ro.session.start` + `ro.sdk.init.*` 共 4 个）。
+        // 判定来自 `optionalFields` 声明（与规范同源，`telemetry_wire.py carriers` 会对账），
+        // **不在这里硬写名单**——否则又是一份会与规范悄悄分叉的副本。
+        val variant = if (TelemetryEventType.supportsVariantId(type)) {
+            variantProvider?.currentVariant()
+        } else {
+            null
+        }
         val base = TelemetryPayload(
             sessionId = session.sessionId,
             seq = seq,

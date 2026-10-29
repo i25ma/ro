@@ -22,7 +22,8 @@ final class RoTelemetryTests: XCTestCase {
         session: SessionContext = SessionContext(sessionId: "session-1"),
         budget: Int = RoTelemetry.defaultOutboxByteBudget,
         hostEngine: String? = nil,
-        sdkVersions: [UInt32: String] = [:]
+        sdkVersions: [UInt32: String] = [:],
+        hostSessionContext: RoHostSessionContext? = nil
     ) -> RoTelemetry {
         RoTelemetry(
             clock: ManualRoClock(),
@@ -31,7 +32,23 @@ final class RoTelemetryTests: XCTestCase {
             session: session,
             outboxByteBudget: budget,
             hostEngine: hostEngine,
-            sdkVersions: sdkVersions
+            sdkVersions: sdkVersions,
+            hostSessionContext: hostSessionContext
+        )
+    }
+
+    /// 一个标准的宿主会话上下文（spec §2.4）。
+    private func standardSessionContext(
+        platform: String = "ios",
+        appVersion: String = "1.0.0",
+        coldStart: Bool? = true,
+        deviceClass: String? = nil
+    ) -> RoHostSessionContext {
+        RoHostSessionContext(
+            platform: platform,
+            appVersion: appVersion,
+            coldStart: coldStart,
+            deviceClass: deviceClass
         )
     }
 
@@ -112,9 +129,9 @@ final class RoTelemetryTests: XCTestCase {
     /// 任何事件都 **不得** 产出闭集之外的字段。
     func testNoFieldOutsideTheClosedDictionaryReachesAPayload() throws {
         let store = InMemoryRoTelemetryStore()
-        let telemetry = makeTelemetry(store: store)
+        let telemetry = makeTelemetry(store: store, hostSessionContext: standardSessionContext(deviceClass: "high"))
 
-        telemetry.emitSessionStart(platform: "ios", appVersion: "1.0.0", coldStart: true, deviceClass: "high")
+        telemetry.emitSessionStart()
         telemetry.emitSdkInitBegin(sdkId: 0, trigger: 1, priority: 10, requiresConsent: true)
         telemetry.emitSdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
         telemetry.emitSdkInitSkipped(sdkId: 1, reason: 1, consentState: "denied")
@@ -136,9 +153,9 @@ final class RoTelemetryTests: XCTestCase {
     /// 每个事件的 **必填字段** 都必须在 payload 里（spec §2 的「必填字段」列）。
     func testRequiredFieldsAreAlwaysPresent() throws {
         let store = InMemoryRoTelemetryStore()
-        let telemetry = makeTelemetry(store: store)
+        let telemetry = makeTelemetry(store: store, hostSessionContext: standardSessionContext())
 
-        telemetry.emitSessionStart(platform: "ios", appVersion: "1.0.0", coldStart: true, deviceClass: nil)
+        telemetry.emitSessionStart()
         telemetry.emitSdkInitBegin(sdkId: 0, trigger: 1, priority: 10, requiresConsent: true)
         telemetry.emitSdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
         telemetry.emitSdkInitSkipped(sdkId: 1, reason: 1, consentState: nil)
@@ -167,7 +184,7 @@ final class RoTelemetryTests: XCTestCase {
         for index in 0..<5 {
             telemetry.emitSdkInitBegin(sdkId: UInt32(index), trigger: 1, priority: 10, requiresConsent: false)
         }
-        telemetry.emitSessionStart(platform: "ios", appVersion: "1.0.0", coldStart: true, deviceClass: nil)
+        telemetry.emitSessionStart()
 
         let records = try store.all()
         XCTAssertEqual(records.count, 6)
@@ -318,7 +335,7 @@ final class RoTelemetryTests: XCTestCase {
         let telemetry = makeTelemetry(store: store, transport: transport, session: session)
 
         XCTAssertFalse(telemetry.isEnabled)
-        telemetry.emitSessionStart(platform: "ios", appVersion: "1.0.0", coldStart: true, deviceClass: nil)
+        telemetry.emitSessionStart()
         telemetry.emitSdkInitBegin(sdkId: 0, trigger: 1, priority: 10, requiresConsent: false)
         telemetry.emitCircuitOpen(sdkId: 0, consecutiveFailures: 3, faultDomain: "objc", stackDigest: nil)
         telemetry.flush(force: true)
@@ -397,6 +414,92 @@ final class RoTelemetryTests: XCTestCase {
         XCTAssertEqual(
             Set(withVariant),
             [.sessionStart, .sdkInitBegin, .sdkInitEnd, .sdkInitSkipped]
+        )
+    }
+
+    // MARK: - 会话上下文（spec §2.4）
+
+    /// `ro.sdk.init.*` 三族事件 **自带** 会话上下文（spec §2.4）。
+    ///
+    /// 原因：`ro.session.start` 是 P2（会话末才发）且**在生产代码里没有调用点**——
+    /// 此前这 4 个字段**一条都到不了服务端**。
+    func testSessionContextRidesOnInitEvents() throws {
+        let store = InMemoryRoTelemetryStore()
+        let telemetry = makeTelemetry(
+            store: store,
+            hostSessionContext: standardSessionContext(
+                platform: "ios",
+                appVersion: "2.3.4",
+                coldStart: true,
+                deviceClass: "high"
+            )
+        )
+
+        telemetry.emitSdkInitBegin(sdkId: 0, trigger: 1, priority: 10, requiresConsent: true)
+        telemetry.emitSdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
+        telemetry.emitSdkInitSkipped(sdkId: 1, reason: 1, consentState: "denied")
+
+        let records = try store.all()
+        XCTAssertEqual(records.count, 3)
+        for record in records {
+            XCTAssertEqual(
+                record.fields[RoTelemetryField.platform.rawValue], .string("ios"),
+                "\(record.eventType) 必须带 platform"
+            )
+            XCTAssertEqual(
+                record.fields[RoTelemetryField.appVersion.rawValue], .string("2.3.4"),
+                "\(record.eventType) 必须带 app_version"
+            )
+            XCTAssertEqual(
+                record.fields[RoTelemetryField.coldStart.rawValue], .bool(true),
+                "\(record.eventType) 必须带 cold_start"
+            )
+            XCTAssertEqual(
+                record.fields[RoTelemetryField.deviceClass.rawValue], .string("high"),
+                "\(record.eventType) 必须带 device_class"
+            )
+        }
+    }
+
+    /// 宿主**没注入**会话上下文 → 这 4 个字段 **不存在**（不是空串）。
+    ///
+    /// 而 `ro.session.start` 的 `platform` / `app_version` 是**必填**——
+    /// 缺了就**产不出合法事件**，因此 `emitSessionStart()` 直接不产生事件。
+    func testSessionContextAbsentWhenHostDidNotInject() throws {
+        let store = InMemoryRoTelemetryStore()
+        let telemetry = makeTelemetry(store: store)
+
+        telemetry.emitSdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
+        let records = try store.all()
+        XCTAssertEqual(records.count, 1)
+        XCTAssertNil(records[0].fields[RoTelemetryField.platform.rawValue])
+        XCTAssertNil(records[0].fields[RoTelemetryField.appVersion.rawValue])
+        XCTAssertNil(records[0].fields[RoTelemetryField.coldStart.rawValue])
+        XCTAssertNil(records[0].fields[RoTelemetryField.deviceClass.rawValue])
+
+        telemetry.emitSessionStart()
+        XCTAssertEqual(try store.all().count, 1, "缺必填上下文时不得产生 ro.session.start")
+    }
+
+    /// 会话上下文 **注入一次、全会话复用** —— 不出现第二个真源。
+    func testSessionContextIsInjectedOnceAndReused() throws {
+        let store = InMemoryRoTelemetryStore()
+        let telemetry = makeTelemetry(store: store, hostSessionContext: standardSessionContext())
+
+        telemetry.emitSessionStart()
+        telemetry.emitSdkInitBegin(sdkId: 0, trigger: 1, priority: 10, requiresConsent: true)
+
+        let records = try store.all()
+        XCTAssertEqual(records.count, 2)
+        XCTAssertEqual(
+            records[0].fields[RoTelemetryField.platform.rawValue],
+            records[1].fields[RoTelemetryField.platform.rawValue],
+            "sessionStart 与 init 事件的 platform 必须是**同一份**"
+        )
+        XCTAssertEqual(
+            records[0].fields[RoTelemetryField.appVersion.rawValue],
+            records[1].fields[RoTelemetryField.appVersion.rawValue],
+            "sessionStart 与 init 事件的 app_version 必须是**同一份**"
         )
     }
 

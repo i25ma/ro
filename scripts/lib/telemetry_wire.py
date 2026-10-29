@@ -457,6 +457,39 @@ def _table_rows(section):
     return rows
 
 
+def _table_blocks(section):
+    """把一节里的 Markdown 表格切成 [(表头单元格, 数据行)]。
+
+    **为什么需要按表头筛**：规范 §2 里除了事件目录表，还有 §2.4 的
+    「会话上下文携带者」表——它的第一列也是 `ro.session.start` 这种事件名。
+    只按「第一列长得像事件名」来收，会把说明表里的事件名也当成目录条目
+    （然后 severity 取到的是「**P2**」，于是闭集对账报出一堆假分歧）。
+    """
+    blocks = []
+    header = None
+    rows: list[list[str]] = []
+    for line in section.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            if header is not None and rows:
+                blocks.append((header, rows))
+            header = None
+            rows = []
+            continue
+        cells = [c.strip() for c in stripped.split("|")[1:-1]]
+        if not cells:
+            continue
+        if "---" in stripped:
+            continue
+        if header is None:
+            header = cells
+            continue
+        rows.append(cells)
+    if header is not None and rows:
+        blocks.append((header, rows))
+    return blocks
+
+
 def _camel_to_snake(name):
     out = []
     for ch in name:
@@ -476,7 +509,16 @@ def parse_spec_catalog(path):
     section = _spec_section(text, "## 2.")
     if section is None:
         raise OSError("遥测规范里找不到 §2 事件目录")
-    for cells in _table_rows(section):
+    # 只认 **表头第一列是 `event_type`** 的那张表——§2 里还有 §2.4 的说明表，
+    # 它的第一列也是事件名，按「长得像」收会把说明表当目录。
+    catalog = None
+    for header, rows in _table_blocks(section):
+        if header and header[0] == "event_type":
+            catalog = rows
+            break
+    if catalog is None:
+        raise OSError("遥测规范 §2 里找不到表头「| event_type | ... |」")
+    for cells in catalog:
         if len(cells) < 3:
             continue
         name = _unquote(cells[0])
@@ -832,6 +874,723 @@ def cmd_catalog(args) -> int:
     return 1 if problems else 0
 
 
+# ---------------------------------------------------------------------------
+# 5. 逐事件「携带者」对账（`carriers` 子命令）
+# ---------------------------------------------------------------------------
+#
+# 为什么需要它
+# ------------
+# `wire` 对账的是 **字段字典**（§3）的**类型**，`catalog` 对账的是 **事件目录**（§2）的
+# **封闭性**。但规范 §2 还有第三维信息，此前 **没有人核对过**：
+#
+#   **每个事件到底能带哪些字段**（必填列 + 可选列）。
+#
+# 它的形状是「**同一批字段出现在哪些事件上**」。而这一维恰好是最容易悄悄分叉的：
+#
+#   * 规范说 `variant_id` 只在 4 个事件上可选，Kotlin 却在 **所有**事件上无条件写；
+#   * 规范说 `platform` 只有 `ro.session.start` 携带，于是 init 事件到服务端时
+#     **一条会话上下文都不带**（而 `ro.session.start` 是 P2，还 **没有生产调用点**）；
+#   * 字段字典 33 个、事件目录 8 个，两份实现 **各自自洽**——
+#     但「事件 × 字段」的这张 **矩阵**没人对过账。
+#
+# 本子命令做七轮对账
+# ------------------
+#   C-1 规范 §2 的「必填字段」列 ↔ Kotlin `TelemetryEventType.requiredFields`
+#   C-2 规范 §2 的「可选字段」列 ↔ Kotlin `TelemetryEventType.optionalFields`
+#   C-3 规范 §2 的「必填字段」列 ↔ Swift  `RoTelemetryEventType.requiredFields`
+#   C-4 规范 §2 的「可选字段」列 ↔ Swift  `RoTelemetryEventType.optionalFields`
+#   C-5 两端 **实际写入点** ⊆ 规范允许该事件携带的字段集（**不得**越界写）
+#   C-6 两端 **必填字段** 必须真的被写入（不得只在纸面上声明）
+#   C-7 两端 **通用写入点** 的字段必须被逐事件门控，且门控判定 **来自声明**
+#
+# 「通用写入点」= 不随事件变化的那部分（`emit()` 里写的公共字段）。
+# 这里的规则是：**无条件写的字段，必须每个事件都允许**；
+# **条件写的字段**（写在 `if` 块里 / 值是可空参数）必须 **逐事件门控**，
+# 且门控的判定必须 **从声明派生**（`optionalFields`）——
+# 否则又是一份会与规范悄悄分叉的副本。
+
+COMMON_FIELDS = ("session_id", "seq", "t_mono", "t_wall")
+"""每个事件都必带的公共字段（规范 §2 必填列的前 4 项）。"""
+
+VARIANT_FIELD = "variant_id"
+"""唯一「不是每个事件都能带」的常用字段（规范 §2 的可选列里只有 4 个事件列了它）。"""
+
+
+def _split_field_cell(cell):
+    """把规范表格里的「必填字段 / 可选字段」单元格拆成字段名列表。"""
+    out = []
+    for token in cell.split(","):
+        name = _clean_token(token)
+        if name:
+            out.append(name)
+    return out
+
+
+def parse_spec_event_fields(path):
+    """解析规范 §2 的事件目录 → {事件名: {"required": [...], "optional": [...]}}。"""
+    text = io.open(path, encoding="utf-8").read()
+    section = _spec_section(text, "## 2.")
+    if section is None:
+        raise OSError("遥测规范里找不到 §2 事件目录")
+    out = {}
+    for header, rows in _table_blocks(section):
+        if not header or header[0] != "event_type":
+            continue
+        for cells in rows:
+            if len(cells) < 5:
+                continue
+            name = _unquote(cells[0])
+            if not re.match(r"^ro\.[a-z0-9_]+(\.[a-z0-9_]+)+$", name):
+                continue
+            out[name] = {
+                "required": _split_field_cell(cells[3]),
+                "optional": _split_field_cell(cells[4]),
+            }
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 5.1 声明（Kotlin / Swift 各自的「这份事件能带哪些字段」名单）
+# ---------------------------------------------------------------------------
+KOTLIN_DECL_FUN_RE = re.compile(
+    r"fun\s+(requiredFields|optionalFields)\s*\(\s*type\s*:\s*TelemetryEventType\s*\)"
+)
+KOTLIN_LISTOF_RE = re.compile(r"([A-Z][A-Z0-9_]*)\s*->\s*listOf\((.*?)\)", re.S)
+KOTLIN_EVENT_CONST_RE = re.compile(r'([A-Z][A-Z0-9_]*)\("((?:ro\.)[a-z0-9_.]+)"')
+
+
+def parse_kotlin_declared_fields(path):
+    """解析 Kotlin `TelemetryEventType.requiredFields / optionalFields` → {事件名: 字段集}。"""
+    text = io.open(path, encoding="utf-8", errors="replace").read()
+    const_to_event = {}
+    for m in KOTLIN_EVENT_CONST_RE.finditer(text):
+        const_to_event[m.group(1)] = m.group(2)
+    out = {"required": {}, "optional": {}}
+    for kind, prop in (("required", "requiredFields"), ("optional", "optionalFields")):
+        idx = text.find("fun %s(" % prop)
+        if idx < 0:
+            raise OSError("Kotlin 遥测里找不到 `fun %s(` 声明" % prop)
+        when_at = text.find("when (type)", idx)
+        if when_at < 0:
+            raise OSError("Kotlin 的 `%s` 声明不是 when 分支" % prop)
+        # 用括号配平切 when 块——按缩进找 `}` 会一路吃到 companion 对象的收尾，
+        # 把 optionalFields 的分支也吞进来（两份声明互相污染）。
+        brace = text.find("{", when_at)
+        end = _match_brace(text, brace) if brace >= 0 else -1
+        block = text[when_at:end + 1] if end > 0 else text[when_at:]
+        for branch in KOTLIN_LISTOF_RE.finditer(block):
+            const = branch.group(1)
+            event = const_to_event.get(const)
+            if not event:
+                continue
+            fields = re.findall(r'"([a-z0-9_]+)"', branch.group(2))
+            out[kind][event] = fields
+    return out
+
+
+def parse_swift_declared_fields(path):
+    """解析 Swift `RoTelemetryEventType.requiredFields / optionalFields` → {事件名: 字段集}。"""
+    text = io.open(path, encoding="utf-8", errors="replace").read()
+    raw_map = parse_swift_field_raw_values(path)
+    # `parse_swift_event_types` 给的是 {事件名: case 名}；这里要反过来。
+    event_of_case = {v: k for k, v in parse_swift_event_types(path).items()}
+    out = {"required": {}, "optional": {}}
+    for kind, prop in (("required", "requiredFields"), ("optional", "optionalFields")):
+        idx = text.find("public var %s: [RoTelemetryField]" % prop)
+        if idx < 0:
+            raise OSError("Swift 里找不到 `public var %s`" % prop)
+        brace = text.find("{", idx)
+        end = _match_brace(text, brace) if brace >= 0 else -1
+        block = text[idx:end + 1] if end > 0 else text[idx:]
+        for m in re.finditer(r"case\s+\.(\w+)\s*:\s*return\s*\[([^\]]*)\]", block, re.S):
+            event = event_of_case.get(m.group(1))
+            if not event:
+                continue
+            fields = []
+            for token in re.findall(r"\.(\w+)", m.group(2)):
+                wire = raw_map.get(token)
+                if wire:
+                    fields.append(wire)
+            out[kind][event] = fields
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 5.2 函数体提取（括号配平；字符串与行注释不算括号）
+# ---------------------------------------------------------------------------
+def _strip_code_noise(text):
+    """去掉行注释与字符串字面量（避免注释里的括号/字段名干扰解析）。"""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == '"':
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            out.append('""')
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _match_brace(text, open_at):
+    """返回与 `text[open_at]`（必须是 `{`）配平的 `}` 的下标；找不到返回 -1。"""
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _match_paren(text, open_at):
+    """返回与 `text[open_at]`（必须是 `(`）配平的 `)` 的下标；找不到返回 -1。"""
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+KOTLIN_FUN_RE = re.compile(
+    r"(?m)^(?P<head>[ \t]*"
+    r"(?:(?:private|internal|public|protected|override|suspend|inline|operator|final)[ \t]+)*)"
+    r"fun[ \t]+(?P<name>[A-Za-z0-9_.]+)[ \t]*\("
+)
+SWIFT_FUN_RE = re.compile(
+    r"(?m)^[ \t]*"
+    r"(?:(?:@[A-Za-z]+[ \t]*)*"
+    r"(?:public|private|internal|fileprivate|open|static|final|override|mutating)[ \t]+)*"
+    r"func[ \t]+(?P<name>[A-Za-z0-9_]+)[ \t]*\("
+)
+
+
+def extract_kotlin_functions(path):
+    """按 `fun` 头 + 括号配平切出 Kotlin 函数体 → (函数表, 扩展函数名集合)。
+
+    函数体从 **`fun` 关键字**起算（不是从 `{` 起算）——
+    Kotlin 的表达式体函数（`fun f(): T = emit(...) { ... }`）把 `emit(...)` 写在
+    `{` **之前**，只取 `{` 之后会漏掉「这个函数发的是哪个事件」。
+
+    扩展函数名集合用于调用图归集：`it.copy(...).withHostSessionContext()` 里
+    `withHostSessionContext` 是本文件的扩展函数，可以顺着它归集写入点；
+    而 `TelemetryNames.consentState(...)` 是**别的对象**的方法，
+    **不能**顺着它归集（否则 `ro.sdk.init.skipped` 会被算上 `state` / `source`）。
+    """
+    text = _strip_code_noise(io.open(path, encoding="utf-8", errors="replace").read())
+    out = {}
+    extensions = set()
+    for m in KOTLIN_FUN_RE.finditer(text):
+        raw_name = m.group("name")
+        name = raw_name.split(".")[-1]
+        if "." in raw_name:
+            extensions.add(name)
+        fun_start = m.start("head") + len(m.group("head"))
+        paren = text.index("(", m.end() - 1)
+        close = _match_paren(text, paren)
+        if close < 0:
+            continue
+        brace = text.find("{", close)
+        if brace < 0:
+            continue
+        end = _match_brace(text, brace)
+        body = text[fun_start:end + 1] if end > 0 else text[fun_start:]
+        out.setdefault(name, []).append(body)
+    return out, extensions
+
+
+def extract_swift_functions(path):
+    """按 `func` 头 + 括号配平切出 Swift 函数体 → {函数名: [函数体文本, ...]}。"""
+    text = _strip_code_noise(io.open(path, encoding="utf-8", errors="replace").read())
+    out = {}
+    for m in SWIFT_FUN_RE.finditer(text):
+        name = m.group("name")
+        paren = text.index("(", m.end() - 1)
+        close = _match_paren(text, paren)
+        if close < 0:
+            continue
+        brace = text.find("{", close)
+        if brace < 0:
+            continue
+        end = _match_brace(text, brace)
+        body = text[brace:end + 1] if end > 0 else text[brace:]
+        out.setdefault(name, []).append(body)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 5.3 写入点
+# ---------------------------------------------------------------------------
+KOTLIN_NAMED_ARG_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)([^,]*)")
+SWIFT_SET_RE2 = re.compile(r"\.set\(\s*\.([A-Za-z0-9_]+)\s*,")
+KOTLIN_EMIT_RE = re.compile(r"\bemit\(\s*TelemetryEventType\.([A-Z][A-Z0-9_]*)\s*,")
+SWIFT_EMIT_RE = re.compile(r"\bemit\(\s*\.(\w+)\s*,")
+KOTLIN_PARAM_RE = re.compile(r"([A-Za-z0-9_]+)\s*:\s*([A-Za-z0-9_<>?]+)")
+SWIFT_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+
+def _kotlin_named_args(call_text):
+    """从一个 `copy(...)` / `TelemetryPayload(...)` 的实参文本里取出 `名 = 值` 对。"""
+    return [(m.group(1), m.group(2).strip()) for m in KOTLIN_NAMED_ARG_RE.finditer(call_text)]
+
+
+def _kotlin_call_args(body, call_name):
+    """取出函数体里所有 `call_name(` 的实参文本（括号配平）。"""
+    out = []
+    for m in re.finditer(r"\b%s\s*\(" % re.escape(call_name), body):
+        open_at = body.index("(", m.end() - 1)
+        close = _match_paren(body, open_at)
+        if close < 0:
+            continue
+        out.append((open_at, close, body[open_at + 1:close]))
+    return out
+
+
+def _entry_functions(funcs, emit_re, name_to_event):
+    """每个事件的 **发射入口函数** 是谁 → {事件名: 函数名}。
+
+    入口函数的判据：函数体里有 `emit(...)` 且参数指向该事件。
+    一个文件里可能有多个函数发同一个事件（例如 `emitSessionEnd` 与 `endSession`），
+    这里取 **第一个** 作为入口——写入点归集是并集，取谁不影响结论。
+    """
+    out = {}
+    for name, bodies in funcs.items():
+        for body in bodies:
+            m = emit_re.search(body)
+            if not m:
+                continue
+            event = name_to_event.get(m.group(1))
+            if event and event not in out:
+                out[event] = name
+    return out
+
+
+def _emit_sdk_argument(funcs, emit_re, name_to_event):
+    """Kotlin：`emit(TYPE, sdkId)` 的第二个实参 → {事件名: 实参文本}。"""
+    out = {}
+    for name, bodies in funcs.items():
+        for body in bodies:
+            m = emit_re.search(body)
+            if not m:
+                continue
+            event = name_to_event.get(m.group(1))
+            if not event:
+                continue
+            em = re.search(
+                r"\bemit\(\s*TelemetryEventType\.%s\s*,\s*([^)]*)\)" % re.escape(m.group(1)),
+                body,
+            )
+            if em:
+                out[event] = em.group(1).strip()
+    return out
+
+
+def resolve_calls(body, funcs, generic_names, extensions):
+    """函数体里调用了哪些 **本文件内定义** 的函数（用于跨辅助函数归集写入点）。
+
+    两条规则：
+    - **限定调用**（`X.foo(...)`）只在 `foo` 是本文件的 **扩展函数** 时才顺着它走——
+      否则 `TelemetryNames.consentState(...)` 会被误算成调用了本文件的 `consentState(...)`，
+      把 `ro.consent.state` 的字段算到别的头上。
+    - **非限定调用**（`foo(...)`）照常顺着走。
+    """
+    known = set(funcs.keys())
+    out = set()
+    for m in re.finditer(r"(?<![.\w])([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+        name = m.group(1)
+        if name in known and name not in generic_names:
+            out.add(name)
+    for m in re.finditer(r"\.([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+        name = m.group(1)
+        if name in extensions and name in known and name not in generic_names:
+            out.add(name)
+    return out
+
+
+def transitive_writes(entry, funcs, generic_names, wire_map, extensions):
+    """从入口函数出发，跨辅助函数归集写入点（**不展开**通用写入函数）。"""
+    seen = set()
+    stack = [entry]
+    fields = set()
+    while stack:
+        name = stack.pop()
+        if name in seen or name in generic_names:
+            continue
+        seen.add(name)
+        for body in funcs.get(name, []):
+            for m in SWIFT_SET_RE2.finditer(body):
+                fields.add(wire_map.get(m.group(1), m.group(1)))
+            for _, _, args in _kotlin_call_args(body, "copy"):
+                for fname, _ in _kotlin_named_args(args):
+                    fields.add(camel_to_snake(fname))
+            stack.extend(resolve_calls(body, funcs, generic_names, extensions))
+    return fields
+
+
+def generic_writes(funcs, generic_names, wire_map):
+    """通用写入函数写了哪些字段（公共字段 + 条件字段）。"""
+    fields = set()
+    for name in generic_names:
+        for body in funcs.get(name, []):
+            for m in SWIFT_SET_RE2.finditer(body):
+                fields.add(wire_map.get(m.group(1), m.group(1)))
+            for call_name in ("copy", "TelemetryPayload"):
+                for _, _, args in _kotlin_call_args(body, call_name):
+                    for fname, _ in _kotlin_named_args(args):
+                        fields.add(camel_to_snake(fname))
+    return fields
+
+
+def _kotlin_nullable_locals(body):
+    """函数体里哪些局部 `val` 是 **可空** 的。
+
+    判据：从该 `val` 的声明行到 **下一个同缩进的 `val` 声明**之间出现过 `null`。
+    （只看声明那一行不够——`val x = if (...) { ... } else { null }` 的 null 在下面几行。）
+    """
+    lines = body.splitlines()
+    starts = []
+    for i, line in enumerate(lines):
+        m = re.match(r"^([ \t]*)val\s+([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if m:
+            starts.append((i, len(m.group(1)), m.group(2)))
+    out = {}
+    for idx, (i, indent, name) in enumerate(starts):
+        end = len(lines)
+        for j, indent2, _ in starts[idx + 1:]:
+            if indent2 == indent:
+                end = j
+                break
+        out[name] = "null" in "\n".join(lines[i:end])
+    return out
+
+
+def _kotlin_nullable_params(body):
+    """函数体（连同签名）里哪些参数是 **可空** 的（类型带 `?`）。"""
+    out = {}
+    head = body[: body.find(")") + 1] if ")" in body else body
+    for m in KOTLIN_PARAM_RE.finditer(head):
+        out[m.group(1)] = m.group(2).endswith("?")
+    return out
+
+
+def kotlin_conditional_generic_fields(funcs, generic_names):
+    """Kotlin 通用写入点里，哪些字段是 **条件写**（值可能为 null）。"""
+    conditional = set()
+    for name in generic_names:
+        for body in funcs.get(name, []):
+            nullables = _kotlin_nullable_params(body)
+            locals_ = _kotlin_nullable_locals(body)
+            for call_name in ("copy", "TelemetryPayload"):
+                for _, _, args in _kotlin_call_args(body, call_name):
+                    for fname, value in _kotlin_named_args(args):
+                        if nullables.get(value) is True:
+                            conditional.add(camel_to_snake(fname))
+                        elif value in locals_ and locals_[value]:
+                            conditional.add(camel_to_snake(fname))
+    return conditional
+
+
+def _depth_at(text, pos):
+    """`pos` 之前未配平的 `{` 的个数（函数体自己的 `{` 记作 1）。"""
+    depth = 0
+    for i in range(pos):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+    return depth
+
+
+def swift_conditional_generic_fields(funcs, generic_names, wire_map):
+    """Swift 通用写入点里，哪些字段是 **条件写**（写在 `if` 块里）。
+
+    判据用 **相对深度**：函数体自身的 `{` 是深度 1，写在某个 `if` 块里就是深度 ≥ 2。
+    （用「往前找最近的 `{`」不行——函数体自己的 `{` 会把顶层写入也判成条件写。）
+    """
+    conditional = set()
+    for name in generic_names:
+        for body in funcs.get(name, []):
+            for m in SWIFT_SET_RE2.finditer(body):
+                if _depth_at(body, m.start()) >= 2:
+                    conditional.add(wire_map.get(m.group(1), m.group(1)))
+    return conditional
+
+
+def cmd_carriers(args) -> int:
+    root = args.root
+    spec_path = os.path.join(root, "spec", "telemetry-spec.md")
+    kotlin_types = os.path.join(
+        root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core",
+        "telemetry", "TelemetryEvent.kt",
+    )
+    kotlin_client = os.path.join(
+        root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core",
+        "telemetry", "TelemetryClient.kt",
+    )
+    swift_types = os.path.join(
+        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTypes.swift"
+    )
+    swift_client = os.path.join(
+        root, "core", "swift", "Sources", "RoTelemetry", "RoTelemetry.swift",
+    )
+
+    spec = parse_spec_event_fields(spec_path)
+    kotlin_decl = parse_kotlin_declared_fields(kotlin_types)
+    swift_decl = parse_swift_declared_fields(swift_types)
+
+    problems = []
+
+    # ── C-1 / C-2 规范 ↔ Kotlin 声明 ─────────────────────────────────────
+    for kind, label in (("required", "C-1 必填"), ("optional", "C-2 可选")):
+        spec_map = {e: set(v[kind]) for e, v in spec.items()}
+        for event in sorted(spec_map):
+            got = set(kotlin_decl[kind].get(event, []))
+            want = spec_map[event]
+            for miss in sorted(want - got):
+                problems.append("%s %s：Kotlin 声明缺少 %s" % (label, event, miss))
+            for extra in sorted(got - want):
+                problems.append("%s %s：Kotlin 声明多出 %s（规范里没有）" % (label, event, extra))
+
+    # ── C-3 / C-4 规范 ↔ Swift 声明 ──────────────────────────────────────
+    for kind, label in (("required", "C-3 必填"), ("optional", "C-4 可选")):
+        spec_map = {e: set(v[kind]) for e, v in spec.items()}
+        for event in sorted(spec_map):
+            got = set(swift_decl[kind].get(event, []))
+            want = spec_map[event]
+            for miss in sorted(want - got):
+                problems.append("%s %s：Swift 声明缺少 %s" % (label, event, miss))
+            for extra in sorted(got - want):
+                problems.append("%s %s：Swift 声明多出 %s（规范里没有）" % (label, event, extra))
+
+    # ── 写入点 ───────────────────────────────────────────────────────────
+    kotlin_text = io.open(kotlin_types, encoding="utf-8", errors="replace").read()
+    kotlin_const_to_event = {}
+    for m in KOTLIN_EVENT_CONST_RE.finditer(kotlin_text):
+        kotlin_const_to_event[m.group(1)] = m.group(2)
+    swift_case_to_event = {
+        v: k for k, v in parse_swift_event_types(swift_types).items()
+    }
+
+    kfuncs, k_extensions = extract_kotlin_functions(kotlin_client)
+    sfuncs = extract_swift_functions(swift_client)
+    swift_wire = parse_swift_field_raw_values(swift_types)
+
+    k_generic = ("emit",)
+    s_generic = ("emit", "basePayload")
+
+    k_entry = _entry_functions(kfuncs, KOTLIN_EMIT_RE, kotlin_const_to_event)
+    s_entry = _entry_functions(sfuncs, SWIFT_EMIT_RE, swift_case_to_event)
+    k_sdk_arg = _emit_sdk_argument(kfuncs, KOTLIN_EMIT_RE, kotlin_const_to_event)
+
+    k_trans = {}
+    for event, entry in k_entry.items():
+        k_trans[event] = transitive_writes(entry, kfuncs, k_generic, {}, k_extensions)
+    s_trans = {}
+    for event, entry in s_entry.items():
+        s_trans[event] = transitive_writes(entry, sfuncs, s_generic, swift_wire, set())
+
+    # ── C-5 越界写 ───────────────────────────────────────────────────────
+    for event in sorted(spec):
+        allowed = set(spec[event]["required"]) | set(spec[event]["optional"])
+        for label, trans in (("Kotlin", k_trans), ("Swift", s_trans)):
+            got = trans.get(event)
+            if got is None:
+                problems.append("C-5 越界写：%s 侧找不到 %s 的发射入口" % (label, event))
+                continue
+            for extra in sorted(got - allowed):
+                problems.append(
+                    "C-5 越界写：%s 的 %s 写了规范没允许的字段 %s" % (label, event, extra)
+                )
+
+    # ── 通用写入点的字段集合（先算，C-6 与 C-7 都要用）──────────────────
+    k_gen_fields = generic_writes(kfuncs, k_generic, {})
+    s_gen_fields = generic_writes(sfuncs, s_generic, swift_wire)
+    k_cond = kotlin_conditional_generic_fields(kfuncs, k_generic)
+    s_cond = swift_conditional_generic_fields(sfuncs, s_generic, swift_wire)
+
+    # ── C-6 该带的字段必须 **真有写入点** ───────────────────────────────
+    #
+    # 「可写集合」= 事件自己的函数写的 ∪ 通用写入点无条件写的
+    #            ∪ 通用写入点条件写且本事件允许的。
+    #
+    # > **为什么不能只看「写了什么」**：`⊆ 允许集` 只能抓 **越界写**，
+    # > 抓不到 **漏写**——把 `platform` 的写入整段删掉，剩下的依然「没越界」，
+    # > 门禁照样全绿。而规范说这个事件 **能带** `platform`，
+    # > 就意味着实现里 **必须有一个写它的地方**。
+    for event in sorted(spec):
+        allowed = set(spec[event]["required"]) | set(spec[event]["optional"])
+        for label, trans, decl in (
+            ("Kotlin", k_trans, kotlin_decl),
+            ("Swift", s_trans, swift_decl),
+        ):
+            impl_allowed = set(decl["required"].get(event, [])) | set(
+                decl["optional"].get(event, [])
+            )
+            gen_uncond, gen_cond = (
+                (k_gen_fields - k_cond, k_cond)
+                if label == "Kotlin"
+                else (s_gen_fields - s_cond, s_cond)
+            )
+            writable = (trans.get(event) or set()) | gen_uncond | (gen_cond & impl_allowed)
+            for want in sorted(allowed - writable):
+                problems.append(
+                    "C-6 缺写入点：%s 的 %s 没有 %s 的写入点"
+                    "（规范说它可以携带该字段）" % (label, event, want)
+                )
+
+    # ── C-7 通用写入点必须被逐事件门控 ───────────────────────────────────
+    for label, gen, cond in (
+        ("Kotlin", k_gen_fields, k_cond),
+        ("Swift", s_gen_fields, s_cond),
+    ):
+        unconditional = gen - cond
+        for event in sorted(spec):
+            allowed = set(spec[event]["required"]) | set(spec[event]["optional"])
+            for field in sorted(unconditional - allowed):
+                problems.append(
+                    "C-7 通用写入：%s 的通用写入点无条件写 %s，"
+                    "但规范不允许 %s 携带它" % (label, field, event)
+                )
+
+    # ── C-8 Kotlin 的 sdk_id 口径 ────────────────────────────────────────
+    for event in sorted(spec):
+        allowed = set(spec[event]["required"]) | set(spec[event]["optional"])
+        arg = k_sdk_arg.get(event)
+        if arg is None:
+            problems.append("C-8 sdk_id：Kotlin 的 %s 找不到 emit 调用" % event)
+            continue
+        wants = "sdk_id" in allowed
+        passes = arg.strip() != "null"
+        if wants and not passes:
+            problems.append(
+                "C-8 sdk_id：规范允许 %s 携带 sdk_id，Kotlin 却传了 null" % event
+            )
+        if not wants and passes:
+            problems.append(
+                "C-8 sdk_id：规范不允许 %s 携带 sdk_id，Kotlin 却传了 %s" % (event, arg)
+            )
+
+    # ── C-9 variant_id 的门控必须来自声明 ────────────────────────────────
+    kotlin_supports = _extract_kotlin_supports_variant_id(kotlin_types)
+    swift_supports = _extract_swift_supports_variant_id(swift_types)
+    if kotlin_supports is None:
+        problems.append("C-9 variant_id：Kotlin 里找不到 `supportsVariantId`")
+    elif "optionalFields(" not in kotlin_supports:
+        problems.append(
+            "C-9 variant_id：Kotlin 的 supportsVariantId 必须从 `optionalFields(` 派生"
+        )
+    elif VARIANT_FIELD not in kotlin_supports:
+        problems.append(
+            "C-9 variant_id：Kotlin 的 supportsVariantId 必须以 \"%s\" 为判据" % VARIANT_FIELD
+        )
+    if swift_supports is None:
+        problems.append("C-9 variant_id：Swift 里找不到 `supportsVariantId`")
+    elif "optionalFields" not in swift_supports:
+        problems.append(
+            "C-9 variant_id：Swift 的 supportsVariantId 必须从 `optionalFields` 派生"
+        )
+    elif ".variantId" not in swift_supports:
+        problems.append(
+            "C-9 variant_id：Swift 的 supportsVariantId 必须以 `.variantId` 为判据"
+        )
+
+    # ── C-10 variant_id 的写入点必须被门控 ───────────────────────────────
+    for label, funcs, generic in (
+        ("Kotlin", kfuncs, k_generic),
+        ("Swift", sfuncs, s_generic),
+    ):
+        bodies = []
+        for name in generic:
+            bodies.extend(funcs.get(name, []))
+        joined = "\n".join(bodies)
+        written_generic = set()
+        for m in SWIFT_SET_RE2.finditer(joined):
+            written_generic.add(camel_to_snake(m.group(1)))
+        for m in KOTLIN_NAMED_ARG_RE.finditer(joined):
+            written_generic.add(camel_to_snake(m.group(1)))
+        if VARIANT_FIELD not in written_generic:
+            problems.append(
+                "C-10 variant_id：%s 的通用写入点里找不到 variant_id 的写入" % label
+            )
+        if "supportsVariantId" not in joined:
+            problems.append(
+                "C-10 variant_id：%s 的 variant_id 写入点必须被 `supportsVariantId` 门控" % label
+            )
+
+    # ── C-11 每个事件都必须有发射入口 ────────────────────────────────────
+    for label, trans in (("Kotlin", k_trans), ("Swift", s_trans)):
+        for event in sorted(spec):
+            if event not in trans:
+                problems.append("C-11 发射入口：%s 侧没有 %s 的发射函数" % (label, event))
+
+    print("SPEC\tevents=%d" % len(spec))
+    print("KOTLIN\tdeclared=%d written=%d" % (len(kotlin_decl["required"]), len(k_trans)))
+    print("SWIFT\tdeclared=%d written=%d" % (len(swift_decl["required"]), len(s_trans)))
+    for p in problems:
+        print("HIT\t%s" % p)
+    print("SCAN\thits=%d" % len(problems))
+    return 1 if problems else 0
+
+
+def _extract_kotlin_supports_variant_id(path):
+    """取出 Kotlin `supportsVariantId` 的实现文本。
+
+    它的函数体可能是 **表达式体**（`fun f(): T = expr`），
+    所以按「**同缩进的下一条语句**」切，而不是找花括号。
+    """
+    text = io.open(path, encoding="utf-8", errors="replace").read()
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^([ \t]*)(?:private |internal |public |protected )?fun\s+supportsVariantId\s*\(", line)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        chunk = [line]
+        for nxt in lines[i + 1:]:
+            if not nxt.strip():
+                chunk.append(nxt)
+                continue
+            cur = len(nxt) - len(nxt.lstrip())
+            if cur <= indent:
+                break
+            chunk.append(nxt)
+        return "\n".join(chunk)
+    return None
+
+
+def _extract_swift_supports_variant_id(path):
+    """取出 Swift `supportsVariantId` 的属性体文本。"""
+    text = _strip_code_noise(io.open(path, encoding="utf-8", errors="replace").read())
+    idx = text.find("public var supportsVariantId")
+    if idx < 0:
+        return None
+    brace = text.find("{", idx)
+    if brace < 0:
+        return None
+    end = _match_brace(text, brace)
+    return text[brace:end + 1] if end > 0 else text[brace:]
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="遥测线格式三方对账")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -841,6 +1600,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("catalog")
     p.add_argument("--root", required=True, help="ro 仓库根目录")
     p.set_defaults(func=cmd_catalog)
+    p = sub.add_parser("carriers")
+    p.add_argument("--root", required=True, help="ro 仓库根目录")
+    p.set_defaults(func=cmd_carriers)
     args = parser.parse_args(argv)
     try:
         return args.func(args)

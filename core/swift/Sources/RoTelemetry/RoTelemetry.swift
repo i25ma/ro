@@ -73,6 +73,15 @@ public final class RoTelemetry {
     /// 宿主在接入时提供；表里没有的 `sdk_id` → 字段**不存在**。
     private let sdkVersions: [UInt32: String]
 
+    /// 宿主会话上下文（spec §2.4）：`platform` / `app_version` / `cold_start` / `device_class`。
+    ///
+    /// **由宿主注入一次，全会话复用**（spec §2.4.2）。
+    /// 这 4 个字段挂在 **两族事件** 上（`ro.session.start` 与 `ro.sdk.init.*`），
+    /// 如果每个发事件的调用点各传一份，就出现了**两个真源**，迟早漂移。
+    ///
+    /// `nil` = 宿主没注入 → 这 4 个字段**不存在**（不是空串、不是 `"unknown"`）。
+    private let hostSessionContext: RoHostSessionContext?
+
     /// 累计被丢弃的事件数（**仅供调试**，不会出现在任何 payload 里）。
     public var droppedEventCount: UInt32 {
         lock.lock()
@@ -90,6 +99,7 @@ public final class RoTelemetry {
     ///   - outboxByteBudget: outbox 字节上限。
     ///   - hostEngine: 宿主引擎（spec §3 的 `host_engine`）；`nil` = 不上报该字段。
     ///   - sdkVersions: `sdk_id → 版本号` 对照（spec §3 的 `sdk_version`）；空表 = 不上报该字段。
+    ///   - hostSessionContext: 宿主会话上下文（spec §2.4）；`nil` = 不上报这 4 个字段。
     public init(
         clock: RoClock,
         store: RoTelemetryStore,
@@ -97,7 +107,8 @@ public final class RoTelemetry {
         session: SessionContext = SessionContext(),
         outboxByteBudget: Int = RoTelemetry.defaultOutboxByteBudget,
         hostEngine: String? = nil,
-        sdkVersions: [UInt32: String] = [:]
+        sdkVersions: [UInt32: String] = [:],
+        hostSessionContext: RoHostSessionContext? = nil
     ) {
         self.clock = clock
         self.store = store
@@ -106,6 +117,7 @@ public final class RoTelemetry {
         self.outboxByteBudget = outboxByteBudget
         self.hostEngine = hostEngine
         self.sdkVersions = sdkVersions
+        self.hostSessionContext = hostSessionContext
 
         // 下次启动先补报未发事件（携带原 session_id 与原 seq）。
         // off 模式下什么都不做 —— **零副作用**。
@@ -136,17 +148,27 @@ public final class RoTelemetry {
     // MARK: - 事件发射
 
     /// `ro.session.start`（会话上下文建立后）。
-    public func emitSessionStart(
-        platform: String,
-        appVersion: String,
-        coldStart: Bool,
-        deviceClass: String?
-    ) {
+    ///
+    /// **会话上下文由宿主在构造期注入一次**（spec §2.4.2）——
+    /// 本方法**不再接受**平台 / 版本等参数：那 4 个字段同时挂在 `ro.sdk.init.*` 上，
+    /// 每个发事件的调用点各传一份就会出现**两个真源**，迟早漂移。
+    ///
+    /// 宿主**没注入**会话上下文时 → **不产生事件**——
+    /// `ro.session.start` 的 `platform` / `app_version` 是**必填**，
+    /// 缺了就产不出合法事件（服务端按必填校验拒收，见 spec §2.4.2）。
+    public func emitSessionStart() {
+        guard let context = hostSessionContext else { return }
+        // 类型标注是必需的：线格式检查器（scripts/lib/telemetry_wire.py）靠它静态判定
+        // 这几个字段是**字符串**还是**布尔**。
+        let platform: String = context.platform
+        let appVersion: String = context.appVersion
         var payload = basePayload(for: .sessionStart)
         payload.set(.platform, platform)
         payload.set(.appVersion, appVersion)
-        payload.set(.coldStart, coldStart)
-        if let deviceClass = deviceClass {
+        if let coldStart: Bool = context.coldStart {
+            payload.set(.coldStart, coldStart)
+        }
+        if let deviceClass: String = context.deviceClass {
             payload.set(.deviceClass, deviceClass)
         }
         emit(.sessionStart, sdkId: RoEventId.noSdkId, payload: payload)
@@ -337,19 +359,36 @@ public final class RoTelemetry {
         return payload
     }
 
-    /// 把宿主上下文（`host_engine` / `sdk_version`）写进 payload。
+    /// 把宿主上下文写进 payload。
+    ///
+    /// 写两组字段：
+    /// - **宿主上下文**（`host_engine` / `sdk_version`）—— 按 `sdk_id` 查表；
+    /// - **会话上下文**（`platform` / `app_version` / `cold_start` / `device_class`）——
+    ///   构造期注入一次，全会话复用（spec §2.4）。
     ///
     /// **查不到就不写** —— 字段**不存在**，不是空串、不是 `"unknown"`
     /// （与 `variant_id` / `device_class` 同一套规矩，见 spec §3）。
     ///
     /// 类型标注是必需的：线格式检查器（`scripts/lib/telemetry_wire.py`）靠它静态判定
-    /// 这两个字段是**字符串**而不是数字。
+    /// 这几个字段是**字符串**还是**布尔**。
     private func applyHostContext(_ payload: inout RoTelemetryPayload, sdkId: UInt32) {
         if let hostEngine: String = hostEngine {
             payload.set(.hostEngine, hostEngine)
         }
         if let version: String = sdkVersions[sdkId] {
             payload.set(.sdkVersion, version)
+        }
+        if let context = hostSessionContext {
+            let platform: String = context.platform
+            let appVersion: String = context.appVersion
+            payload.set(.platform, platform)
+            payload.set(.appVersion, appVersion)
+            if let coldStart: Bool = context.coldStart {
+                payload.set(.coldStart, coldStart)
+            }
+            if let deviceClass: String = context.deviceClass {
+                payload.set(.deviceClass, deviceClass)
+            }
         }
     }
 

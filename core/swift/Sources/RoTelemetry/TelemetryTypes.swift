@@ -72,16 +72,24 @@ public enum RoTelemetryEventType: String, CaseIterable, Sendable {
     }
 
     /// 可选字段（spec §2 的「可选字段」列）。
+    ///
+    /// v1.6 起，`ro.sdk.init.*` 三族事件也携带**会话上下文**
+    /// （`platform` / `app_version` / `cold_start` / `device_class`）——
+    /// 原因见 spec §2.4.1：此前这 4 个字段**只有** `ro.session.start` 一个携带者，
+    /// 而 `ro.session.start` 是 P2（会话末才发）、且**在生产代码里根本没有调用点**。
     public var optionalFields: [RoTelemetryField] {
         switch self {
         case .sessionStart:
             return [.coldStart, .deviceClass, .variantId]
         case .sdkInitBegin:
-            return [.requiresConsent, .attempt, .variantId, .sdkVersion, .hostEngine]
+            return [.requiresConsent, .attempt, .variantId, .sdkVersion, .hostEngine,
+                    .platform, .appVersion, .coldStart, .deviceClass]
         case .sdkInitEnd:
-            return [.resultDetail, .variantId, .sdkVersion, .hostEngine]
+            return [.resultDetail, .variantId, .sdkVersion, .hostEngine,
+                    .platform, .appVersion, .coldStart, .deviceClass]
         case .sdkInitSkipped:
-            return [.consentState, .variantId, .sdkVersion, .hostEngine]
+            return [.consentState, .variantId, .sdkVersion, .hostEngine,
+                    .platform, .appVersion, .coldStart, .deviceClass]
         case .sdkCircuitOpen:
             return [.stackDigest]
         case .consentState:

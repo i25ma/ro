@@ -1,4 +1,4 @@
-# RO Telemetry Spec v1.5（`spec_version = 1.5`）
+# RO Telemetry Spec v1.6（`spec_version = 1.6`）
 
 > **本文件是 RO 端上遥测的公开合同附件。** 客户按它可验证「你们的 SDK 报了什么、没报什么」——
 > 直接支撑 ADR-006 的「可证明的边界」。
@@ -7,6 +7,31 @@
 >
 > **本规范只描述"报什么"（事件与字段），不描述"怎么报"（传输细节）**——传输见 [§6](#6-传输与可靠性)，
 > 但只描述行为契约，不绑定具体 HTTP 客户端实现。
+
+> **v1.6 变更**：把 **会话上下文字段**（`platform` / `app_version` / `cold_start` / `device_class`）
+> 加到 `ro.sdk.init.begin` / `ro.sdk.init.end` / `ro.sdk.init.skipped` 的**可选字段**列
+> （见 [§2](#2-事件目录封闭集合8-个) 与 [§2.4](#24-会话上下文的携带者)）。
+> **事件目录不变**（仍是 8 个事件），**字段字典不变**（仍是 33 个字段）。
+>
+> **为什么升版本**：**新增携带者** = 同一批字段在更多事件上出现 = **合同条款变更**，
+> 属 [§9](#9-兼容性) 的 minor 变更。
+> **不允许在不改版本号的情况下改事件目录的可选字段列**——
+> 因为「哪些字段出现在哪类事件上」正是客户按本规范做校验时用的那条规则。
+>
+> **改的是什么**：改的是「**哪个事件带哪些字段**」，不是「**有哪些字段**」。
+> `platform` / `app_version` / `cold_start` / `device_class` 这 4 个字段**此前就存在**、
+> 此前就挂在 `ro.session.start` 上——本次只是让它们**也**出现在 init 事件上。
+>
+> **为什么必须改**：这 4 个字段此前**只有** `ro.session.start` 一个携带者，
+> 而 `ro.session.start` 是 **P2**（**会话末才 flush**，见 [§6.1](#61-分级队列)）。
+> 后果是：`ro.sdk.init.*` 这族 **P1** 事件到服务端时**一条会话上下文都不带**——
+> 而 P1 恰恰是**最先到**、**最不会被丢**的那一族。
+> 于是服务端拿到的 `ro.sdk.init.end` 无法回答「这次 init 发生在哪个平台、
+> 哪个 App 版本、是不是冷启动、什么机型」——
+> 而**冷启动 p95** 与**按机型分档**正是成熟度库要算的指标（见闭源仓的成熟度服务数据模型）。
+>
+> **改完之后**：init 事件**自带**宿主与设备上下文，服务端**不必跨事件拼装**，
+> 也不必依赖「`ro.session.start` 侥幸没被丢」。
 
 > **v1.5 变更**：新增 **两个可选字段** —— `sdk_version`（被初始化的那个第三方 SDK 的版本号）
 > 与 `host_engine`（宿主引擎：`unity` / `cocos` / `native`）。
@@ -92,9 +117,9 @@
 | event_type | severity | 触发时机 | 必填字段 | 可选字段 |
 |---|---|---|---|---|
 | `ro.session.start` | info | 会话上下文建立后 | `session_id`, `seq`, `t_mono`, `t_wall`, `platform`, `app_version` | `cold_start`, `device_class`, `variant_id` |
-| `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id`, `sdk_version`, `host_engine` |
-| `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id`, `sdk_version`, `host_engine` |
-| `ro.sdk.init.skipped` | warn | 决定不初始化（**`login_pending` 除外** —— 它是**非终局**的诊断事件，见 §2.2.1） | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id`, `sdk_version`, `host_engine` |
+| `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id`, `sdk_version`, `host_engine`, `platform`, `app_version`, `cold_start`, `device_class` |
+| `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id`, `sdk_version`, `host_engine`, `platform`, `app_version`, `cold_start`, `device_class` |
+| `ro.sdk.init.skipped` | warn | 决定不初始化（**`login_pending` 除外** —— 它是**非终局**的诊断事件，见 §2.2.1） | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id`, `sdk_version`, `host_engine`, `platform`, `app_version`, `cold_start`, `device_class` |
 | `ro.sdk.circuit.open` | error | 熔断打开 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `consecutive_failures`, `fault_domain` | `stack_digest` |
 | `ro.consent.state` | info | 同意状态变更 | `session_id`, `seq`, `t_mono`, `t_wall`, `state`, `source` | `reason` |
 | `ro.budget.exceeded` | warn | 预算超限 | `session_id`, `seq`, `t_mono`, `t_wall`, `budget_kind`, `actual`, `limit` | `sdk_id` |
@@ -182,6 +207,69 @@
 > 且事件数必须**恰好是 8**。
 > 真要加，必须先升规范版本、并同步服务端闭集（见 §9 与 §10）。
 
+### 2.4 会话上下文的携带者（v1.6 新增）
+
+**结论：会话上下文（`platform` / `app_version` / `cold_start` / `device_class`）
+既挂在 `ro.session.start` 上，也挂在 `ro.sdk.init.begin` / `ro.sdk.init.end` /
+`ro.sdk.init.skipped` 上。两处都是权威来源，取值必须一致。**
+
+| 事件 | 级别 | 是否携带会话上下文 |
+|---|---|---|
+| `ro.session.start` | **P2** | ✅ 携带（`platform` / `app_version` 必填，`cold_start` / `device_class` 可选） |
+| `ro.sdk.init.begin` | **P1** | ✅ 携带（四个都是**可选**） |
+| `ro.sdk.init.end` | **P1** | ✅ 携带（四个都是**可选**） |
+| `ro.sdk.init.skipped` | **P1** | ✅ 携带（四个都是**可选**） |
+
+#### 2.4.1 为什么 init 事件也要带（而不是只靠 `ro.session.start`）
+
+| | `ro.session.start`（P2） | `ro.sdk.init.*`（P1） |
+|---|---|---|
+| 发送时机 | **会话末** flush | 攒够 **5 条** 或 **10 秒** |
+| 进程被系统杀死时 | **可能永远不发** | 已攒够批次就发；未满批次则随下次启动补报（§6.2） |
+| 服务端最先拿到的是谁 | ❌ 不是它 | ✅ **是它** |
+
+> **一句话**：**先到服务端的那些事件，此前恰恰是唯一不带上下文的一族。**
+> 这不是「多报几个字段」的美化问题，而是**服务端算不出指标**的问题——
+> `cold_start` 到不了服务端，冷启动 p95 就无从谈起。
+
+#### 2.4.2 值从哪来：宿主在**构造期注入一次**
+
+四个字段的值由宿主提供，端上**不推断**。注入点是 **Telemetry 客户端的构造期**，
+且**一次注入、全会话复用**——这是「两处取值必须一致」的落地方式：
+如果宿主在每次发事件时各传一份，就出现了**两个真源**，迟早会漂。
+
+| 字段 | 谁提供 | 端上拿不到时 |
+|---|---|---|
+| `platform` | 宿主（`android` / `ios` / `web` / `pc`） | **字段不存在** |
+| `app_version` | 宿主（App 版本号） | **字段不存在** |
+| `cold_start` | 宿主（本次会话是否为冷启动） | **字段不存在** |
+| `device_class` | 宿主（设备档位分档，**不含任何设备标识**） | **字段不存在** |
+
+> **「字段不存在」而不是空串、不是 `"unknown"`** —— 与 `variant_id` / `device_class` /
+> `sdk_version` / `host_engine` 同一套规矩（见 §3）。
+> 服务端据此区分「**端上不知道**」与「**端上知道但值为空**」。
+>
+> **`ro.session.start` 的 `platform` / `app_version` 仍是必填**：
+> 本次变更**只增加携带者**，**不删字段、不改必填性、不改语义**
+> （见 [§9](#9-兼容性)）。若宿主连 `platform` / `app_version` 都没提供，
+> `ro.session.start` 依然**不合法**（服务端按必填校验拒收，见 §9.1）。
+
+#### 2.4.3 服务端以哪一份为准
+
+**以 `ro.session.start` 上的那份为准**——它是会话的**第一条**事件，天然是「会话声明」；
+init 事件上的那份是**冗余副本**，用于让 init 事件自解释。
+
+- 服务端按 `session_id` 归并会话，**以会话声明为准**填充会话维度；
+- init 事件上的副本与声明**不一致**时 → **记冲突并告警**，**不做合并决策**
+  （与 §1.1 第 5 条、§5.3 同一条纪律：Collector 只标记，不决策）；
+- 声明**缺失**（`ro.session.start` 没到）→ 用 init 事件上的副本**兜底**，
+  并把该会话标记为「上下文来自 init 副本」。
+
+> **为什么这条要写进规范**：此前「会话上下文挂在哪」只体现在事件目录表的**一列**里，
+> 而「以哪份为准」「不一致怎么办」**没有任何条款**——
+> 合同只说了「报什么」，没说「**两份不一样时信谁**」。
+> 端上实现各自选一边，服务端各自拼装，结果就是**口径漂移**。
+
 ---
 
 ## 3. 字段字典（33 个字段，闭集）
@@ -243,6 +331,22 @@
 > 端上无从推断。写进必填列会让「宿主没声明」直接变成**整条事件被拒收**——
 > 那等于用合同逼迫所有宿主必须提供 SDK 版本表，而版本表是**接入期的一次性配置**，
 > 不是运行时必然存在的事实。
+
+> #### v1.6 的变更只动「携带者」，不动字段本身
+>
+> `platform` / `app_version` / `cold_start` / `device_class` 这 4 个字段的
+> **类型、含义、必填性一律不变**。本次变更只有一件事：
+> **给它们增加携带者**（见 [§2.4](#24-会话上下文的携带者)）。
+>
+> | 字段 | 类型 | 此前携带者 | v1.6 起携带者 |
+> |---|---|---|---|
+> | `platform` | enum | `ro.session.start`（**必填**） | + `ro.sdk.init.begin` / `end` / `skipped`（**可选**） |
+> | `app_version` | string(32) | `ro.session.start`（**必填**） | + `ro.sdk.init.begin` / `end` / `skipped`（**可选**） |
+> | `cold_start` | bool | `ro.session.start`（可选） | + `ro.sdk.init.begin` / `end` / `skipped`（可选） |
+> | `device_class` | string(32) | `ro.session.start`（可选） | + `ro.sdk.init.begin` / `end` / `skipped`（可选） |
+>
+> **字段字典的闭集仍是 33 个**——本次**没有新增任何字段**，
+> 只是让已有的字段出现在更多事件上。
 
 ### 3.1 `stack_digest` 的算法与冻结向量
 
@@ -561,20 +665,52 @@ Orchestrator.setVariantProvider {
 | 变更类型 | 允许 | 版本号 |
 |---|---|---|
 | 新增**可选**字段（如 v1.1 的 `variant_id`、v1.5 的 `sdk_version` / `host_engine`） | ✅ | minor |
+| **新增携带者** —— 已有字段在**更多事件**上出现（不删字段、不改必填性、不改语义）<br>（如 v1.6 的 `platform` / `app_version` / `cold_start` / `device_class` 挂到 `ro.sdk.init.*`） | ✅ | minor |
 | 新增事件类型 | ✅（需更新本规范的事件目录） | minor |
 | 明确既有规则的**字节级编码**（如 v1.2 的 `event_id` 编码） | ✅（不改变字段集合与语义） | minor |
 | 明确**此前未定义**的既有事件语义（不改变字段集合 / 事件目录 / 触发时机）<br>（如 v1.3 的 `login_pending` 终局性、登录态不作为独立事件） | ✅ | minor |
 | **删除**字段或事件 | ❌ | —— |
 | 修改字段语义 / 枚举值含义 | ❌ | —— |
 | 修改事件触发时机 | ❌ | —— |
+| **删除携带者**（让某个已有字段不再出现在某个事件上） | ❌ | —— |
+
+> **「新增携带者」为什么是 minor 而不是补丁级**：字段的**集合**没变，
+> 客户端与服务端对「有哪些字段」的理解也没变；
+> 变的是「**哪类事件会带它**」。
+> 端上按旧版本实现（只带 `ro.session.start` 的那份）是**合法的**——
+> 服务端对**缺失**的副本本就按兜底处理（见 [§2.4.3](#243-服务端以哪一份为准)）。
+>
+> **但反向不兼容**：端上按新版本实现（带副本），
+> 而服务端仍按旧口径解析 → 旧服务端会把副本当**未知字段**。
+> 所以**服务端必须先支持**，再让端上发——
+> 这正是 [§9.1](#91-端上--服务端版本协商) 的版本协商存在的理由。
 
 **弃用流程**：字段标记 deprecated → 保留 ≥2 个 minor 版本 → 标注 `deprecated: true` 继续上报 → 到期移除。
 
 ### 9.1 端上 / 服务端版本协商
 
-- 端上 SDK 上报 `spec_version`（如 `1.5`）。
+- 端上 SDK 上报 `spec_version`（如 `1.6`）。
 - 服务端按版本解析；遇到未知字段**忽略而非报错**（前向兼容）。
 - 端上支持的最低服务端版本写在发布说明中。
+
+> #### ⚠️ 已知缺口：`spec_version` 目前**端上未上报**（截至 v1.6）
+>
+> 契约要求端上带 `spec_version`，但 **Kotlin / Swift 两端当前都不发送该字段**，
+> 服务端按 `spec_version` 缺失处理（可选字段，不拒收）。
+> 后果：**「服务端按版本解析」这条机制目前是休眠的** ——
+> 服务端分不清「客户端是 v1.5 还是 v1.6」。
+>
+> **为什么现在不补**：补它会**改动线上格式**（每条事件多一个键），
+> 需要同步三端 + 服务端 + 冻结向量，属于**独立的线格式变更**，不是本次 v1.6 的范围。
+>
+> **补它是向后兼容的**：该字段在服务端是**可选**的，
+> 老客户端不带、新客户端带，服务端按「有则用、无则按最旧兼容」处理即可。
+>
+> **但 v1.6 的兼容性不能依赖它**：
+> 本次「新增携带者」要求**服务端先支持、再让端上发**（见 [§9](#9-兼容性)）——
+> 这条顺序靠的是**发布顺序**与**服务端对未知字段的忽略**，
+> **不靠** `spec_version` 协商。
+> 缺口销账前，**不得**把「服务端能识别客户端用的哪版规范」写成既有能力。
 
 ---
 
