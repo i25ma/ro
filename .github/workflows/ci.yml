@@ -255,7 +255,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: native 崩溃库门禁（静态对账 + C 单测 + POSIX 信号处理器集成测试 + JNI/Java 编译）
+      # ---- Android NDK（**只为 ubuntu 这一格**）------------------------------
+      # 这一层编的是**真正发布给客户的 .so**（aarch64），不是「在开发机上能不能编过」。
+      # 此前这份 `CMakeLists.txt` 从没被任何 CMake 跑过，于是它上面一个**编不过的
+      # 函数式宏**（`target_compile_definitions` 里传 `JNIEXPORT=__attribute__((...))`，
+      # CMake 会把它拆成 `-D) -DJNIEXPORT=__attribute__ …`）一直没人看见。
+      #
+      # macOS 那一格**不装**：NDK 的 Windows/Linux 版 host 工具链在 macOS 上没有，
+      # 且这一层在 macOS 上没有意义（产物是 Android 的 .so）→ 门禁在那里显式 SKIP。
+      - name: 安装 Android NDK（ubuntu 专用）
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+          echo "RO_ANDROID_NDK=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264" >> "$GITHUB_ENV"
+          echo "RO_ANDROID_CMAKE=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmake/3.22.1/bin/cmake" >> "$GITHUB_ENV"
+      - name: native 崩溃库门禁（静态对账 + C 单测 + POSIX 信号处理器集成测试 + JNI/Java 编译 + NDK 真编 .so）
         run: bash scripts/check-crash-native.sh
 
   # ---------------------------------------------------------------------------

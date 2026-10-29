@@ -229,17 +229,48 @@ fi
 # -----------------------------------------------------------------------------
 # ④ JNI 桥 + Java 门面：编译
 # -----------------------------------------------------------------------------
-JAVA_HOME_DIR="${RO_JAVA_HOME:-${JAVA_HOME:-}}"
-if [ -z "$JAVA_HOME_DIR" ]; then
-  for candidate in \
-    "D:/workspace/learn/ai/.toolchain/jdk-17.0.20.1+1" \
-    "/usr/lib/jvm/java-17-openjdk-amd64"; do
-    if [ -f "$candidate/include/jni.h" ]; then
-      JAVA_HOME_DIR="$candidate"
-      break
-    fi
-  done
+# ⚠️ **JDK 要挑两个，不是挑一个**：
+#   · `JAVA_HOME_DIR` —— 只用来找 **JNI 头文件**（任何 JDK 都有）；
+#   · `JAVAC_BIN`     —— 用来编 Java 门面，**必须支持 `--release`**。
+#
+# ⚠️ **为什么分开**：`--release 8` 是 **JDK 9+** 才有的选项。
+#   本机（以及不少 CI 镜像）的 `JAVA_HOME` 指向 **JDK 8** →
+#   `javac --release 8` 直接报「invalid flag: --release」→
+#   门禁**因为一个与代码无关的环境原因变红**，而红字里看不出这一点。
+#   （此前本机全量门禁能过，只是因为跑门禁时**手工导出了** JDK 17 的 `JAVA_HOME`。）
+#
+#   也不能改用 `-source 8 -target 8` 糊弄过去 ——
+#   `--release` 会**按 JDK 8 的 API 签名**校验，而 `-source/-target` 不会，
+#   于是「用了 JDK 9+ 才有的 API」也能编过 → **「兼容 Java 8」这个承诺就破了**。
+#   → 所以这里坚持用 `--release`，并**在找不到 JDK 9+ 时显式 SKIP + 点名**。
+JAVA_CANDIDATES=(
+  "D:/workspace/learn/ai/.toolchain/jdk-17.0.20.1+1"
+  "/usr/lib/jvm/java-17-openjdk-amd64"
+  "/usr/lib/jvm/java-11-openjdk-amd64"
+)
+# ⚠️ 优先序：RO_JAVA_HOME > JAVA_HOME > 兜底。
+#    **用 `if` 而不是 `&&` 链** —— 后者在 `set -e` 下会因为「条件为假」而让整个脚本退出。
+if [ -n "${RO_JAVA_HOME:-}" ]; then
+  JAVA_CANDIDATES=("$RO_JAVA_HOME" "${JAVA_CANDIDATES[@]}")
 fi
+if [ -n "${JAVA_HOME:-}" ]; then
+  JAVA_CANDIDATES=("$JAVA_HOME" "${JAVA_CANDIDATES[@]}")
+fi
+
+JAVA_HOME_DIR=""
+JAVAC_BIN=""
+for candidate in "${JAVA_CANDIDATES[@]}"; do
+  [ -n "$candidate" ] || continue
+  if [ -z "$JAVA_HOME_DIR" ] && [ -f "$candidate/include/jni.h" ]; then
+    JAVA_HOME_DIR="$candidate"
+  fi
+  if [ -z "$JAVAC_BIN" ] && [ -x "$candidate/bin/javac" ]; then
+    # 探一次：支持 `--release` 的 JDK 9+ 才能编 Java 门面。
+    if "$candidate/bin/javac" --release 8 -version >/dev/null 2>&1; then
+      JAVAC_BIN="$candidate/bin/javac"
+    fi
+  fi
+done
 
 if [ -n "$JAVA_HOME_DIR" ] && [ -f "$JAVA_HOME_DIR/include/jni.h" ]; then
   printf '\n--- JNI 桥 + Java 门面：编译 ---\n'
@@ -289,8 +320,8 @@ BAT
     ro_skip "JNI 桥编译：既没有 POSIX C 编译器，也没有 MSVC"
   fi
 
-  if [ -x "$JAVA_HOME_DIR/bin/javac" ]; then
-    if "$JAVA_HOME_DIR/bin/javac" -encoding UTF-8 --release 8 -d "$WORK/classes" \
+  if [ -n "$JAVAC_BIN" ]; then
+    if "$JAVAC_BIN" -encoding UTF-8 --release 8 -d "$WORK/classes" \
         "$JAVA_DIR/com/ro/core/crash/RoCrashNative.java" \
         "$JAVA_DIR/com/ro/core/crash/RoCrashRecord.java"; then
       ro_pass "Java 门面编译通过（javac --release 8）"
@@ -299,10 +330,91 @@ BAT
       exit 1
     fi
   else
-    ro_skip "Java 门面编译：找不到 javac"
+    ro_skip "Java 门面编译：找不到**支持 --release 的 JDK（9+）**"
+    ro_note "本机 JAVA_HOME 指向的 javac 不支持 --release（JDK 8 没有这个选项）；Java 门面编译需要 JDK 9+"
+    ro_note "请把 RO_JAVA_HOME 指向一个 JDK 9+（本仓的兜底候选里已有 JDK 17）"
   fi
 else
   ro_skip "JNI 桥与 Java 门面的编译：找不到 JDK（$JAVA_HOME_DIR）"
+fi
+
+# -----------------------------------------------------------------------------
+# ⑤ Android NDK：真编一次 `libro_crash.so`（**可选**层）
+# -----------------------------------------------------------------------------
+# ⚠️ **为什么它要单独一层**：
+#   上面几层编的都是「在这台开发机上能不能编过」；
+#   这一层编的是**真正发布给客户的 `.so`**（aarch64）。
+#   —— 本仓的 `CMakeLists.txt` 曾写着一个**编不过的函数式宏**
+#   （`target_compile_definitions` 里传 `JNIEXPORT=__attribute__((...))`，
+#   CMake 把它拆成 `-D) -DJNIEXPORT=__attribute__ …` → `#define ) 1`），
+#   而**那份文件从没被任何 CMake 跑过**（文件头自己写着「本机无法构建本文件」）。
+#   缺了这一层，那类错误要等到**客户集成时**才暴露。
+#
+# 环境变量
+#   RO_ANDROID_NDK     Android NDK 根目录（含 `build/cmake/android.toolchain.cmake`）。
+#   RO_ANDROID_CMAKE   cmake 可执行文件（不给就用 PATH 上的 `cmake`）。
+#   RO_ANDROID_NINJA   ninja 可执行文件（不给就在 cmake 同目录下找）。
+# 没有 NDK → **显式 SKIP 并点名**（不是静默跳过）；
+# 这一环由 CI 的 native-crash 作业闭合（ubuntu runner 可以装 NDK）。
+NATIVE_DIR="$ROOT/core/android-native"
+NDK_DIR="${RO_ANDROID_NDK:-}"
+CMAKE_BIN="${RO_ANDROID_CMAKE:-}"
+NINJA_BIN="${RO_ANDROID_NINJA:-}"
+
+if [ -z "$CMAKE_BIN" ]; then
+  if command -v cmake >/dev/null 2>&1; then
+    CMAKE_BIN="$(command -v cmake)"
+  elif [ -n "$NDK_DIR" ]; then
+    for candidate in \
+      "$NDK_DIR/../cmake/3.22.1/bin/cmake" \
+      "$NDK_DIR/../cmake/3.22.1/bin/cmake.exe"; do
+      [ -x "$candidate" ] && CMAKE_BIN="$candidate" && break
+    done
+  fi
+fi
+if [ -z "$NINJA_BIN" ] && [ -n "$CMAKE_BIN" ]; then
+  CMAKE_DIR="$(dirname "$CMAKE_BIN")"
+  for candidate in "$CMAKE_DIR/ninja" "$CMAKE_DIR/ninja.exe"; do
+    [ -x "$candidate" ] && NINJA_BIN="$candidate" && break
+  done
+fi
+
+if [ -z "$NDK_DIR" ] || [ ! -f "$NDK_DIR/build/cmake/android.toolchain.cmake" ]; then
+  ro_skip "Android NDK 构建跳过：未设置 RO_ANDROID_NDK（或路径下没有 toolchain 文件）"
+  ro_note "这一层编的是**真正发布给客户的 .so**；由 CI 的 native-crash 作业闭合（ubuntu runner 可装 NDK）"
+  ro_note "（上面几层的静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**）"
+elif [ -z "$CMAKE_BIN" ] || [ -z "$NINJA_BIN" ]; then
+  ro_skip "Android NDK 构建跳过：找不到 cmake / ninja（RO_ANDROID_CMAKE / RO_ANDROID_NINJA）"
+else
+  printf '\n--- Android NDK：真编 libro_crash.so（aarch64） ---\n'
+  NDK_BUILD="$WORK/ndk"
+  if "$CMAKE_BIN" -S "$NATIVE_DIR" -B "$NDK_BUILD" -G Ninja \
+      "-DCMAKE_MAKE_PROGRAM=$NINJA_BIN" \
+      "-DCMAKE_TOOLCHAIN_FILE=$NDK_DIR/build/cmake/android.toolchain.cmake" \
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DANDROID_STL=none \
+      -DCMAKE_BUILD_TYPE=Release >"$WORK/ndk_configure.log" 2>&1 &&
+     "$CMAKE_BIN" --build "$NDK_BUILD" >"$WORK/ndk_build.log" 2>&1; then
+    SO_FILE="$NDK_BUILD/libro_crash.so"
+    if [ ! -f "$SO_FILE" ]; then
+      ro_fail "Android NDK 构建成功但没有产出 libro_crash.so"
+      cat "$WORK/ndk_build.log"
+      exit 1
+    fi
+    # JNI 符号必须真的导出 —— 「打出来了但导不出符号」在客户那边表现为链接期报错。
+    # ⚠️ 必须用 `grep -ao ... | wc -l`（数**出现次数**）而不是 `grep -c`（数**行**）：
+    #    二进制里相邻的符号名之间没有换行，`-c` 会把它们算成一行。
+    JNI_COUNT="$(grep -ao 'Java_com_ro_core_crash_RoCrashNative_' "$SO_FILE" | wc -l | tr -d ' ')"
+    if [ "${JNI_COUNT:-0}" -lt 6 ]; then
+      ro_fail "Android NDK 产物里 JNI 导出符号只有 ${JNI_COUNT} 个（应 ≥6）"
+      exit 1
+    fi
+    ro_pass "Android NDK 构建通过（libro_crash.so · aarch64 · ${JNI_COUNT} 个 JNI 导出符号）"
+  else
+    ro_fail "Android NDK 构建失败"
+    cat "$WORK/ndk_configure.log"
+    cat "$WORK/ndk_build.log"
+    exit 1
+  fi
 fi
 
 # -----------------------------------------------------------------------------

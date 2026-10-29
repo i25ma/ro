@@ -30,6 +30,8 @@ extern "C" {
 #define RO_CRASH_SIGNAL_EINVAL 1     /* 参数非法 */
 #define RO_CRASH_SIGNAL_EFAIL (-2)   /* 系统调用失败（sigaction / sigaltstack …） */
 #define RO_CRASH_SIGNAL_ENOTSUP (-3) /* 当前平台不支持 */
+/* 没有崩溃现场可消费（文件不在 / 已被消费）。 */
+#define RO_CRASH_SIGNAL_ENOENT (-4)
 
 /** 崩溃现场被消费后改成的文件名后缀（`<原名>.consumed`）。 */
 #define RO_CRASH_SCENE_CONSUMED_SUFFIX ".consumed"

@@ -3,7 +3,9 @@
 
 为什么需要它
 ------------
-本机（Windows）**没有 NDK**，也 **没有 POSIX 编译器**。
+本机（Windows）**没有 POSIX 编译器**（POSIX 那一层由 CI 的 ubuntu runner 闭合），
+Android NDK 那一层则**已经可以在本机跑**（`scripts/check-crash-native.sh` 的
+「Android NDK」段，缺 NDK 时显式 SKIP + 点名）。
 于是「Java 侧声明的 native 方法」与「C++ 侧导出的 JNI 符号」之间，
 只隔着一句「应该是一致的」。
 
@@ -526,6 +528,95 @@ def check_library_name(errors, java_text, cmake_text):
             % (java_name, cmake_name))
 
 
+# --------------------------------------------------------------------- N-9
+
+IDENT_RE = re.compile(r"\bRO_CRASH_[A-Z0-9_]+\b")
+DEFINE_RE = re.compile(r"^\s*#\s*define\s+(RO_CRASH_[A-Z0-9_]+)", re.M)
+
+
+def _native_sources(native_root):
+    """`core/android-native` 下参与编译的全部 `.c` / `.h` / `.cpp`。"""
+    out = []
+    for sub in ("include", "src", "tests"):
+        base = os.path.join(native_root, sub)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirs, names in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in (".build", "build")]
+            for n in sorted(names):
+                if n.endswith((".c", ".h", ".cpp")):
+                    out.append(os.path.join(dirpath, n))
+    return out
+
+
+def check_defined_constants(errors, native_root):
+    """N-9：源码里用到的 `RO_CRASH_*` 常量必须在某处 `#define` 过。
+
+    ⚠️ **为什么要有这条**：`RO_CRASH_SIGNAL_ENOENT` 曾经被 `ro_crash_signal.c`
+    **和** 头文件的文档注释 **和** 单测**三处**使用，却**从来没在头文件里定义过**。
+    而这份 Android 原生库**从未被任何编译器编译过**
+    （`CMakeLists.txt` 文件头自己写着「本机（Windows / 无 NDK）**无法**构建本文件」），
+    于是这个错误对**所有**工具链都是不可见的 ——
+    直到用 NDK 的 clang 真编一次才暴露（`-Werror` 下直接编不过）。
+
+    这条检查把它变成**任何平台上都能看见**的错误：
+    「用到的常量必须有定义」不需要编译器，只需要一次文本对账。
+    """
+    defined = set()
+    used = {}
+    for path in _native_sources(native_root):
+        text = strip_comments(read_text(path))
+        rel = os.path.relpath(path, native_root).replace("\\", "/")
+        for name in DEFINE_RE.findall(text):
+            defined.add(name)
+        for name in IDENT_RE.findall(text):
+            used.setdefault(name, rel)
+    for name in sorted(used):
+        if name not in defined:
+            errors.append(
+                "N-9: 常量 %s 在 %s 里被使用，但**没有任何地方 `#define` 它**"
+                "（头文件里必须写死它的值）" % (name, used[name])
+            )
+
+
+# --------------------------------------------------------------------- N-10
+
+CMAKE_DEFINE_RE = re.compile(
+    r"target_compile_definitions\s*\((.*?)\)", re.S
+)
+FUNC_MACRO_RE = re.compile(r"=\s*[^)\n]*\(")
+
+
+def check_cmake_definitions(errors, cmake_text):
+    """N-10：`target_compile_definitions` **不得**传函数式宏。
+
+    ⚠️ **为什么**：CMake **不支持**把函数式宏定义放到编译器命令行上
+    （它自己会警告「Function-style preprocessor definitions may not be
+    passed on the compiler command line」），而且会把它**拆坏**：
+
+        JNIEXPORT=__attribute__((visibility("default")))
+        → -D) -DJNIEXPORT=__attribute__ -Ddefault -Dvisibility
+        → 编译器报 `macro name must be an identifier`（`#define ) 1`）
+
+    这条错误**只有真编一次才会暴露**；本仓曾把它写在 `CMakeLists.txt` 里，
+    而那份文件**从没被任何 CMake 跑过**。
+
+    → 需要函数式宏就**写进头文件**（`#define`），不要走命令行。
+    """
+    code = strip_comments(cmake_text)
+    for block in CMAKE_DEFINE_RE.findall(code):
+        for line in block.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if FUNC_MACRO_RE.search(line):
+                errors.append(
+                    "N-10: `target_compile_definitions` 里出现了**函数式宏**（%s）——"
+                    "CMake 会把它拆成 `-D)` 之类的碎片导致编译失败；"
+                    "函数式宏必须写进头文件" % line
+                )
+
+
 # --------------------------------------------------------------------- main
 
 def main():
@@ -570,6 +661,8 @@ def main():
     check_signal_safety(errors, native_root)
     check_scene_version(errors, header_text, spec_text)
     check_library_name(errors, java_native_text, cmake_text)
+    check_defined_constants(errors, native_root)
+    check_cmake_definitions(errors, cmake_text)
 
     print("--- native 崩溃库门禁 ---")
     print("Java 门面   : %s" % os.path.relpath(java_native_path, root).replace("\\", "/"))
@@ -590,6 +683,8 @@ def main():
     print("✅ async-signal-safe 静态检查通过")
     print("✅ 场景文件格式版本三方一致")
     print("✅ native 库名三方一致")
+    print("✅ 用到的 RO_CRASH_* 常量都有定义（N-9）")
+    print("✅ CMake 没有用 target_compile_definitions 传函数式宏（N-10）")
     return 0
 
 

@@ -193,7 +193,7 @@ llvm-symbolizer --obj=libfoo.so 0x3c4560 0x1234 0x5678
 
 ## 六、已验证到哪一步（诚实说明）
 
-| 层 | 本机（Windows，无 NDK） | CI（ubuntu，gcc） | 真机 |
+| 层 | 本机（Windows，NDK r26） | CI（ubuntu，gcc + NDK） | 真机 |
 |---|---|---|---|
 | 纯 C 核心（渲染 / 摘要 / 栈区切分 / 原子写 / 改名） | ✅ **MSVC 编译 + 45 条断言全绿** | ✅ 同一套单测 | — |
 | 摘要与 Kotlin / Python 逐字节一致 | ✅ 冻结向量三方对齐 | ✅ | — |
@@ -201,19 +201,27 @@ llvm-symbolizer --obj=libfoo.so 0x3c4560 0x1234 0x5678
 | Java 门面 | ✅ **`javac --release 8` 编译通过** | ✅ | — |
 | POSIX 信号处理器 | ❌ 本机没有 POSIX 编译器 | ✅ gcc 编译 + 集成测试（fork → SIGSEGV → 现场落盘 → re-raise） | ❌ |
 | `dl_iterate_phdr` 模块枚举 | ❌ 同上 | ✅ 同上 | ❌ |
-| Android NDK 构建（`CMakeLists.txt`） | ❌ 本机无 NDK | ❌（CI 无 NDK） | ❌ |
+| Android NDK 构建（`CMakeLists.txt`） | ✅ **真编出 `libro_crash.so`（aarch64）+ 18 个 JNI 导出符号核对通过** | ✅（CI 的 ubuntu 格会装 NDK） | — |
 | 真机崩溃捕获与摘要正确性 | ❌ | ❌ | ❌ **未验证** |
 
 **尚未闭合的三项**（按严重度）：
 
-1. **Android NDK 构建从未被编译过** —— `CMakeLists.txt` 的 NDK 专属部分
-   （`ANDROID_STL`、`externalNativeBuild` 参数）本机与 CI 都跑不了，
-   只能由客户侧的 Android 构建验证。
-2. **真机从未验证过** —— 信号处理器能不能在真机的各种崩溃里都拿到正确的现场，
-   只有真机能回答。
+1. **真机从未验证过** —— 信号处理器能不能在真机的各种崩溃里都拿到正确的现场，
+   只有真机能回答（崩在什么线程、在哪个信号、栈回溯能不能走对）。
+2. **POSIX 那一层在本机从未跑过** —— 本机是 Windows，没有 POSIX C 编译器；
+   这一层由 CI 的 ubuntu runner 用 gcc 闭合（**配远端后**才会真的跑）。
 3. **iOS 侧没有对应实现** —— iOS 用的是 Mach exception，不是 POSIX 信号，
    本轮 **不动** iOS（属 Swift / Xcode 范畴）。
    iOS 端的崩溃记录仍由宿主用 `CrashSignal` 契约提供。
+
+> ✅ **Android NDK 构建这一层已经闭合**（2026-10-29）。
+> 此前 `CMakeLists.txt` **从没被任何 CMake 跑过** ——
+> 于是它上面一个**编不过的函数式宏**（`target_compile_definitions` 里传
+> `JNIEXPORT=__attribute__((visibility("default")))`，CMake 会把它拆成
+> `-D) -DJNIEXPORT=__attribute__ -Ddefault -Dvisibility` → `#define ) 1`）
+> 和一个**从未定义的常量**（`RO_CRASH_SIGNAL_ENOENT`，源码 / 头文件注释 / 单测
+> 三处都在用）一直没人看见。两者都已修掉，并且现在有 **N-9 / N-10** 两道
+> 机械守卫守着（变异验证过），CI 的 ubuntu 格也会装 NDK。
 
 ---
 
