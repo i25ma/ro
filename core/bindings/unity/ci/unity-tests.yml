@@ -3,11 +3,12 @@ name: Unity (RO 绑定)
 # =============================================================================
 # RO Unity 绑定的 CI 片段。
 #
-# ⚠️ **本文件尚未接入 `.github/workflows/ci.yml`**（那不是本包的文件）。
-#    原因与启用步骤见 `ci/README.md`。
+# ⚠️ **只有「需要 licence 的那两半」尚未接入 `.github/workflows/ci.yml`**。
+#    `static-conformance` 那一半**已经接了**（主 CI 的 `unity-static-conformance`
+#    作业），它不需要 Unity 也不需要 licence。
+#    启用步骤见 `ci/README.md`。
 #
-# 现状：`ci.yml` 里有 rust / kotlin / swift / boundary-assertions / determinism /
-#      golden-core / artifact-archival 七个作业，**没有 Unity**。
+# 现状：`ci.yml` 里已经有 `unity-static-conformance` 作业（不含 Unity Editor）。
 #
 # 本片段覆盖三件事：
 #   1. `static-conformance` —— 静态一致性检查（**不需要 Unity**，任何 runner 都能跑）；
@@ -16,6 +17,28 @@ name: Unity (RO 绑定)
 #
 # 三个 Unity 版本对应主计划 T3.1 的验收标准：
 #   「Unity 2021.3 / 2022.3 / 6000 三个版本均可编译运行；IL2CPP 与 Mono 两种后端均通过」。
+#
+# -----------------------------------------------------------------------------
+# ⚠️ licence 路线：**Unity Personal（免费）**（2026-10-29 决定）
+# -----------------------------------------------------------------------------
+# 仓库 secret 沿用 GameCI 的三个：`UNITY_LICENSE`（.ulf 文件内容）/
+# `UNITY_EMAIL` / `UNITY_PASSWORD` —— 与本片段原本就写好的那三个一致，**不用改**。
+#
+# 路线 1（免费）成立的前提与代价（都是实测过的硬事实，不是推测）：
+#   · Unity Personal 可用于**商业开发**，门槛是「与 Unity 相关的项目收入 +
+#     公司总融资额，过去 12 个月 < $200K USD」。我们只跑自己包的 EditMode /
+#     PlayMode 测试，**不发布游戏**，落在门槛内。
+#   · **Personal 许可不绑定 Unity 版本，也不绑定操作系统** → 可以在 Windows 上
+#     用 Unity Hub 激活拿到 `.ulf`，拿到 Ubuntu CI 上用。
+#   · ⚠️ **Unity 已不再支持 Personal 的手动激活入口**（GameCI 官方记录）：
+#     只能走 `https://license.unity3d.com/manual` 上传 `.alf`。
+#   · ⚠️ **并发激活会让 Unity 启动数秒内 exit -1**（GameCI 官方记录的 LICENSE 类
+#     故障，处置是等 30 秒重试）。→ **下面的两个 licence 作业必须串行**，
+#     见各自的 `max-parallel: 1` 与 `needs`。
+#
+# → 因此这两个作业**不是「矩阵并行跑」**，而是**一个一个排队激活 licence**。
+#   这个取舍是路线 1 的直接代价：3 个版本 × 2 个后端 = 6 次串行激活，
+#   整轮会慢，但**不会随机地红**（随机红的门禁会被忽略）。
 # =============================================================================
 
 on:
@@ -47,7 +70,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 静态检查（C1–C13）
+      - name: 静态检查（C1–C16）
         run: python core/bindings/unity/tools/check_unity_conformance.py
 
       - name: 检查器自检（证明检查器不是空转）
@@ -62,6 +85,10 @@ jobs:
     needs: static-conformance
     strategy:
       fail-fast: false
+      # ⚠️ **max-parallel: 1 是路线 1（Unity Personal）的硬要求**，不是调优：
+      # 并发激活 licence 会让 Unity 启动数秒内 exit -1（GameCI 官方记录的
+      # LICENSE 类故障）。矩阵默认是并发的 → 不写这一行，这一格会**随机地红**。
+      max-parallel: 1
       matrix:
         unityVersion:
           - "2021.3.62f1"
@@ -96,9 +123,14 @@ jobs:
   unity-il2cpp:
     name: IL2CPP (${{ matrix.unityVersion }})
     runs-on: ubuntu-latest
-    needs: static-conformance
+    # ⚠️ `needs` 里**加上 `unity-editmode`**：否则本作业会和 EditMode 那一组
+    # **同时**去激活 licence → 又是并发激活 → exit -1。
+    # `max-parallel: 1` 只管**本作业内部**，管不到**跨作业**的并发。
+    needs: [static-conformance, unity-editmode]
     strategy:
       fail-fast: false
+      # 同上：Personal licence 一次只能激活一个。
+      max-parallel: 1
       matrix:
         unityVersion:
           - "2021.3.62f1"

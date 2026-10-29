@@ -56,17 +56,29 @@ PY="$(ro_need_python)"
 
 ro_info "Unity 绑定目录: $(ro_rel "$UNITY_DIR")"
 
-# ---- 1. 静态一致性检查（C1–C16） -----------------------------------------
+# ---- 1. 静态一致性检查 -----------------------------------------------------
+# ⚠️ **编号范围不要写死在这里**。
+#    以前这里写死了「C1–C13」，检查器加到 C16 之后就不对劲了：
+#    门禁照样全绿，但**输出点名了错误的范围** —— 一个报红时点名错的门禁，
+#    下一个人会去查错的那几项，浪费的正是最贵的时间（排查）。
+#    → 范围**从检查器自己的 SUMMARY 行里取**（`range=C1-C16`）；
+#      人加一项检查，输出自动跟着变，不需要回来改这里。
 set +e
-"$PY" "$UNITY_DIR/tools/check_unity_conformance.py"
+CONFORMANCE_OUT="$("$PY" "$UNITY_DIR/tools/check_unity_conformance.py" 2>&1)"
 CONFORMANCE_RC=$?
 set -e
+printf '%s\n' "$CONFORMANCE_OUT"
+
+CONFORMANCE_RANGE="$(printf '%s\n' "$CONFORMANCE_OUT" | grep -oE 'range=C[0-9]+-C[0-9]+' | head -1)"
+# 去掉机器可读的 `range=` 前缀，人读的文案里只要范围本身。
+CONFORMANCE_RANGE="${CONFORMANCE_RANGE#range=}"
+[ -n "$CONFORMANCE_RANGE" ] || CONFORMANCE_RANGE="C?-C?"
 
 if [ "$CONFORMANCE_RC" -ne 0 ]; then
-  ro_fail "Unity 静态一致性检查未通过（C1–C13 存在违规）"
+  ro_fail "Unity 静态一致性检查未通过（${CONFORMANCE_RANGE} 存在违规）"
   exit 1
 fi
-ro_pass "Unity 静态一致性检查通过（C1–C13）"
+ro_pass "Unity 静态一致性检查通过（${CONFORMANCE_RANGE}）"
 
 # ---- 2. 检查器自检 ---------------------------------------------------------
 # 这一步的作用是**证明检查器不是空转**：往源码里注入缺陷，检查器必须抓到。

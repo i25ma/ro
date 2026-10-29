@@ -1211,9 +1211,19 @@ def main(argv=None) -> int:
     for finding in report.findings:
         print("HIT\t%s" % finding)
 
+    # ⚠️ **编号范围是算出来的，不是写死的**。
+    #    这里以前写死过一个区间，而检查器后来加到了 C16 —— 门禁照样全绿，
+    #    但**输出点名了错误的范围**：报红时让人去查错的那几项。
+    #    → 人加一项检查，这里自动跟着变。
+    ids = []
+    for title, _ in CHECKS:
+        token = title.split()[0]
+        if token.startswith("C") and token[1:].isdigit():
+            ids.append(int(token[1:]))
+    id_range = "C%d-C%d" % (min(ids), max(ids)) if ids else "C?-C?"
     print(
-        "SUMMARY\tchecks=%d\tpassed=%d\tviolations=%d"
-        % (len(CHECKS), report.passes, len(report.findings))
+        "SUMMARY\tchecks=%d\tpassed=%d\tviolations=%d\trange=%s"
+        % (len(CHECKS), report.passes, len(report.findings), id_range)
     )
     return 1 if report.findings else 0
 

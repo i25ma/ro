@@ -268,8 +268,8 @@ RO **没有** 任何把完整现场传出设备的代码路径。
 
 | # | 项 | 状态 |
 |---|---|---|
-| 1 | **Android NDK 构建**（`CMakeLists.txt`） | ❌ 本机无 NDK、CI 无 NDK → 只能由客户侧构建验证 |
+| 1 | **Android NDK 构建**（`CMakeLists.txt`） | ✅ 已闭合：门禁的「Android NDK」段真编出 `libro_crash.so`（aarch64）并核对 JNI 导出符号；CI 的 `native-crash` 作业（ubuntu 格）也会装 NDK |
 | 2 | **真机崩溃捕获的正确性** | ❌ 无真机 → 未验证 |
 | 3 | **iOS 侧** | ❌ 本版本不覆盖（Mach exception ≠ POSIX 信号） |
-| 4 | POSIX 信号处理器与模块枚举的 **编译 / 集成测试** | ✅ 由 CI 的 `native-crash` job（ubuntu + gcc）闭合 |
+| 4 | POSIX 信号处理器与模块枚举的 **编译 / 集成测试** | ✅ 由 CI 的 `native-crash` job（**仅 ubuntu** + gcc）闭合；macOS 那格已移除（Android 专用产物，且 `ucontext.h` 在 macOS 上不可用） |
 | 5 | 摘要算法与 Kotlin / C / Python 的 **三方一致** | ✅ 由 `golden/crash/digest_vectors.txt` 冻结向量闭合 |

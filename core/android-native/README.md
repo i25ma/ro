@@ -204,12 +204,28 @@ llvm-symbolizer --obj=libfoo.so 0x3c4560 0x1234 0x5678
 | Android NDK 构建（`CMakeLists.txt`） | ✅ **真编出 `libro_crash.so`（aarch64）+ 18 个 JNI 导出符号核对通过** | ✅（CI 的 ubuntu 格会装 NDK） | — |
 | 真机崩溃捕获与摘要正确性 | ❌ | ❌ | ❌ **未验证** |
 
+> ⚠️ **POSIX 那一层只在 ubuntu 闭合**（2026-10-29 决定）。
+> CI 的 `native-crash` 作业**只保留 ubuntu 一格**，macOS 那一格**已移除** ——
+> 不是「懒得跑」，而是它**永远跑不出东西**：
+> `core/android-native` 是 **Android 专用**产物（iOS 走 Swift 侧的
+> `RoCoreC.xcframework`，**不经过这个目录**）；而 POSIX 那一层编的
+> `ro_crash_signal.c` 在 `__aarch64__/__arm64__/__x86_64__` 下 `#include <ucontext.h>`，
+> **macOS 只有 `<sys/ucontext.h>`**，且**结构体字段也不同**
+> （macOS 是 `__darwin_mcontext64_t` 的 `__pc`/`__fp`，不是 Linux 的
+> `uc_mcontext.pc` / `gregs[REG_RIP]`）→ 在 macOS 上编译会失败，
+> 而门禁按「缺 POSIX 系统头文件 → 环境限制」把它归类成 **SKIP（不是红）** →
+> 那一格**看起来绿，实际上这一层从来没跑过**。
+> 这就是「假通过」：**格子在，层不在**；而 SKIP 的措辞还会把下一个人引去查环境。
+> → **不要再把 macOS 加回来**，除非同时补 Darwin 分支（`__darwin_mcontext64_t`）
+> **并且**有一台 macOS 能验证它。
+
 **尚未闭合的三项**（按严重度）：
 
 1. **真机从未验证过** —— 信号处理器能不能在真机的各种崩溃里都拿到正确的现场，
    只有真机能回答（崩在什么线程、在哪个信号、栈回溯能不能走对）。
 2. **POSIX 那一层在本机从未跑过** —— 本机是 Windows，没有 POSIX C 编译器；
-   这一层由 CI 的 ubuntu runner 用 gcc 闭合（**配远端后**才会真的跑）。
+   这一层由 CI 的 **ubuntu** runner 用 gcc 闭合（**配远端后**才会真的跑）。
+   （macOS 那一格已移除，见上。）
 3. **iOS 侧没有对应实现** —— iOS 用的是 Mach exception，不是 POSIX 信号，
    本轮 **不动** iOS（属 Swift / Xcode 范畴）。
    iOS 端的崩溃记录仍由宿主用 `CrashSignal` 契约提供。
