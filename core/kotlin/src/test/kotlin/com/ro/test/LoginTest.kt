@@ -162,7 +162,7 @@ fun loginSuite(r: TestRegistry) {
             // 只看 **负载**（信封里的 event_type / event_id / severity 不是负载字段）。
             val payloadJson = TelemetryPayload.toJson(event.payload)
 
-            // ① 字段集合必须落在 31 字段闭集里。
+            // ① 字段集合必须落在 33 字段闭集里。
             val keys = Regex("\"([a-z_]+)\":").findAll(payloadJson).map { it.groupValues[1] }.toSet()
             for (key in keys) {
                 Check.assertTrue(

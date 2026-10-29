@@ -170,8 +170,9 @@ fun sourceScanSuite(r: TestRegistry) {
             Check.assertEquals(expected, names, "遥测事件目录与规范不一致")
         }
 
-        test("遥测字段字典是闭集：恰好 31 个字段，且与负载类型一一对应") {            Check.assertEquals(31, TelemetryPayload.FIELD_NAMES.size, "字段字典必须是 31 个字段")
-            Check.assertEquals(31, TelemetryPayload.FIELD_NAMES.toSet().size, "字段名不许重复")
+        test("遥测字段字典是闭集：恰好 33 个字段，且与负载类型一一对应") {
+            Check.assertEquals(33, TelemetryPayload.FIELD_NAMES.size, "字段字典必须是 33 个字段")
+            Check.assertEquals(33, TelemetryPayload.FIELD_NAMES.toSet().size, "字段名不许重复")
 
             // 用 JDK 反射列出负载类型的全部 **实例字段**（kotlin-reflect 不在离线缓存里，用不上）；
             // 静态字段（Companion / FIELD_NAMES / PROPERTY_TO_FIELD）不算 payload 字段。
@@ -198,6 +199,7 @@ fun sourceScanSuite(r: TestRegistry) {
                 tMono = 2,
                 tWall = 3,
                 sdkId = 0,
+                sdkVersion = "8.2.1",
                 trigger = "consent",
                 priority = 10,
                 requiresConsent = true,
@@ -220,6 +222,7 @@ fun sourceScanSuite(r: TestRegistry) {
                 deferredCount = 5,
                 partial = false,
                 platform = "android",
+                hostEngine = "unity",
                 appVersion = "1.0.0",
                 coldStart = true,
                 deviceClass = "high",

@@ -76,13 +76,13 @@ enum class TelemetryPriority {
 }
 
 /**
- * 遥测事件的 **负载**（telemetry-spec.md §3 的字段字典，**31 个字段的闭集**）。
+ * 遥测事件的 **负载**（telemetry-spec.md §3 的字段字典，**33 个字段的闭集**）。
  *
  * > ⚠️ **字段字典是闭集**：不允许出现字典之外的任何字段。
  * > 字段集合不闭合 = 合同条款缺失（telemetry-spec.md §7.1）。
  *
  * 四个必填字段（`session_id` / `seq` / `t_mono` / `t_wall`）由 [SessionContext] 填充；
- * 其余 27 个按事件类型可选，**为 null 时一律不出现在 JSON 里**——
+ * 其余 29 个按事件类型可选，**为 null 时一律不出现在 JSON 里**——
  * 尤其是 `variant_id`：没有变体就 **完全不存在**，而不是空字符串。
  *
  * @property sessionId 会话唯一 ID（不跨会话复用）。
@@ -96,6 +96,7 @@ data class TelemetryPayload(
     val tMono: Long,
     val tWall: Long,
     val sdkId: Int? = null,
+    val sdkVersion: String? = null,
     val trigger: String? = null,
     val priority: Int? = null,
     val requiresConsent: Boolean? = null,
@@ -118,6 +119,7 @@ data class TelemetryPayload(
     val deferredCount: Int? = null,
     val partial: Boolean? = null,
     val platform: String? = null,
+    val hostEngine: String? = null,
     val appVersion: String? = null,
     val coldStart: Boolean? = null,
     val deviceClass: String? = null,
@@ -137,6 +139,7 @@ data class TelemetryPayload(
             "t_mono",
             "t_wall",
             "sdk_id",
+            "sdk_version",
             "trigger",
             "priority",
             "requires_consent",
@@ -159,6 +162,7 @@ data class TelemetryPayload(
             "deferred_count",
             "partial",
             "platform",
+            "host_engine",
             "app_version",
             "cold_start",
             "device_class",
@@ -174,6 +178,7 @@ data class TelemetryPayload(
             "tMono" to "t_mono",
             "tWall" to "t_wall",
             "sdkId" to "sdk_id",
+            "sdkVersion" to "sdk_version",
             "trigger" to "trigger",
             "priority" to "priority",
             "requiresConsent" to "requires_consent",
@@ -196,6 +201,7 @@ data class TelemetryPayload(
             "deferredCount" to "deferred_count",
             "partial" to "partial",
             "platform" to "platform",
+            "hostEngine" to "host_engine",
             "appVersion" to "app_version",
             "coldStart" to "cold_start",
             "deviceClass" to "device_class",
@@ -224,6 +230,7 @@ data class TelemetryPayload(
             put("t_mono", payload.tMono)
             put("t_wall", payload.tWall)
             put("sdk_id", payload.sdkId)
+            put("sdk_version", payload.sdkVersion)
             put("trigger", payload.trigger)
             put("priority", payload.priority)
             put("requires_consent", payload.requiresConsent)
@@ -246,6 +253,7 @@ data class TelemetryPayload(
             put("deferred_count", payload.deferredCount)
             put("partial", payload.partial)
             put("platform", payload.platform)
+            put("host_engine", payload.hostEngine)
             put("app_version", payload.appVersion)
             put("cold_start", payload.coldStart)
             put("device_class", payload.deviceClass)
@@ -257,7 +265,7 @@ data class TelemetryPayload(
 }
 
 /**
- * 一条遥测事件 = **信封**（事件类型 / 幂等键 / 严重级别）+ **负载**（31 字段闭集）。
+ * 一条遥测事件 = **信封**（事件类型 / 幂等键 / 严重级别）+ **负载**（33 字段闭集）。
  *
  * @property type 事件类型（封闭目录里的 8 个之一）。
  * @property eventId 确定性幂等键（telemetry-spec.md §5 的 L2 协议层）。

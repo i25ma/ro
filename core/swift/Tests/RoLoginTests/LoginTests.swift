@@ -299,7 +299,7 @@ final class LoginTests: XCTestCase {
         guard let first = events.first else { return }
         let fields = first.record.fields
 
-        // ① 字段集合必须落在 31 字段闭集里。
+        // ① 字段集合必须落在 33 字段闭集里。
         for key in fields.keys {
             XCTAssertNotNil(RoTelemetryField(rawValue: key), "负载里出现了字典之外的字段 '\(key)'")
         }

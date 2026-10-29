@@ -21,7 +21,7 @@ public struct RoTelemetryRecord: Codable, Equatable, Sendable {
     /// 传输分级（0=P0 1=P1 2=P2）。
     public let tier: Int
 
-    /// 事件字段（**键一定在 31 字段闭集内**）。
+    /// 事件字段（**键一定在 33 字段闭集内**）。
     public let fields: [String: RoTelemetryValue]
 
     public init(

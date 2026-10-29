@@ -20,18 +20,71 @@ final class RoTelemetryTests: XCTestCase {
         store: RoTelemetryStore = InMemoryRoTelemetryStore(),
         transport: RoTelemetryTransport? = nil,
         session: SessionContext = SessionContext(sessionId: "session-1"),
-        budget: Int = RoTelemetry.defaultOutboxByteBudget
+        budget: Int = RoTelemetry.defaultOutboxByteBudget,
+        hostEngine: String? = nil,
+        sdkVersions: [UInt32: String] = [:]
     ) -> RoTelemetry {
         RoTelemetry(
             clock: ManualRoClock(),
             store: store,
             transport: transport ?? failingTransport(),
             session: session,
-            outboxByteBudget: budget
+            outboxByteBudget: budget,
+            hostEngine: hostEngine,
+            sdkVersions: sdkVersions
         )
     }
 
     // MARK: - 封闭集合
+
+    /// `sdk_version` / `host_engine`：宿主注入才上报；没有值则字段**不存在**（spec §3）。
+    func testHostContextIsOnlyReportedWhenInjected() throws {
+        let store = InMemoryRoTelemetryStore()
+        let telemetry = makeTelemetry(
+            store: store,
+            hostEngine: "unity",
+            sdkVersions: [0: "8.2.1"]
+        )
+
+        telemetry.emitSdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
+        telemetry.emitSdkInitEnd(sdkId: 7, durationMs: 12, result: "ok", resultDetail: nil)
+
+        let records = try store.all()
+        let withVersion = records.first { $0.fields[RoTelemetryField.sdkVersion.rawValue] != nil }
+        XCTAssertNotNil(withVersion, "注入版本表时 sdk_version 必须出现")
+        XCTAssertEqual(
+            withVersion?.fields[RoTelemetryField.sdkVersion.rawValue],
+            .string("8.2.1"),
+            "sdk_version 必须是宿主给的版本号"
+        )
+        XCTAssertEqual(
+            withVersion?.fields[RoTelemetryField.hostEngine.rawValue],
+            .string("unity"),
+            "host_engine 必须是宿主给的引擎"
+        )
+
+        // 版本表里没有的 sdk_id → `sdk_version` **不存在**（不是空串）
+        let withoutVersion = records.first { $0.fields[RoTelemetryField.sdkVersion.rawValue] == nil }
+        XCTAssertNotNil(withoutVersion, "版本表里没有的 sdk_id 不该带 sdk_version")
+        XCTAssertNotNil(
+            withoutVersion?.fields[RoTelemetryField.hostEngine.rawValue],
+            "host_engine 是会话级的：宿主给了就每条 init 事件都带"
+        )
+
+        // 宿主完全没注入 → 两个字段都**不存在**
+        let bareStore = InMemoryRoTelemetryStore()
+        let bare = makeTelemetry(store: bareStore)
+        bare.emitSdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
+        let bareRecords = try bareStore.all()
+        XCTAssertNil(
+            bareRecords[0].fields[RoTelemetryField.hostEngine.rawValue],
+            "宿主没注入 → host_engine 不得出现（不是空串）"
+        )
+        XCTAssertNil(
+            bareRecords[0].fields[RoTelemetryField.sdkVersion.rawValue],
+            "宿主没注入 → sdk_version 不得出现（不是空串）"
+        )
+    }
 
     /// 事件目录是 **封闭的 8 个**（spec §2）。
     func testEventCatalogueHasExactlyEightMembers() {
@@ -51,9 +104,9 @@ final class RoTelemetryTests: XCTestCase {
         )
     }
 
-    /// 字段字典是 **封闭的 31 个**（spec §3）。
-    func testFieldDictionaryHasExactlyThirtyOneMembers() {
-        XCTAssertEqual(RoTelemetryField.allCases.count, 31)
+    /// 字段字典是 **封闭的 33 个**（spec §3）。
+    func testFieldDictionaryHasExactlyThirtyThreeMembers() {
+        XCTAssertEqual(RoTelemetryField.allCases.count, 33)
     }
 
     /// 任何事件都 **不得** 产出闭集之外的字段。
@@ -75,7 +128,7 @@ final class RoTelemetryTests: XCTestCase {
         XCTAssertEqual(records.count, 8, "八种事件各一条")
         for record in records {
             for key in record.fields.keys {
-                XCTAssertTrue(allowed.contains(key), "字段 `\(key)` 不在 31 字段闭集里")
+                XCTAssertTrue(allowed.contains(key), "字段 `\(key)` 不在 33 字段闭集里")
             }
         }
     }

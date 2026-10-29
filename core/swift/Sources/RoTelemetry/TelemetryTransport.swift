@@ -16,7 +16,7 @@ public enum RoTelemetryMode: String, Sendable {
 
 /// 一条待发送的事件（**协议层信封**，不是 payload）。
 ///
-/// > `event_id` **不在** 31 字段字典里（spec §3）——它是协议层的幂等键，
+/// > `event_id` **不在** 33 字段字典里（spec §3）——它是协议层的幂等键，
 /// > 随信封一起传输，**不进 payload**。
 public struct RoTelemetryEnvelope: Sendable, Equatable {
 

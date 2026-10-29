@@ -1,4 +1,4 @@
-# RO Telemetry Spec v1.4（`spec_version = 1.4`）
+# RO Telemetry Spec v1.5（`spec_version = 1.5`）
 
 > **本文件是 RO 端上遥测的公开合同附件。** 客户按它可验证「你们的 SDK 报了什么、没报什么」——
 > 直接支撑 ADR-006 的「可证明的边界」。
@@ -8,6 +8,24 @@
 > **本规范只描述"报什么"（事件与字段），不描述"怎么报"（传输细节）**——传输见 [§6](#6-传输与可靠性)，
 > 但只描述行为契约，不绑定具体 HTTP 客户端实现。
 
+> **v1.5 变更**：新增 **两个可选字段** —— `sdk_version`（被初始化的那个第三方 SDK 的版本号）
+> 与 `host_engine`（宿主引擎：`unity` / `cocos` / `native`）。
+> 两者挂在 `ro.sdk.init.begin` / `ro.sdk.init.end` / `ro.sdk.init.skipped` 上
+> （见 [§3](#3-字段字典33-个字段闭集)）。
+> **事件目录不变**（仍是 8 个事件），**字段字典 31 → 33**。
+>
+> **为什么升版本**：新增字段 = [§9](#9-兼容性) 的 minor 变更，
+> **不允许在不改版本号的情况下新增字段**。
+>
+> **这两个字段解决什么问题**：要判断「同一个 SDK 在哪个版本、哪种宿主里更慢」，
+> 就必须能观测到 **SDK 版本** 与 **宿主引擎**——
+> 而 `platform` 只有 `android` / `ios` / `web` / `pc`，
+> 分不出「同一个 SDK 在 Unity 里更慢」这种结论。
+>
+> **为什么挂 `ro.sdk.init.*` 而不是 `ro.session.start`**：init 事件是 **P1**，
+> 只要有 SDK 被调度就一定会发；把「宿主上下文」挂在这族事件上，
+> **每条 init 事件都自带宿主与版本上下文**，服务端不必跨事件拼装。
+>
 > **v1.4 变更**：把 `stack_digest` 的 **算法** 写死并给出**冻结向量**
 > （见 [§3.1](#31-stack_digest-的算法与冻结向量)）；同时把 [§7.2](#72-明确禁止采集) 的
 > 隐私口径 **精确化**（区分「不进入遥测上报」与「不落盘」）。
@@ -74,9 +92,9 @@
 | event_type | severity | 触发时机 | 必填字段 | 可选字段 |
 |---|---|---|---|---|
 | `ro.session.start` | info | 会话上下文建立后 | `session_id`, `seq`, `t_mono`, `t_wall`, `platform`, `app_version` | `cold_start`, `device_class`, `variant_id` |
-| `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id` |
-| `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id` |
-| `ro.sdk.init.skipped` | warn | 决定不初始化（**`login_pending` 除外** —— 它是**非终局**的诊断事件，见 §2.2.1） | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id` |
+| `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id`, `sdk_version`, `host_engine` |
+| `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id`, `sdk_version`, `host_engine` |
+| `ro.sdk.init.skipped` | warn | 决定不初始化（**`login_pending` 除外** —— 它是**非终局**的诊断事件，见 §2.2.1） | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id`, `sdk_version`, `host_engine` |
 | `ro.sdk.circuit.open` | error | 熔断打开 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `consecutive_failures`, `fault_domain` | `stack_digest` |
 | `ro.consent.state` | info | 同意状态变更 | `session_id`, `seq`, `t_mono`, `t_wall`, `state`, `source` | `reason` |
 | `ro.budget.exceeded` | warn | 预算超限 | `session_id`, `seq`, `t_mono`, `t_wall`, `budget_kind`, `actual`, `limit` | `sdk_id` |
@@ -140,7 +158,7 @@
 | 问题 | 答案 |
 |---|---|
 | 登录态有没有独立事件？ | **没有**。RO 不产生任何 `ro.login.*` 事件。 |
-| 登录态会不会以字段形式出现？ | **不会**。§3 的 31 个字段里没有任何一个承载登录态（`state` 是**同意态**，不是登录态）。 |
+| 登录态会不会以字段形式出现？ | **不会**。§3 的 33 个字段里没有任何一个承载登录态（`state` 是**同意态**，不是登录态）。 |
 | 登录维度怎么归因？ | 只有一个出口：`ro.sdk.init.skipped` 的 `reason = login_pending`（**只含枚举，不含任何标识**）。 |
 
 **为什么登录态不进遥测**：
@@ -166,7 +184,7 @@
 
 ---
 
-## 3. 字段字典（31 个字段，闭集）
+## 3. 字段字典（33 个字段，闭集）
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
@@ -175,6 +193,7 @@
 | `t_mono` | uint64 | 单调时钟（进程启动后 ms）——会话内排序用 |
 | `t_wall` | uint64 | UTC wall clock（ms）——跨会话/跨设备关联用 |
 | `sdk_id` | uint32 | SDK 枚举编号（与 [`sdk-enum.json`](sdk-enum.json) 一致） |
+| `sdk_version` | string(32) | **被初始化的那个**第三方 SDK 的版本号（如 `8.2.1`）。宿主在接入时提供「`sdk_id` → 版本号」对照，端上按 `sdk_id` 查表填入；**查不到时本字段不存在**（不是空串、不是 `"unknown"`） |
 | `trigger` | enum | `consent` / `first_frame` / `idle` / `manual` |
 | `priority` | uint32 | 调度优先级（0–999）；仅用于解释排序，**不表示执行时刻** |
 | `requires_consent` | bool | 该 SDK 是否声明了 `requires: [consent]`（**声明值**，非当时的同意结果） |
@@ -197,15 +216,33 @@
 | `deferred_count` | uint32 | 本次会话结束时**仍处于 pending**（未初始化）的 SDK 数量 |
 | `partial` | bool | 本次会话数据是否**不完整**（`seq` 有空洞 / 有事件未能补报） |
 | `platform` | enum | `android` / `ios` / `web` / `pc` |
+| `host_engine` | enum | 宿主引擎：`unity` / `cocos` / `native`。由宿主绑定层给出（Unity 绑定给 `unity`，原生给 `native`）；**宿主没有声明时本字段不存在**（不是空串、不是 `"unknown"`） |
 | `app_version` | string(32) | App 版本号 |
 | `cold_start` | bool | 本次会话是否为冷启动 |
 | `device_class` | string(32) | 设备档位分档（**不含任何设备标识**） |
 | `variant_id` | string(64) | **实验变体标识**（如 `exp_2026q3_sku_b`）。⚠️ 必须是**分组名**，**不得包含用户标识，也不得是用户 id 的哈希**（否则等同于采集用户标识，违反 §6）。未参与实验时**不上报此字段** |
 
-> **字段闭集是本规范作为合同附件的前提**：本表覆盖全部 31 个字段，与 [§7](#7-隐私与合规)
+> **字段闭集是本规范作为合同附件的前提**：本表覆盖全部 33 个字段，与 [§7](#7-隐私与合规)
 > 的采集清单**一一对应**。不允许出现"字典里有、采集清单里没有"或反之的字段。
 >
 > **新增字段 = 规范版本 minor+1**（见 [§9](#9-兼容性)），**不允许在不改版本号的情况下新增字段**。
+
+> #### v1.5 新增的两个字段：都是「宿主注入」型的可选字段
+>
+> | 字段 | 谁提供 | 端上拿不到时 |
+> |---|---|---|
+> | `sdk_version` | 宿主在接入时提供「`sdk_id` → 版本号」对照（一个 SDK 一个版本） | **字段不存在** |
+> | `host_engine` | 宿主绑定层（Unity 绑定给 `unity`，原生给 `native`） | **字段不存在** |
+>
+> **「字段不存在」而不是空串、不是 `"unknown"`**：这与 `variant_id` / `device_class`
+> 的规矩完全一致（见 §3 的 `variant_id` 条目）。
+> 服务端据此区分「**端上不知道**」与「**端上知道但值为空**」——
+> 前者是数据缺失，后者是事实。两者混为一谈时，聚合层会把缺失当成 0。
+>
+> **为什么这两个字段不是「一等必填字段」**：它们的值**只有宿主知道**，
+> 端上无从推断。写进必填列会让「宿主没声明」直接变成**整条事件被拒收**——
+> 那等于用合同逼迫所有宿主必须提供 SDK 版本表，而版本表是**接入期的一次性配置**，
+> 不是运行时必然存在的事实。
 
 ### 3.1 `stack_digest` 的算法与冻结向量
 
@@ -410,7 +447,7 @@ event_id = lowercase_hex( SHA256(E)[0..16] )
   携带 `dropped_count`。
 
 > ⚠️ **`dropped_count` 是本规范 v1.1 的一个已知缺口**：它出现在 §6.4 的行为描述里，
-> 但**不在 §3 的 31 字段字典中**，因此端上**不得**上报该字段。
+> 但**不在 §3 的 33 字段字典中**，因此端上**不得**上报该字段。
 > 它是 v1.2 的候选字段——**在规范升版前，实现里必须注释掉相关代码路径**。
 
 ---
@@ -423,12 +460,12 @@ event_id = lowercase_hex( SHA256(E)[0..16] )
 |---|---|
 | 会话 | `session_id`, `seq` |
 | 时间 | `t_mono`, `t_wall` |
-| 编排 | `sdk_id`, `trigger`, `priority`, `requires_consent`, `attempt`, `duration_ms`, `result`, `result_detail`, `reason`, `consent_state`, `budget_kind`, `actual`, `limit`, `total_init_ms`, `sdk_count`, `deferred_count`, `partial` |
-| 上下文 | `platform`, `app_version`, `cold_start`, `device_class`, `state`, `source` |
+| 编排 | `sdk_id`, `sdk_version`, `trigger`, `priority`, `requires_consent`, `attempt`, `duration_ms`, `result`, `result_detail`, `reason`, `consent_state`, `budget_kind`, `actual`, `limit`, `total_init_ms`, `sdk_count`, `deferred_count`, `partial` |
+| 上下文 | `platform`, `host_engine`, `app_version`, `cold_start`, `device_class`, `state`, `source` |
 | 故障 | `fault_domain`, `consecutive_failures`, `stack_digest`（**仅哈希摘要，不含原始堆栈**） |
 | 实验 | `variant_id`（**仅在客户注入 `variantProvider` 且返回非 null 时上报**） |
 
-> 本清单与 [§3](#3-字段字典31-个字段闭集) 的字段字典一一对应。**字段集合不闭合 = 合同条款缺失。**
+> 本清单与 [§3](#3-字段字典33-个字段闭集) 的字段字典一一对应。**字段集合不闭合 = 合同条款缺失。**
 
 ### 7.2 明确禁止采集
 
@@ -523,7 +560,7 @@ Orchestrator.setVariantProvider {
 
 | 变更类型 | 允许 | 版本号 |
 |---|---|---|
-| 新增**可选**字段（如 v1.1 的 `variant_id`） | ✅ | minor |
+| 新增**可选**字段（如 v1.1 的 `variant_id`、v1.5 的 `sdk_version` / `host_engine`） | ✅ | minor |
 | 新增事件类型 | ✅（需更新本规范的事件目录） | minor |
 | 明确既有规则的**字节级编码**（如 v1.2 的 `event_id` 编码） | ✅（不改变字段集合与语义） | minor |
 | 明确**此前未定义**的既有事件语义（不改变字段集合 / 事件目录 / 触发时机）<br>（如 v1.3 的 `login_pending` 终局性、登录态不作为独立事件） | ✅ | minor |
@@ -535,7 +572,7 @@ Orchestrator.setVariantProvider {
 
 ### 9.1 端上 / 服务端版本协商
 
-- 端上 SDK 上报 `spec_version`（如 `1.1`）。
+- 端上 SDK 上报 `spec_version`（如 `1.5`）。
 - 服务端按版本解析；遇到未知字段**忽略而非报错**（前向兼容）。
 - 端上支持的最低服务端版本写在发布说明中。
 

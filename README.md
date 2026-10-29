@@ -39,7 +39,7 @@ orchestrator.yaml ──[ro-cli build]──▶ plan.bin（版本化 + hash 绑�
 | [`gate-semantics.md`](spec/gate-semantics.md) | 同意门闩的**可执行行为规范**：超时 / 未知 / 拒绝 / 撤销 × 默认策略 × 降级动作 |
 | [`gate-whitelist.json`](spec/gate-whitelist.json) | 扫描器的**合规 init 形态白名单**（机器可读，`bypass-scan` 直接消费） |
 | [`plan-layout.md`](spec/plan-layout.md) · [`plan-format.md`](spec/plan-format.md) | `plan.bin` 的字节布局 · YAML→IR 映射 · 12 个错误码 |
-| [`telemetry-spec.md`](spec/telemetry-spec.md) | 遥测的 31 字段闭集 · 8 事件闭集 · 去重与隐私 |
+| [`telemetry-spec.md`](spec/telemetry-spec.md) | 遥测的 33 字段闭集 · 8 事件闭集 · 去重与隐私 |
 | [`adapter-interface.md`](spec/adapter-interface.md) | 适配器契约 · **SPI 单一真源** · conformance 套件 |
 | [`sdk-enum.json`](spec/sdk-enum.json) · [`adapter-enum.json`](spec/adapter-enum.json) | 编号表（指纹库 v1） |
 | [`upload-protocol.md`](spec/upload-protocol.md) | `ro-cli upload` 的协议（端点与鉴权全部配置化） |

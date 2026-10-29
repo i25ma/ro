@@ -173,7 +173,7 @@ ro/core/kotlin/
 | 输出容器由调用方拥有 | `RoActionBuffer` 的数组 **只允许在构造期分配**（函数体之后出现 `IntArray(` 即失败） |
 | 宿主层不解析文本 | 扫描 `com/ro/core/host/*.kt`，禁止 `Yaml` / `Json` / `gson` / `jackson` / `serialization` / `com.ro.json` —— plan 是 **二进制**，不需要文本解析器 |
 | 遥测目录封闭 | 事件类型 **恰好 8 个**，且与规范逐个相等 |
-| 遥测字段闭集 | 字段字典 **恰好 31 个**；用 JDK 反射列出负载类型的实例字段，与字典 **一一对应**；序列化后的 JSON 键集合必须正好等于字典 |
+| 遥测字段闭集 | 字段字典 **恰好 33 个**；用 JDK 反射列出负载类型的实例字段，与字典 **一一对应**；序列化后的 JSON 键集合必须正好等于字典 |
 | 端上模块 **无 Android SDK 依赖** | 扫描 **全部** 主源码（去掉注释后）：禁止 `import android.` / `import androidx.` / `android.view.Choreographer` —— 触发源的平台胶水由宿主工程提供 |
 | 适配器 SPI **只有一份定义** | 扫描全部主源码：禁止出现 `package com.ro.adapter` —— SPI 的唯一真源在 `ro/adapters/adapter-api`（两份同包同名类进同一 classpath → JVM `NoSuchMethodError`，且报错点离原因极远） |
 
@@ -266,7 +266,7 @@ RoCore.onEventInto(plan, event, nowMs, state, out: RoActionBuffer): Boolean
 ### 6.3 字段字典：31（不是 28）
 
 规范 §3 的表格实际列出 **31** 个字段（正文里的「28 个字段」是旧数字，已被更正）。
-本实现按 **表格** 来：31 个字段，一个不多一个不少。
+本实现按 **表格** 来：33 个字段，一个不多一个不少。
 
 ---
 

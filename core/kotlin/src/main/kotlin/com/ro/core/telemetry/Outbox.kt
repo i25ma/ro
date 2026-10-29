@@ -7,7 +7,7 @@ import java.io.File
  * 遥测事件的 **编解码**（信封 + 负载）。
  *
  * 信封：`{"event_type":..., "event_id":..., "severity":..., "payload":{...}}`
- * 负载：`telemetry-spec.md §3` 的 **31 字段闭集**。
+ * 负载：`telemetry-spec.md §3` 的 **33 字段闭集**。
  */
 object TelemetryCodec {
 
@@ -33,6 +33,7 @@ object TelemetryCodec {
                 tMono = payloadMap.long("t_mono"),
                 tWall = payloadMap.long("t_wall"),
                 sdkId = payloadMap.intOrNull("sdk_id"),
+                sdkVersion = payloadMap.strOrNull("sdk_version"),
                 trigger = payloadMap.strOrNull("trigger"),
                 priority = payloadMap.intOrNull("priority"),
                 requiresConsent = payloadMap.boolOrNull("requires_consent"),
@@ -55,6 +56,7 @@ object TelemetryCodec {
                 deferredCount = payloadMap.intOrNull("deferred_count"),
                 partial = payloadMap.boolOrNull("partial"),
                 platform = payloadMap.strOrNull("platform"),
+                hostEngine = payloadMap.strOrNull("host_engine"),
                 appVersion = payloadMap.strOrNull("app_version"),
                 coldStart = payloadMap.boolOrNull("cold_start"),
                 deviceClass = payloadMap.strOrNull("device_class"),

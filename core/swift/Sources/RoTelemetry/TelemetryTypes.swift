@@ -77,11 +77,11 @@ public enum RoTelemetryEventType: String, CaseIterable, Sendable {
         case .sessionStart:
             return [.coldStart, .deviceClass, .variantId]
         case .sdkInitBegin:
-            return [.requiresConsent, .attempt, .variantId]
+            return [.requiresConsent, .attempt, .variantId, .sdkVersion, .hostEngine]
         case .sdkInitEnd:
-            return [.resultDetail, .variantId]
+            return [.resultDetail, .variantId, .sdkVersion, .hostEngine]
         case .sdkInitSkipped:
-            return [.consentState, .variantId]
+            return [.consentState, .variantId, .sdkVersion, .hostEngine]
         case .sdkCircuitOpen:
             return [.stackDigest]
         case .consentState:
@@ -120,7 +120,7 @@ public enum RoTelemetryTier: Int, Sendable, Comparable {
     }
 }
 
-/// 遥测字段字典（`spec/telemetry-spec.md` §3，**31 个字段的闭集**）。
+/// 遥测字段字典（`spec/telemetry-spec.md` §3，**33 个字段的闭集**）。
 ///
 /// > ⚠️ **字段集合是闭合的**：payload 的写入接口 **只接受 `RoTelemetryField`**，
 /// > 因此「字典里有、采集清单里没有」的字段 **在类型层面就写不进去**。
@@ -137,6 +137,7 @@ public enum RoTelemetryField: String, CaseIterable, Sendable {
 
     // 编排
     case sdkId = "sdk_id"
+    case sdkVersion = "sdk_version"
     case trigger = "trigger"
     case priority = "priority"
     case requiresConsent = "requires_consent"
@@ -156,6 +157,7 @@ public enum RoTelemetryField: String, CaseIterable, Sendable {
 
     // 上下文
     case platform = "platform"
+    case hostEngine = "host_engine"
     case appVersion = "app_version"
     case coldStart = "cold_start"
     case deviceClass = "device_class"

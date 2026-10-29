@@ -6,7 +6,7 @@ import Foundation
 ///
 /// - **会话上下文**（`session_id` + 全局 `seq`）与 **双时钟** 的唯一归属在这里
 ///   （spec §4.1 / §4.4）——宿主执行层 **不得** 再实现一套；
-/// - 事件目录是 **封闭的 8 个**（spec §2），字段字典是 **封闭的 31 个**（spec §3）；
+/// - 事件目录是 **封闭的 8 个**（spec §2），字段字典是 **封闭的 33 个**（spec §3）；
 /// - 幂等键是 **确定性** 的（spec §5 L2）：`hash(session_id ∥ sdk_id ∥ event_type ∥ seq)`，
 ///   **绝不** 用随机 UUID；
 /// - 发送顺序恒为 **先落盘 → 满足条件才发 → 收到确认才清**（spec §6.2），
@@ -56,12 +56,22 @@ public final class RoTelemetry {
     /// 被丢弃的事件数。
     ///
     /// > ⚠️ `dropped_count` 是 spec v1.1 的 **已知缺口**：它出现在 §6.4 的行为描述里，
-    /// > 但 **不在** §3 的 31 字段字典中，因此端上 **不得** 上报该字段。
+    /// > 但 **不在** §3 的 33 字段字典中，因此端上 **不得** 上报该字段。
     /// > 规范升版前，这里只做内部计数，**绝不** 写进 payload。
     private var droppedCount: UInt32 = 0
 
     /// 客户注入的实验变体提供器（只读、可选、惰性调用、**不缓存**）。
     private var variantProvider: (() -> String?)?
+
+    /// 宿主引擎（spec §3 的 `host_engine`）：`unity` / `cocos` / `native`。
+    ///
+    /// **只有宿主知道**（绑定层的常量）；`nil` = 宿主没声明 → 字段**不存在**。
+    private let hostEngine: String?
+
+    /// `sdk_id → 版本号` 对照（spec §3 的 `sdk_version`）。
+    ///
+    /// 宿主在接入时提供；表里没有的 `sdk_id` → 字段**不存在**。
+    private let sdkVersions: [UInt32: String]
 
     /// 累计被丢弃的事件数（**仅供调试**，不会出现在任何 payload 里）。
     public var droppedEventCount: UInt32 {
@@ -78,18 +88,24 @@ public final class RoTelemetry {
     ///   - transport: 传输层。
     ///   - session: 会话上下文（缺省新建一个）。
     ///   - outboxByteBudget: outbox 字节上限。
+    ///   - hostEngine: 宿主引擎（spec §3 的 `host_engine`）；`nil` = 不上报该字段。
+    ///   - sdkVersions: `sdk_id → 版本号` 对照（spec §3 的 `sdk_version`）；空表 = 不上报该字段。
     public init(
         clock: RoClock,
         store: RoTelemetryStore,
         transport: RoTelemetryTransport,
         session: SessionContext = SessionContext(),
-        outboxByteBudget: Int = RoTelemetry.defaultOutboxByteBudget
+        outboxByteBudget: Int = RoTelemetry.defaultOutboxByteBudget,
+        hostEngine: String? = nil,
+        sdkVersions: [UInt32: String] = [:]
     ) {
         self.clock = clock
         self.store = store
         self.transport = transport
         self.session = session
         self.outboxByteBudget = outboxByteBudget
+        self.hostEngine = hostEngine
+        self.sdkVersions = sdkVersions
 
         // 下次启动先补报未发事件（携带原 session_id 与原 seq）。
         // off 模式下什么都不做 —— **零副作用**。
@@ -151,6 +167,7 @@ public final class RoTelemetry {
         payload.set(.priority, UInt64(priority))
         payload.set(.requiresConsent, requiresConsent)
         payload.set(.attempt, UInt64(attempt))
+        applyHostContext(&payload, sdkId: sdkId)
         emit(.sdkInitBegin, sdkId: sdkId, payload: payload)
     }
 
@@ -168,6 +185,7 @@ public final class RoTelemetry {
         if let resultDetail = resultDetail {
             payload.set(.resultDetail, resultDetail)
         }
+        applyHostContext(&payload, sdkId: sdkId)
         emit(.sdkInitEnd, sdkId: sdkId, payload: payload)
     }
 
@@ -184,6 +202,7 @@ public final class RoTelemetry {
         if let consentState = consentState {
             payload.set(.consentState, consentState)
         }
+        applyHostContext(&payload, sdkId: sdkId)
         emit(.sdkInitSkipped, sdkId: sdkId, payload: payload)
     }
 
@@ -316,6 +335,22 @@ public final class RoTelemetry {
         payload.set(.tMono, clock.monotonicMs)
         payload.set(.tWall, clock.wallMs)
         return payload
+    }
+
+    /// 把宿主上下文（`host_engine` / `sdk_version`）写进 payload。
+    ///
+    /// **查不到就不写** —— 字段**不存在**，不是空串、不是 `"unknown"`
+    /// （与 `variant_id` / `device_class` 同一套规矩，见 spec §3）。
+    ///
+    /// 类型标注是必需的：线格式检查器（`scripts/lib/telemetry_wire.py`）靠它静态判定
+    /// 这两个字段是**字符串**而不是数字。
+    private func applyHostContext(_ payload: inout RoTelemetryPayload, sdkId: UInt32) {
+        if let hostEngine: String = hostEngine {
+            payload.set(.hostEngine, hostEngine)
+        }
+        if let version: String = sdkVersions[sdkId] {
+            payload.set(.sdkVersion, version)
+        }
     }
 
     /// 发射一条事件：落盘 → 入队 → 按分级决定何时发。

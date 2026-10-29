@@ -14,6 +14,10 @@ package com.ro.core.telemetry
  * @property session 会话上下文（`session_id` + `seq` + 双时钟）。
  * @property transport 传输层。
  * @property outbox 持久化 outbox；`null` 表示不落盘（纯内存模式）。
+ * @property hostEngine 宿主引擎（`unity` / `cocos` / `native`）——遥测规范 §3 的 `host_engine`。
+ *   **只有宿主知道**（绑定层的常量）；`null` = 宿主没声明 → 该字段**不存在**。
+ * @property sdkVersions `sdk_id → 版本号` 对照——遥测规范 §3 的 `sdk_version`。
+ *   宿主在接入时提供（一个 SDK 一个版本）；查不到 → 该字段**不存在**。
  */
 class TelemetryClient(
     val session: SessionContext,
@@ -21,6 +25,8 @@ class TelemetryClient(
     private val outbox: Outbox? = null,
     private val queue: EventQueue = EventQueue(session.clock),
     variantProvider: VariantProvider? = null,
+    hostEngine: String? = null,
+    sdkVersions: Map<Int, String> = emptyMap(),
 ) {
 
     /**
@@ -30,6 +36,29 @@ class TelemetryClient(
      */
     @Volatile
     var variantProvider: VariantProvider? = variantProvider
+
+    /**
+     * 宿主引擎（遥测规范 §3 的 `host_engine`）。
+     *
+     * **由宿主注入**：Unity 绑定给 `unity`，原生给 `native`。
+     * `null` = 宿主没声明 → 字段**不存在**（不是空串、不是 `"unknown"`）。
+     *
+     * 为什么可后设：宿主常常在**加载完配置之后**才知道宿主引擎
+     * （例如按构建变体决定），而遥测客户端在更早的时候就已经建好了。
+     */
+    @Volatile
+    var hostEngine: String? = hostEngine
+
+    /**
+     * `sdk_id → 版本号` 对照（遥测规范 §3 的 `sdk_version`）。
+     *
+     * **由宿主注入**：接入时客户提供「哪个 SDK 的哪个版本」。
+     * 表里没有的 `sdk_id` → 字段**不存在**（不是空串、不是 `"unknown"`）。
+     *
+     * 为什么可后设：同上——版本表常常随计划配置一起到达。
+     */
+    @Volatile
+    var sdkVersions: Map<Int, String> = sdkVersions
 
     /** `off` 模式下本客户端 **完全惰性**：不分配序号、不落盘、不发送。 */
     val isEnabled: Boolean get() = transport.mode != TelemetryMode.OFF
@@ -60,6 +89,8 @@ class TelemetryClient(
         attempt: Int = 1,
     ): TelemetryEvent? = emit(TelemetryEventType.SDK_INIT_BEGIN, sdkId) {
         it.copy(
+            sdkVersion = this@TelemetryClient.sdkVersions[sdkId],
+            hostEngine = this@TelemetryClient.hostEngine,
             trigger = TelemetryNames.trigger(trigger),
             priority = priority,
             requiresConsent = requiresConsent,
@@ -75,6 +106,8 @@ class TelemetryClient(
         resultDetail: String? = null,
     ): TelemetryEvent? = emit(TelemetryEventType.SDK_INIT_END, sdkId) {
         it.copy(
+            sdkVersion = this@TelemetryClient.sdkVersions[sdkId],
+            hostEngine = this@TelemetryClient.hostEngine,
             durationMs = durationMs,
             result = result,
             // `ok` 时不上报 result_detail（telemetry-spec.md §3）。
@@ -89,6 +122,8 @@ class TelemetryClient(
         consentState: Int? = null,
     ): TelemetryEvent? = emit(TelemetryEventType.SDK_INIT_SKIPPED, sdkId) {
         it.copy(
+            sdkVersion = this@TelemetryClient.sdkVersions[sdkId],
+            hostEngine = this@TelemetryClient.hostEngine,
             reason = TelemetryNames.reason(reason),
             consentState = consentState?.let { state -> TelemetryNames.consentState(state) },
         )

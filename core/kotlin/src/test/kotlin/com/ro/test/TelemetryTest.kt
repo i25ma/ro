@@ -242,6 +242,58 @@ fun telemetrySuite(r: TestRegistry) {
             Check.assertEquals("exp_2", second.payload.variantId, "第二次应当重新取变体")
         }
 
+        test("sdk_version / host_engine：宿主注入才上报；没有值则字段**不存在**") {
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val client = TelemetryClient(
+                SessionContext("s-ctx", clock),
+                transport,
+                hostEngine = "unity",
+                sdkVersions = mapOf(0 to "8.2.1"),
+            )
+
+            val withCtx = client.sdkInitEnd(0, 5, "ok")!!
+            Check.assertEquals("8.2.1", withCtx.payload.sdkVersion, "sdk_version 应当被带上")
+            Check.assertEquals("unity", withCtx.payload.hostEngine, "host_engine 应当被带上")
+            val json = withCtx.toJson()
+            Check.assertTrue(json.contains("\"sdk_version\":\"8.2.1\""), "有值时 JSON 里必须有 sdk_version")
+            Check.assertTrue(json.contains("\"host_engine\":\"unity\""), "有值时 JSON 里必须有 host_engine")
+
+            // 版本表里没有的 sdk_id → 字段不存在（不是空串）
+            val noVersion = client.sdkInitEnd(7, 5, "ok")!!
+            Check.assertNull(noVersion.payload.sdkVersion, "版本表里没有的 sdk_id → sdk_version 必须是 null")
+            Check.assertFalse(
+                noVersion.toJson().contains("sdk_version"),
+                "没有值时 JSON 里 **不能** 出现 sdk_version（不是空串）",
+            )
+
+            // 宿主完全没注入 → 两个字段都不存在
+            val bare = TelemetryClient(SessionContext("s-bare", clock), transport)
+            val bareEvent = bare.sdkInitEnd(0, 5, "ok")!!
+            Check.assertNull(bareEvent.payload.hostEngine, "宿主没注入 → host_engine 必须是 null")
+            Check.assertNull(bareEvent.payload.sdkVersion, "宿主没注入 → sdk_version 必须是 null")
+            Check.assertFalse(
+                bareEvent.toJson().contains("host_engine"),
+                "没有值时 JSON 里 **不能** 出现 host_engine（不是空串）",
+            )
+        }
+
+        test("sdk_version / host_engine：begin / skipped 事件也带宿主上下文") {
+            val clock = FakeClock()
+            val client = TelemetryClient(
+                SessionContext("s-ctx2", clock),
+                RecordingTransport(),
+                hostEngine = "native",
+                sdkVersions = mapOf(3 to "1.0.0"),
+            )
+            val begin = client.sdkInitBegin(3, 0, 10, false)!!
+            val skipped = client.sdkInitSkipped(3, 1, null)!!
+            for (event in listOf(begin, skipped)) {
+                Check.assertEquals("1.0.0", event.payload.sdkVersion, "init 事件必须带 sdk_version")
+                Check.assertEquals("native", event.payload.hostEngine, "init 事件必须带 host_engine")
+            }
+        }
+
         test("事件 id 由 session_id ∥ sdk_id ∥ event_type ∥ seq 决定（不同事件 → 不同 id）") {
             val a = EventId.compute("s", 0, "ro.sdk.init.end", 0)
             val b = EventId.compute("s", 1, "ro.sdk.init.end", 0)
