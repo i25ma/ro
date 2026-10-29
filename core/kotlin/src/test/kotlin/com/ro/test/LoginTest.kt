@@ -202,6 +202,10 @@ fun loginSuite(r: TestRegistry) {
             for (type in types) {
                 val methods = type.declaredMethods.toList() + type.declaredConstructors.toList()
                 for (member in methods) {
+                    // 跳过**合成成员**：覆盖率 agent（JaCoCo）会给每个类注入
+                    // `$jacocoInit(String)` 这样的合成方法 —— 它**不是我们的 API**，
+                    // 不能算进「登录态来源不许收字符串参数」这条约束里。
+                    if (member.isSynthetic) continue
                     val parameterTypes = if (member is java.lang.reflect.Method) {
                         member.parameterTypes.toList()
                     } else {

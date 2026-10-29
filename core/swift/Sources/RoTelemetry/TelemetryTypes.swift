@@ -36,15 +36,20 @@ public enum RoTelemetryEventType: String, CaseIterable, Sendable {
     /// 传输分级（spec §6.1）。
     ///
     /// - P0 = `ro.sdk.circuit.open`：**立即**发送，**永不丢弃**；
-    /// - P1 = `ro.sdk.init.*`：攒够 5 条或 10 秒；
+    /// - P1 = `ro.sdk.init.*` / `ro.session.start`：攒够 5 条或 10 秒；
     /// - P2 = 会话级事件：会话末 flush。
     public var tier: RoTelemetryTier {
         switch self {
         case .sdkCircuitOpen:
             return .p0
-        case .sdkInitBegin, .sdkInitEnd, .sdkInitSkipped:
+        // v1.8：`ro.session.start` 从 **P2 升到 P1** ——
+        // 服务端按 `session_id` 归并会话时取的是 **先到的那份**，
+        // 会话声明必须与 init 事件 **同批到达**（它 `seq` 最小 → 排在批次最前面），
+        // 否则先到的 init 副本把会话维度填掉，后到的声明反而填不进去。
+        // 详见 spec §6.1 与 §3.2.1。
+        case .sdkInitBegin, .sdkInitEnd, .sdkInitSkipped, .sessionStart:
             return .p1
-        case .sessionStart, .sessionEnd, .consentState, .budgetExceeded:
+        case .sessionEnd, .consentState, .budgetExceeded:
             return .p2
         }
     }

@@ -134,6 +134,70 @@ class RoOrchestrator(
         telemetry?.variantProvider = provider
     }
 
+    // ------------------------------------------------------ 会话生命周期
+
+    /**
+     * **会话开始** —— 宿主门面的会话生命周期入口（遥测规范 §3.2.1 / 主计划 T1.5）。
+     *
+     * 宿主在**注入会话上下文之后**调用一次即可。
+     *
+     * **不调用也可以**：遥测子系统会在「本会话第一条其它事件产生前」**自动补发**
+     * `ro.session.start`（规范 §3.2.1）—— 两条路径**只会产生一条**。
+     * 显式调用的价值是：宿主能**当场知道会话声明有没有产出成功**
+     * （没注入会话上下文时它产不出来 —— `platform` / `app_version` 是必填），
+     * 于是「宿主漏配了会话上下文」这件事**当场暴露**，而不是等到服务端说数据不对。
+     *
+     * @return 是否真的产出了 `ro.session.start`。
+     */
+    fun beginSession(): Boolean = telemetry?.sessionStart() != null
+
+    /**
+     * **会话结束** —— 宿主门面的会话生命周期入口（遥测规范 §3.2.2）。
+     *
+     * **顺序不能反**：
+     *  1. 先把本次会话的其它事件发出去；
+     *  2. 再判 `partial` —— 「有事件未能补报」这个结论**只有在试发之后**才知道；
+     *  3. 最后发 `ro.session.end`，并把它送出去。
+     *
+     * @return 是否真的产出了 `ro.session.end`。
+     */
+    fun endSession(): Boolean {
+        val t = telemetry ?: return false
+        // ① 先结清其余事件（会话末 flush，P2 一起发）
+        t.flush(force = true)
+        // ② 此刻才能判断「有事件未能补报」
+        val incomplete = t.isSessionDataIncomplete()
+        // ③ 再发会话结束事件（口径见规范 §3.2.3）
+        val event = t.sessionEnd(
+            totalInitMs = executor.totalInitMs,
+            sdkCount = executor.succeededInitCount,
+            deferredCount = pendingSdkCount(),
+            partial = incomplete,
+        ) ?: return false
+        // ④ 把它送出去
+        t.flush(force = true)
+        return true
+    }
+
+    /**
+     * 本次会话结束时**从未被调度**的 enabled SDK 数量（规范 §3.2.3 的 `deferred_count`）。
+     *
+     * **被跳过的不算**：跳过是**已决策**（同意被拒 / 连带 / 熔断），
+     * 有 `ro.sdk.init.skipped` 事件可查；
+     * `deferred` 说的是「**本会话没轮到**」—— 这才是客户想知道「还有多少没跑起来」的答案。
+     */
+    private fun pendingSdkCount(): Int {
+        val p = plan ?: return 0
+        var n = 0
+        for (e in p.entries) {
+            if (!e.isEnabled) continue
+            if (state.isExecuted(e.sdkId)) continue
+            if (state.isSkipped(e.sdkId)) continue
+            n++
+        }
+        return n
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private fun dispatch(event: Int) {

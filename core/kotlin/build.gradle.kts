@@ -63,6 +63,28 @@ tasks.named<Test>("test") {
     description = "标准 Test 任务（无 JUnit 引擎，实际测试由 roTest 执行）"
 }
 
+// ---------------------------------------------------------------------------
+// 覆盖率（T1.2：语句覆盖率 ≥90%）
+//
+// ⚠️ **JaCoCo 不进仓**：它是带自己许可证的二进制，而且公开仓要求「离线可构建」。
+// 需要覆盖率时用环境变量 `RO_JACOCO_AGENT`（或 `-Dro.jacoco.agent=`）指向本机的
+// jacoco agent jar；**没有它 → 这一环 SKIP**（由 CI 的 kotlin coverage job 闭合）。
+//
+// `RO_JACOCO_CLI` 指向 CLI jar（生成报告用）。
+// **没给就复用 agent 那个路径** —— `org.jacoco:jacoco` 这一个 uber-jar 里
+// agent 与 CLI 都有（自带 ASM），所以只下一个 jar 也够用。
+val jacocoAgent: String? =
+    (project.findProperty("ro.jacoco.agent") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("RO_JACOCO_AGENT")?.takeIf { it.isNotBlank() }
+val jacocoCli: String? =
+    (project.findProperty("ro.jacoco.cli") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("RO_JACOCO_CLI")?.takeIf { it.isNotBlank() }
+        ?: jacocoAgent
+
+val coverageExec = layout.buildDirectory.file("jacoco/jacoco.exec")
+val coverageXml = layout.buildDirectory.file("jacoco/jacoco.xml")
+val coverageHtml = layout.buildDirectory.file("jacoco/html")
+
 tasks.register<JavaExec>("roTest") {
     group = "verification"
     description = "运行基于 main() 的零依赖测试套件（含 golden vectors 与源码自检）"
@@ -71,6 +93,52 @@ tasks.register<JavaExec>("roTest") {
     // 把源码根目录告诉测试：源码自检测试要读 .kt 源文件本身。
     systemProperty("ro.test.sourceRoot", file("src/main/kotlin").absolutePath)
     systemProperty("ro.test.moduleRoot", projectDir.absolutePath)
+    // 覆盖率 agent：**只在本机装了 JaCoCo 时**挂上去。
+    // 没装 → 这一环不挂，测试照常跑（覆盖率那件事交给 CI）。
+    if (jacocoAgent != null) {
+        val dest = coverageExec.get().asFile.absolutePath
+        jvmArgs("-javaagent:${jacocoAgent}=destfile=${dest}")
+        systemProperty("ro.jacoco.exec", dest)
+    }
+}
+
+/**
+ * 生成 JaCoCo 覆盖率报告（XML + HTML）。
+ *
+ * 与 [roTest] 的关系：**必须先跑 roTest**（`dependsOn`）——
+ * 覆盖率数据是 agent 在**测试进程里**写出来的，没有那次运行就没有 `.exec` 文件。
+ */
+tasks.register<Exec>("jacocoReport") {
+    group = "verification"
+    description = "生成 JaCoCo 覆盖率报告（XML + HTML）；需要 RO_JACOCO_AGENT"
+    dependsOn("roTest")
+    val agent = jacocoAgent
+    val cli = jacocoCli
+    val execFile = coverageExec.get().asFile
+    val xmlFile = coverageXml.get().asFile
+    val htmlDir = coverageHtml.get().asFile
+    val classesDir = layout.buildDirectory.dir("classes/kotlin/main").get().asFile
+    val sourcesDir = file("src/main/kotlin")
+    doFirst {
+        if (agent == null || cli == null) {
+            throw GradleException(
+                "没有 JaCoCo：请用环境变量 RO_JACOCO_AGENT（与 RO_JACOCO_CLI）指向 jacoco 的 jar"
+            )
+        }
+        if (!execFile.isFile) {
+            throw GradleException("没有覆盖率数据：$execFile 不存在（roTest 是不是没挂上 agent？）")
+        }
+        xmlFile.parentFile.mkdirs()
+        commandLine(
+            "${System.getProperty("java.home")}/bin/java",
+            "-jar", cli,
+            "report", execFile.absolutePath,
+            "--classfiles", classesDir.absolutePath,
+            "--sourcefiles", sourcesDir.absolutePath,
+            "--xml", xmlFile.absolutePath,
+            "--html", htmlDir.absolutePath,
+        )
+    }
 }
 
 tasks.register<JavaExec>("goldenRun") {

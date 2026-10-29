@@ -13,6 +13,7 @@ fun registerAllSuites(r: TestRegistry) {
     sourceScanSuite(r)
     hostSuite(r)
     telemetrySuite(r)
+    sessionLifecycleSuite(r) // 遥测规范 §3.2 · 会话生命周期与聚合字段口径
     eventIdVectorSuite(r) // 遥测规范 §5.1 · event_id 冻结向量
     wireFormatVectorSuite(r) // 遥测规范 §6.5 · 线格式冻结向量
     crashDigestVectorSuite(r) // 遥测规范 §3.1 · stack_digest 摘要冻结向量

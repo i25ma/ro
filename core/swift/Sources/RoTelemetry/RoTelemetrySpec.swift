@@ -10,5 +10,8 @@ import Foundation
 public enum RoTelemetrySpec {
 
     /// 当前规范版本号。
-    public static let version = "1.7"
+    ///
+    /// > v1.8：会话生命周期口径（规范 §3.2）落地 —— `ro.session.start` 升 **P1**，
+    /// > `ro.session.end` 的四个聚合字段有了明确算法。
+    public static let version = "1.8"
 }

@@ -105,10 +105,15 @@ let package = Package(
         .executableTarget(name: "RoGoldenRunner", dependencies: ["RoCore", "RoGoldenSupport"]),
         .testTarget(name: "RoCoreTests", dependencies: ["RoCore", "RoGoldenSupport"]),
         .testTarget(name: "RoDigestTests", dependencies: ["RoDigest"]),
-        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry", "RoDigest"]),
+        // 会话生命周期（规范 §3.2）的对等测试要跑 **宿主门面**（编排器 + 执行器），
+        // 所以这个 target 也依赖 `RoCoreHost` / `RoCore` / `RoAdapter`。
+        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry", "RoDigest", "RoCore", "RoAdapter", "RoCoreHost"]),
         .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoDigest"]),
         .testTarget(name: "RoCoreCTests", dependencies: ["RoCoreC", "RoCoreHost", "RoCore"]),
-        .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoAdapter", "RoCoreHost", "RoTrigger"]),
+        // 触发源测试要构造编排器，而编排器的执行器需要 **遥测子系统的双时钟**
+        // （`RoClock` 属于 `RoTelemetry`，spec §4.1 规定时钟基准唯一归属遥测子系统）
+        // → 这个 target 也必须显式依赖 `RoTelemetry`，否则 `RoClock` 不在作用域里。
+        .testTarget(name: "RoTriggerTests", dependencies: ["RoCore", "RoAdapter", "RoCoreHost", "RoTrigger", "RoTelemetry"]),
         .testTarget(name: "RoLoginTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoLogin"]),
         .testTarget(name: "RoGovernTests", dependencies: ["RoCore", "RoTelemetry", "RoGovern"]),
         .testTarget(name: "RoContentTests", dependencies: ["RoTelemetry", "RoContent"]),

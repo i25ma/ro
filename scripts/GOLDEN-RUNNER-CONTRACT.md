@@ -75,7 +75,8 @@
 | 字段顺序 | 固定 `action,sdk_id,reason`，**不得**增删字段 |
 | 字段值 | 一律**数值**（不是枚举名字）：`action` ∈ [0,3]、`sdk_id` ∈ [0,31]、`reason` ∈ [0,11] |
 | 分隔符 | 多个动作用 `空格 + 竖线 + 空格`（` | `）连接 |
-| 无动作 | 该行冒号后为空（行尾不留空格），例如 `v001_consent_gate/already executed -> no action: ` |
+| **怎么分开用例名与动作** | 用 **最后一个** 冒号 —— `<case_name>` 里 **可能含冒号**（例如 `logged out -> pending (a logout must not skip it either: the user may log in later)`），而动作部分（`a,s,r | a,s,r`）**永远不含冒号**。⚠️ 因此 **不能**假设「整行只有一个冒号」 |
+| 无动作 | 该行冒号后为空（行尾不留空格），例如 `v001_consent_gate/already executed -> no action:` |
 | 行尾 | `LF`（`\n`），文件末尾**保留**最后一个换行符 |
 | 行顺序 | 与 `vectors.json` 中 vector / case 的**数组顺序完全一致**，不排序、不分组 |
 | 编码 | UTF-8，不带 BOM |

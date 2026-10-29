@@ -43,7 +43,12 @@ public struct LoadedPlan {
     /// 预算（物理段比逻辑结构多 4 个 u32）。
     public let budgets: PlanBudgets
 
-    /// 动态段是否被采纳。
+    /// 动态段里 **真的有 override 生效**了吗。
+    ///
+    /// ⚠️ **不是「动态段存在」**：段存在但 `override_count == 0`，
+    /// 与「动态段缺省」（`dynamic_len == 0`）在语义上 **完全等价** ——
+    /// 都按静态段正常工作（`spec/plan-layout.md` §4.3「动态段可缺省」）。
+    /// 把两者混为一谈，会让「这份计划带了云端热更」这个判断说谎。
     public let dynamicSegmentApplied: Bool
 
     /// 动态段里指向未知 sdk_id、因此被忽略的 override 条数。
@@ -211,6 +216,11 @@ public enum PlanLoader {
         }
 
         // ── 动态段（可缺省）──────────────────────────────────────────────────
+        // `applied` = 动态段里 **至少有一条 override 真的改了字段**。
+        //
+        // ⚠️ **为什么不是「动态段存在」**：段存在但 `override_count == 0`，
+        // 与「动态段缺省」（`dynamic_len == 0`）语义等价 —— 都按静态段正常工作
+        // （`spec/plan-layout.md` §4.3「动态段可缺省」）。
         var applied = false
         var ignored = 0
         if dynamicLen > 0 {
@@ -235,16 +245,19 @@ public enum PlanLoader {
                     ignored += 1
                     continue
                 }
-                if fieldMask & 0b0001 != 0 { entries[index].trigger = trigger }
-                if fieldMask & 0b0010 != 0 { entries[index].priority = priority }
-                if fieldMask & 0b0100 != 0 { entries[index].enabled = enabled & 0b1 }
-                if fieldMask & 0b1000 != 0 { entries[index].conditionTimeoutMs = conditionTimeoutMs }
+                // `field_mask` 里 **置位** 的字段才覆盖（spec §4.3）。
+                // 没有任何字段被置位 → 这条 override **没有改任何东西** → 不算 applied。
+                var changed = false
+                if fieldMask & 0b0001 != 0 { entries[index].trigger = trigger; changed = true }
+                if fieldMask & 0b0010 != 0 { entries[index].priority = priority; changed = true }
+                if fieldMask & 0b0100 != 0 { entries[index].enabled = enabled & 0b1; changed = true }
+                if fieldMask & 0b1000 != 0 { entries[index].conditionTimeoutMs = conditionTimeoutMs; changed = true }
+                if changed { applied = true }
             }
 
             guard dyn.offset == dynamicOffset + dynamicLen else {
                 throw PlanLoadError.badSegmentLayout
             }
-            applied = true
         }
 
         let plan = RoPlan(

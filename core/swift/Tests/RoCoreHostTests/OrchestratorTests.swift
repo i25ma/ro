@@ -50,7 +50,7 @@ final class OrchestratorTests: XCTestCase {
     private func makeOrchestrator(
         plan: RoPlan?,
         adapters: [FakeAdapter],
-        adapterIds: [UInt32] = [],
+        adapterIds: [UInt32]? = nil,
         budgetMs: UInt32 = BudgetExecutor.unlimited,
         telemetry: RoTelemetry? = nil
     ) -> (RoOrchestrator, [FakeAdapter]) {
@@ -64,9 +64,14 @@ final class OrchestratorTests: XCTestCase {
             telemetry: telemetry,
             clock: ManualRoClock()
         )
+        // ⚠️ `adapterIds` 是「计划里的 sdk_id → 适配器编号」的映射。
+        // **不传**就等于「这份计划里没有任何 SDK 能初始化」→ 宿主会把它们全部
+        // 标成 `adapter_not_found` 跳过 → 一个都初始化不了。
+        // 所以默认 **按适配器列表推导**（与 Kotlin 侧每处都写 `intArrayOf(0)` 同义）。
+        let resolvedAdapterIds = adapterIds ?? adapters.map { UInt32($0.sdkId) }
         let orchestrator = RoOrchestrator(
             plan: plan,
-            adapterIds: adapterIds,
+            adapterIds: resolvedAdapterIds,
             executor: executor,
             budget: budget,
             telemetry: telemetry,

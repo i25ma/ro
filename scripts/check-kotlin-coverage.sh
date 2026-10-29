@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Kotlin 覆盖率门禁（主计划 T1.2 · 「语句覆盖率 ≥90%」）。
+#
+# 为什么需要它
+# ------------
+# T1.2 的验收标准是「语句覆盖率 ≥90%」。此前本机**没有任何覆盖率工具**，
+# 于是这条验收既**测不了**、也**守不住** —— 改代码把覆盖率拉低，没有任何东西会红。
+# 「没有工具」本身就是一种「门禁不存在」：它不是「暂时没测」，是**测不了**。
+#
+# 本门禁做两件事：
+#   1. **装上仪器**：给 `roTest` 挂 JaCoCo agent，产出覆盖率报告；
+#   2. **守住下限**：低于棘轮 → 判红（防回退）；距目标还差多少 → **打印出来**。
+#
+# 阈值分两档，**别混**：
+#   * 棘轮（threshold）= 当前实测值下取整 —— 低于它判红；
+#   * 目标（target）= 0.90 —— 主计划 T1.2 的验收线，**低于它只报缺口，不判红**。
+#
+# 为什么目标不判红：目标没达成是一个**已知的未完成项**（要补测试才达成），
+# 而一道**长期红着**的门禁会被无视 —— 那等于没有门禁。
+# 棘轮保证「不会更差」，缺口在公开仓任务矩阵的 T1.2 行与闭源仓主计划里记账。
+#
+# 环境变量
+# --------
+#   RO_JACOCO_AGENT       JaCoCo **agent** jar 的路径（必须）。
+#                         没有它 → 本门禁 SKIP（这一环由 CI 的 kotlin coverage job 闭合）。
+#   RO_JACOCO_CLI         JaCoCo **CLI** jar 的路径（生成报告用）。
+#                         不给就复用 RO_JACOCO_AGENT —— `org.jacoco:jacoco` 这一个
+#                         uber-jar 里 agent 与 CLI 都有（自带 ASM），只下一个也够。
+#   RO_COVERAGE_THRESHOLD 棘轮下限，默认 0.74。
+#   RO_COVERAGE_TARGET    目标线，默认 0.90。
+#   RO_PYTHON             指定 Python 3 解释器。
+#
+# 用法
+# ----
+#   scripts/check-kotlin-coverage.sh [仓库根目录]
+#
+# 退出码：0 = 通过（可能含 SKIP）；1 = 有断言失败。
+# =============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+
+ROOT="${1:-$RO_REPO_ROOT}"
+KOTLIN_DIR="$ROOT/core/kotlin"
+THRESHOLD="${RO_COVERAGE_THRESHOLD:-0.74}"
+TARGET="${RO_COVERAGE_TARGET:-0.90}"
+REPORT="$KOTLIN_DIR/build/jacoco/jacoco.xml"
+
+# ---- 前置：Gradle / JDK / JaCoCo -------------------------------------------
+if [ ! -d "$KOTLIN_DIR" ]; then
+    ro_skip "Kotlin 覆盖率跳过：找不到 $KOTLIN_DIR"
+    exit 0
+fi
+
+GRADLE=""
+if [ -f "$KOTLIN_DIR/gradlew.bat" ]; then
+    GRADLE="$KOTLIN_DIR/gradlew.bat"
+elif [ -f "$KOTLIN_DIR/gradlew" ]; then
+    GRADLE="$KOTLIN_DIR/gradlew"
+else
+    ro_skip "Kotlin 覆盖率跳过：找不到 gradlew"
+    ro_note "这一环由 CI 的 **kotlin** job 闭合"
+    exit 0
+fi
+
+if ! command -v java >/dev/null 2>&1 && [ -z "${JAVA_HOME:-}" ]; then
+    ro_skip "Kotlin 覆盖率跳过：本机没有可用的 JDK"
+    ro_note "这一环由 CI 的 **kotlin** job 闭合"
+    exit 0
+fi
+
+if [ -z "${RO_JACOCO_AGENT:-}" ] || [ ! -f "${RO_JACOCO_AGENT:-}" ]; then
+    ro_skip "Kotlin 覆盖率跳过：没有 JaCoCo agent（环境变量 RO_JACOCO_AGENT 未设置或路径不存在）"
+    ro_note "JaCoCo **不进仓**（二进制 + 自带许可证 + 公开仓要求离线可构建）"
+    ro_note "这一环由 CI 的 **kotlin** job 闭合（CI 有 maven 网络）"
+    exit 0
+fi
+
+export RO_JACOCO_AGENT
+export RO_JACOCO_CLI="${RO_JACOCO_CLI:-$RO_JACOCO_AGENT}"
+
+# ---- 跑一次带 agent 的测试并生成报告 ---------------------------------------
+printf '\n--- Kotlin 覆盖率（JaCoCo） ---\n'
+set +e
+(cd "$KOTLIN_DIR" && "$GRADLE" --console=plain --offline jacocoReport)
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    ro_fail "Kotlin 覆盖率任务失败（gradlew jacocoReport 退出码 $rc）"
+    exit 1
+fi
+
+if [ ! -f "$REPORT" ]; then
+    ro_fail "没有生成覆盖率报告：$REPORT 不存在"
+    exit 1
+fi
+
+# ---- 判定 ------------------------------------------------------------------
+PY="$(ro_pick_python)" || {
+    ro_fail "找不到 Python 3 解释器；断言无法执行 = 门禁无法保证"
+    exit 1
+}
+
+set +e
+"$PY" "$ROOT/scripts/lib/kotlin_coverage.py" \
+    --xml "$REPORT" --threshold "$THRESHOLD" --target "$TARGET"
+rc=$?
+set -e
+
+if [ "$rc" -eq 2 ]; then
+    ro_skip "没有覆盖率报告可比对（SKIP）"
+    exit 0
+fi
+if [ "$rc" -ne 0 ]; then
+    ro_fail "Kotlin 覆盖率门禁失败"
+    exit 1
+fi
+ro_pass "Kotlin 覆盖率门禁通过（棘轮 ${THRESHOLD} · 目标 ${TARGET}）"
+exit 0

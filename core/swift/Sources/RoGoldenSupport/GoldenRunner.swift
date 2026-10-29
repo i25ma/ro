@@ -91,7 +91,7 @@ public enum GoldenRunner {
     /// - Parameter latchEvent: `true` = 代劳宿主的闩锁动作
     ///   （契约 §3 步骤 2 的字面口径）。**默认 `false`**——
     ///   冻结向量已经把闩锁状态烘焙进 `case.state.triggered_mask`，
-    ///   而有 3 条用例故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」；
+    ///   而有 2 条用例故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」；
     ///   无条件 OR 上 `bit(event)` 会产出本不该产出的 INIT，与 `expect` 不符。
     public static func run(vectors: [GoldenVector], latchEvent: Bool = false) -> GoldenRunResult {
         var lines: [String] = []

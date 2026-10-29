@@ -91,7 +91,7 @@ do {
 }
 
 // ── 跑自己的 Core ───────────────────────────────────────────────────────────
-let result = GoldenRunner.run(vectors, latchEvent: latchEvent)
+let result = GoldenRunner.run(vectors: vectors, latchEvent: latchEvent)
 
 // ── 写输出（UTF-8 不带 BOM，行尾 LF，文件末尾保留最后一个换行符）──────────
 let outURL = URL(fileURLWithPath: outPath)

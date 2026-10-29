@@ -22,16 +22,9 @@ import RoTelemetry
 /// （由 `scripts/lib/event_id.py` 从规范 §5.1 生成并核对）。
 final class EventIdVectorTests: XCTestCase {
 
-    /// 冻结向量文件的位置（由 `#filePath` 定位，**不依赖工作目录**）。
-    private var vectorsFile: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // RoTelemetryTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // swift
-            .deletingLastPathComponent()   // core
-            .appendingPathComponent("golden")
-            .appendingPathComponent("telemetry")
-            .appendingPathComponent("event_id_vectors.txt")
+    /// 冻结向量文件的位置（**多候选**定位，**不依赖工作目录**，见 `GoldenVectorLocator`）。
+    private var vectorsFile: URL? {
+        GoldenVectorLocator.url("telemetry/event_id_vectors.txt")
     }
 
     /// 一条向量。
@@ -50,9 +43,8 @@ final class EventIdVectorTests: XCTestCase {
     /// 一律 `XCTFail` 并说明是哪一行 —— 绝不静默跳过。
     /// 一个会静默放过新写法的解析器，和没有解析器一样危险。
     private func loadVectors() throws -> [Vector] {
-        let url = vectorsFile
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            XCTFail("找不到冻结向量文件：\(url.path)")
+        guard let url = vectorsFile else {
+            XCTFail(GoldenVectorLocator.describeMiss("telemetry/event_id_vectors.txt"))
             return []
         }
         let text = try String(contentsOf: url, encoding: .utf8)

@@ -10,4 +10,4 @@ package com.ro.core.telemetry
  * 规范改了版本号而端上没改 → 红；端上改了而规范没改 → 同样红。
  * 两边各改一半是最糟的情况：每一边单独看都「对得上自己的那一份」。
  */
-const val TELEMETRY_SPEC_VERSION = "1.7"
+const val TELEMETRY_SPEC_VERSION = "1.8"

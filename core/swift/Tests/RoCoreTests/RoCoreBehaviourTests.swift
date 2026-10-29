@@ -48,7 +48,44 @@ final class RoCoreBehaviourTests: XCTestCase {
     }
 
     private func triples(_ actions: [RoAction]) -> [(UInt32, UInt32, UInt32)] {
-        actions.map { (action.action, action.sdkId, action.reason) }
+        actions.map { ($0.action, $0.sdkId, $0.reason) }
+    }
+
+    /// 断言「动作三元组序列」相等。
+    ///
+    /// ⚠️ **为什么不能直接用 `XCTAssertEqual`**：Swift 的 **元组不满足 `Equatable`**
+    /// （SE-0283 的元组一致性至今没有落地，Swift 5 与 Swift 6 语言模式都一样），
+    /// 而 `XCTAssertEqual` 要求 `T: Equatable` —— 所以 `[(UInt32, UInt32, UInt32)]`
+    /// 这种数组在编译期就报 `cannot conform to 'Equatable'`。
+    /// 这里改为 **逐元素比较**，失败时把 **期望** 与 **实际** 都打出来，
+    /// 并指出 **第几条** 不一致。
+    private func assertTriples(
+        _ actual: [(UInt32, UInt32, UInt32)],
+        _ expected: [(UInt32, UInt32, UInt32)],
+        _ message: String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if actual.count != expected.count {
+            XCTFail(
+                "动作条数不一致：期望 \(expected.count) 条，实际 \(actual.count) 条。"
+                    + "期望 \(expected)，实际 \(actual)。\(message)",
+                file: file,
+                line: line
+            )
+            return
+        }
+        for (index, pair) in actual.enumerated() {
+            let want = expected[index]
+            if pair.0 != want.0 || pair.1 != want.1 || pair.2 != want.2 {
+                XCTFail(
+                    "第 \(index) 条动作不一致：期望 (\(want.0), \(want.1), \(want.2))，"
+                        + "实际 (\(pair.0), \(pair.1), \(pair.2))。\(message)",
+                    file: file,
+                    line: line
+                )
+            }
+        }
     }
 
     // MARK: - 同意门闩
@@ -56,26 +93,26 @@ final class RoCoreBehaviourTests: XCTestCase {
     func testConsentGrantedProducesInit() {
         let plan = RoPlan(entries: [entry(0, trigger: RoTrigger.consent.rawValue, requiresConsent: 1)])
         let state = RoState(consentState: RoConsentState.granted.rawValue, triggeredMask: 0b0001)
-        XCTAssertEqual(triples(run(plan, state: state)), [(1, 0, 8)])
+        assertTriples(triples(run(plan, state: state)), [(1, 0, 8)])
     }
 
     func testConsentDeniedProducesSkipWithReasonOne() {
         let plan = RoPlan(entries: [entry(0, trigger: RoTrigger.consent.rawValue, requiresConsent: 1)])
         let state = RoState(consentState: RoConsentState.denied.rawValue, triggeredMask: 0b0001)
-        XCTAssertEqual(triples(run(plan, state: state)), [(2, 0, 1)])
+        assertTriples(triples(run(plan, state: state)), [(2, 0, 1)])
     }
 
     func testConsentUnknownProducesSkipWithReasonTwo() {
         let plan = RoPlan(entries: [entry(0, trigger: RoTrigger.consent.rawValue, requiresConsent: 1)])
         let state = RoState(consentState: RoConsentState.unknown.rawValue, triggeredMask: 0b0001)
-        XCTAssertEqual(triples(run(plan, state: state)), [(2, 0, 2)])
+        assertTriples(triples(run(plan, state: state)), [(2, 0, 2)])
     }
 
     /// 同意门闩 **先于** trigger 检查：trigger 没到也照样 skip（合规优先）。
     func testConsentFailureSkipsBeforeTriggerCheck() {
         let plan = RoPlan(entries: [entry(0, trigger: RoTrigger.consent.rawValue, requiresConsent: 1)])
         let state = RoState(consentState: RoConsentState.denied.rawValue, triggeredMask: 0)
-        XCTAssertEqual(triples(run(plan, state: state)), [(2, 0, 1)])
+        assertTriples(triples(run(plan, state: state)), [(2, 0, 1)])
     }
 
     // MARK: - 登录条件
@@ -89,7 +126,7 @@ final class RoCoreBehaviourTests: XCTestCase {
     func testLoginGrantedProducesInit() {
         let plan = RoPlan(entries: [entry(1, requiresLogin: 1)])
         let state = RoState(loginState: RoLoginState.loggedIn.rawValue, triggeredMask: 0b0010)
-        XCTAssertEqual(triples(run(plan, state: state)), [(1, 1, 9)])
+        assertTriples(triples(run(plan, state: state)), [(1, 1, 9)])
     }
 
     /// 登出 **不等于** 永久拒绝：保持 pending，**不产出 skip**。
@@ -104,7 +141,7 @@ final class RoCoreBehaviourTests: XCTestCase {
         let plan = RoPlan(entries: [entry(1, requiresLogin: 1, onConditionTimeout: RoConditionTimeout.initAnyway.rawValue)])
         // triggeredMask = 0：trigger 从未到达，但 init_anyway 允许直接初始化。
         let state = RoState(loginState: RoLoginState.loggedOut.rawValue, triggeredMask: 0)
-        XCTAssertEqual(triples(run(plan, state: state)), [(1, 1, 9)])
+        assertTriples(triples(run(plan, state: state)), [(1, 1, 9)])
     }
 
     /// 登出 + `skip` → 仍然 pending。
@@ -123,7 +160,7 @@ final class RoCoreBehaviourTests: XCTestCase {
             entry(1, depsMask: 0b1),
         ])
         let state = RoState(consentState: RoConsentState.granted.rawValue, triggeredMask: 0b0011)
-        XCTAssertEqual(triples(run(plan, state: state)), [(1, 0, 8), (1, 1, 9)])
+        assertTriples(triples(run(plan, state: state)), [(1, 0, 8), (1, 1, 9)])
     }
 
     /// 依赖方还没执行 → 保持 pending（**不产出任何动作**）。
@@ -134,7 +171,7 @@ final class RoCoreBehaviourTests: XCTestCase {
         ])
         // 同意未授予 → sdk0 被 skip；sdk1 依赖它 → 连带 skip(reason=7)
         let denied = RoState(consentState: RoConsentState.denied.rawValue, triggeredMask: 0b0011)
-        XCTAssertEqual(triples(run(plan, state: denied)), [(2, 0, 1), (2, 1, 7)])
+        assertTriples(triples(run(plan, state: denied)), [(2, 0, 1), (2, 1, 7)])
 
         // 同意未授予但 sdk0 还没被评估（trigger 未到）→ 依赖方 **等**，不跳过
         let waiting = RoState(consentState: RoConsentState.granted.rawValue, triggeredMask: 0b0010)
@@ -149,7 +186,7 @@ final class RoCoreBehaviourTests: XCTestCase {
             entry(2, depsMask: 0b10),
         ])
         let state = RoState(consentState: RoConsentState.denied.rawValue, triggeredMask: 0b0011)
-        XCTAssertEqual(triples(run(plan, state: state)), [(2, 0, 1), (2, 1, 7), (2, 2, 7)])
+        assertTriples(triples(run(plan, state: state)), [(2, 0, 1), (2, 1, 7), (2, 2, 7)])
     }
 
     /// 跨事件的跳过传染：被依赖方在上一次事件里被跳过。
@@ -164,7 +201,7 @@ final class RoCoreBehaviourTests: XCTestCase {
             skippedMask: 0b1,
             triggeredMask: 0b0011
         )
-        XCTAssertEqual(triples(run(plan, state: state)), [(2, 1, 7)])
+        assertTriples(triples(run(plan, state: state)), [(2, 1, 7)])
     }
 
     // MARK: - 禁用
@@ -203,13 +240,13 @@ final class RoCoreBehaviourTests: XCTestCase {
     func testTriggerLatchIsPersistent() {
         let plan = RoPlan(entries: [entry(0)])
         XCTAssertTrue(run(plan, state: RoState(triggeredMask: 0)).isEmpty, "首帧前必须 pending")
-        XCTAssertEqual(
+        assertTriples(
             triples(run(plan, state: RoState(triggeredMask: 0b0010))),
             [(1, 0, 9)],
             "首帧后必须 init"
         )
         XCTAssertTrue(
-            run(plan, state: RoState(triggeredMask: 0b0010, executedMask: 0b1)).isEmpty,
+            run(plan, state: RoState(executedMask: 0b1, triggeredMask: 0b0010)).isEmpty,
             "已经执行过就不再产出"
         )
     }
@@ -225,7 +262,7 @@ final class RoCoreBehaviourTests: XCTestCase {
         for (trigger, reason, mask) in cases {
             let plan = RoPlan(entries: [entry(0, trigger: trigger)])
             let state = RoState(triggeredMask: mask)
-            XCTAssertEqual(triples(run(plan, state: state)), [(1, 0, reason)])
+            assertTriples(triples(run(plan, state: state)), [(1, 0, reason)])
         }
     }
 
@@ -233,10 +270,12 @@ final class RoCoreBehaviourTests: XCTestCase {
 
     func testIdempotenceOnExecutedAndSkipped() {
         let plan = RoPlan(entries: [entry(0)])
-        XCTAssertTrue(run(plan, state: RoState(triggeredMask: 0b0010, executedMask: 0b1)).isEmpty)
-        XCTAssertTrue(run(plan, state: RoState(triggeredMask: 0b0010, skippedMask: 0b1)).isEmpty)
-        XCTAssertTrue(run(plan, state: RoState(triggeredMask: 0b0010, executedMask: 0b1, skippedMask: 0b1)).isEmpty)
-        XCTAssertEqual(triples(run(plan, state: RoState(triggeredMask: 0b0010))), [(1, 0, 9)])
+        XCTAssertTrue(run(plan, state: RoState(executedMask: 0b1, triggeredMask: 0b0010)).isEmpty)
+        XCTAssertTrue(run(plan, state: RoState(skippedMask: 0b1, triggeredMask: 0b0010)).isEmpty)
+        XCTAssertTrue(
+            run(plan, state: RoState(executedMask: 0b1, skippedMask: 0b1, triggeredMask: 0b0010)).isEmpty
+        )
+        assertTriples(triples(run(plan, state: RoState(triggeredMask: 0b0010))), [(1, 0, 9)])
     }
 
     // MARK: - 非法输入
@@ -283,7 +322,7 @@ final class RoCoreBehaviourTests: XCTestCase {
             entry(1, priority: 30),
         ])
         let state = RoState(triggeredMask: 0b0010)
-        XCTAssertEqual(triples(run(plan, state: state)), [(1, 2, 9), (1, 0, 9), (1, 1, 9)])
+        assertTriples(triples(run(plan, state: state)), [(1, 2, 9), (1, 0, 9), (1, 1, 9)])
     }
 
     // MARK: - 不变量
@@ -345,7 +384,7 @@ final class RoCoreBehaviourTests: XCTestCase {
         let events: [RoEvent] = [.consentChanged, .firstFrame, .idle, .manual, .loginChanged]
         let reference = triples(run(plan, state: state, event: events[0]))
         for event in events.dropFirst() {
-            XCTAssertEqual(triples(run(plan, state: state, event: event)), reference)
+            assertTriples(triples(run(plan, state: state, event: event)), reference)
         }
     }
 
@@ -353,8 +392,8 @@ final class RoCoreBehaviourTests: XCTestCase {
     func testHighMaskBitsAreIgnored() {
         let plan = RoPlan(entries: [entry(0)])
         // executedMask 的第 40 位是 1，但 sdk_id 0 并没有被执行过。
-        let state = RoState(triggeredMask: 0b0010, executedMask: 1 << 40)
-        XCTAssertEqual(triples(run(plan, state: state)), [(1, 0, 9)])
+        let state = RoState(executedMask: 1 << 40, triggeredMask: 0b0010)
+        assertTriples(triples(run(plan, state: state)), [(1, 0, 9)])
     }
 
     /// sdk_id 越界 **不 trap**（Core 绝不崩溃）。
@@ -362,7 +401,7 @@ final class RoCoreBehaviourTests: XCTestCase {
         let plan = RoPlan(entries: [entry(32)], entryCount: 1)
         let state = RoState(triggeredMask: 0b0010)
         let actions = run(plan, state: state)
-        XCTAssertEqual(triples(actions), [(1, 32, 9)], "越界 sdk_id 没有掩码位，按未执行处理")
+        assertTriples(triples(actions), [(1, 32, 9)], "越界 sdk_id 没有掩码位，按未执行处理")
     }
 
     /// 越界 trigger **不 trap**，且永远判为「trigger 未到达」。

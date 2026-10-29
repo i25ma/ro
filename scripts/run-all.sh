@@ -32,6 +32,7 @@
 #  18. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
 #  19. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
 #  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（C1–C13 + 检查器自检）
+#  21. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
 #
 # 退出码
 # ------
@@ -110,6 +111,9 @@ run_one "check-perf-gate-selftest.sh" "性能闸门失败路径自检"
 # Unity 绑定的静态一致性 + 检查器自检。**不需要 Unity，也不需要 licence**，
 # 因此可以现在就接；真编译那两半另见 core/bindings/unity/ci/README.md。
 run_one "check-unity-conformance.sh" "Unity 静态一致性"
+# Kotlin 语句覆盖率（T1.2）。**需要 JaCoCo** —— 它不进仓（公开仓要求离线可构建），
+# 本机没装就 SKIP，由 CI 的 kotlin job 闭合。
+run_one "check-kotlin-coverage.sh" "Kotlin 覆盖率（语句覆盖率）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

@@ -204,7 +204,7 @@ final class HostExecutorTests: XCTestCase {
         )
         let adapter = FakeAdapter(sdkId: 0)
         let (executor, _, _) = makeExecutor(adapters: [adapter], telemetry: telemetry)
-        let entry = RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue, priority: 42)
+        let entry = RoSdkEntry(sdkId: 0, priority: 42, trigger: RoTrigger.firstFrame.rawValue)
 
         executor.execute([initAction(0)], entries: [entry], adapterIds: [0])
 

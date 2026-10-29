@@ -20,8 +20,17 @@ enum class TelemetryEventType(
     /** 队列优先级。 */
     val priority: TelemetryPriority,
 ) {
-    /** 会话上下文建立后。 */
-    SESSION_START("ro.session.start", TelemetrySeverity.INFO, TelemetryPriority.P2),
+    /**
+     * 会话上下文建立后。
+     *
+     * **v1.8：从 P2 升到 P1**（遥测规范 §6.1）——
+     * 会话声明是会话上下文的**权威副本**（§2.4.3），
+     * 而服务端归并会话时取的是**先到的那份**：
+     * 留在 P2（会话末才 flush）就意味着 P1 的 init 事件先到、把会话维度先填掉了。
+     * 升到 P1 后它与 init 事件**同批到达**，且因为 `seq` 最小、**最先入队**，
+     * 在批次里排在**最前面** → 服务端先到的那份就是**声明**。
+     */
+    SESSION_START("ro.session.start", TelemetrySeverity.INFO, TelemetryPriority.P1),
 
     /** 调用 SDK init **之前**。 */
     SDK_INIT_BEGIN("ro.sdk.init.begin", TelemetrySeverity.INFO, TelemetryPriority.P1),

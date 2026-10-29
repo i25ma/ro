@@ -309,7 +309,7 @@ ro-cli build [OPTIONS] <input.yaml>
 |---|---|
 | `format_version` | `1` |
 | `core_abi_version` | `3`（`RoState` 增加了 `skipped_mask` 与 `triggered_mask`） |
-| `spec_version`（遥测） | `1.7` |
+| `spec_version`（遥测） | `1.8` |
 
 > **`core_abi_version = 3` 是定稿值**：`v2` 曾是未发布草稿（仅 `requires: login` 扩展）。
 > 「被依赖方被跳过 → 依赖方连带跳过」这条语义需要一个**跨事件传递**的 `skipped_mask`，

@@ -133,7 +133,11 @@ public final class RemotePolicyClient {
     ///
     /// > 与 Kotlin 端一致：**当前版本不产生遥测事件**——
     /// > 策略相关的上报走 **告警回调**（遥测事件目录是闭集，见 `RoAlertKind`）。
-    @Suppress("unused") private let telemetry: RoTelemetry?
+    ///
+    /// > ⚠️ 这里**不要**写 `@Suppress("unused")` —— 那是 **Kotlin** 的注解，
+    /// > Swift 不认识它（`unknown attribute 'Suppress'` → **编译直接失败**）。
+    /// > 留着它只是因为「Kotlin 端有同名注解」，属于**跨语言照抄**留下的坑。
+    private let telemetry: RoTelemetry?
 
     private let lock = NSLock()
     private var timer: DispatchSourceTimer?

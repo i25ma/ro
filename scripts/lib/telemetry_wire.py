@@ -419,8 +419,26 @@ REASON_WIRE_ORDER = [
 
 
 def _unquote(s):
-    """去掉反引号与首尾空白。"""
-    return s.strip().strip("`").strip()
+    """去掉反引号、**markdown 强调标记**与首尾空白。
+
+    ⚠️ **为什么要剥强调标记**：规范表格里的标识符单元格（如 §6.1 的事件名列表）
+    有时会被写成 `` **`ro.session.start`** ``。标识符里**不可能**有 `*`，
+    而检查器若不剥它，就会把 `**ro.session.start**` 当成一个**假 key**，
+    于是「规范没给它定级别」→ 反过来要求两端实现也提供一个不存在的级别。
+    —— **文档里的加粗会静默地变成一条假分歧。**
+
+    ⚠️ **只剥「成对」的强调，不剥通配符**：§6.1 里 `ro.sdk.init.*` 的
+    结尾 `*` 是**前缀通配符**，不是 markdown —— 剥掉它会让
+    「`ro.sdk.init.*` 这一族都归 P1」这条规则**整个失效**，
+    于是 `ro.sdk.init.begin` / `end` / `skipped` 三条全部「没定级别」。
+    判据：只有**首尾都**是 `*`、且**不是** `.*` 结尾的，才当成强调剥掉。
+
+    ⚠️ **不要剥 `_`**：`depend_blocked`（reason 名）里有下划线。
+    """
+    t = s.strip()
+    while len(t) >= 2 and t.startswith("*") and t.endswith("*") and not t.endswith(".*"):
+        t = t[1:-1].strip()
+    return t.strip().strip("`").strip()
 
 
 def _clean_token(s):

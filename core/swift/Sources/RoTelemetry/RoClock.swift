@@ -24,12 +24,23 @@ public final class SystemRoClock: RoClock {
     /// 进程启动瞬间的单调时钟基准（`t_mono` 从这里开始算）。
     private let processStartUptimeMs: UInt64
 
+    /// 当前单调时钟（毫秒）。
+    ///
+    /// ⚠️ **不要用 `DispatchTime.uptimeMilliseconds`** —— 那是 **Darwin 专有**的便捷属性，
+    /// 在 Linux / Windows 的 swift-corelibs-libdispatch 上**不存在**
+    /// （`value of type 'DispatchTime' has no member 'uptimeMilliseconds'` → 编译直接失败）。
+    /// `uptimeNanoseconds / 1_000_000` 在**所有平台**都可用，且与 `uptimeMilliseconds`
+    /// **完全等价**（同样是整数除法截断）。
+    private static func uptimeMs() -> UInt64 {
+        DispatchTime.now().uptimeNanoseconds / 1_000_000
+    }
+
     public init() {
-        processStartUptimeMs = DispatchTime.now().uptimeMilliseconds
+        processStartUptimeMs = SystemRoClock.uptimeMs()
     }
 
     public var monotonicMs: UInt64 {
-        let now = DispatchTime.now().uptimeMilliseconds
+        let now = SystemRoClock.uptimeMs()
         return now >= processStartUptimeMs ? now - processStartUptimeMs : 0
     }
 

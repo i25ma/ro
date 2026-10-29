@@ -1,4 +1,4 @@
-# RO Telemetry Spec v1.7（`spec_version = 1.7`）
+# RO Telemetry Spec v1.8（`spec_version = 1.8`）
 
 > **本文件是 RO 端上遥测的公开合同附件。** 客户按它可验证「你们的 SDK 报了什么、没报什么」——
 > 直接支撑 ADR-006 的「可证明的边界」。
@@ -8,6 +8,31 @@
 > **本规范只描述"报什么"（事件与字段），不描述"怎么报"（传输细节）**——传输见 [§6](#6-传输与可靠性)，
 > 但只描述行为契约，不绑定具体 HTTP 客户端实现。
 
+> **v1.8 变更**：**定义会话生命周期与会话聚合字段的口径**（[§3.2](#32-会话生命周期与聚合字段的口径)）——
+> `ro.session.start` **什么时候产生**，`total_init_ms` / `sdk_count` / `deferred_count` / `partial`
+> 各自**怎么算**。
+> **事件目录不变**（仍是 8 个事件），**字段字典不变**（仍是 33 个字段），**字段的必填性不变**。
+>
+> **为什么升版本**：这四个字段此前**从未被任何实现产出过** —— `ro.session.*` 没有生产出口，
+> 规范只写了字段名与一句含义，**没写口径**：「累计初始化耗时」含不含失败？
+> 「deferred」和「skipped」差在哪？两端各写各的，服务端拿到的数就没法对账。
+> 这属于 [§9](#9-兼容性) 的「**明确此前未定义的既有事件语义**」，属 minor。
+>
+> **本次定死了什么**：
+> - `ro.session.start` 由遥测子系统在「**本会话第一条其它事件产生前**」**自动补发**；
+>   宿主也可显式调用会话生命周期入口提前发 —— 两条路径都保证它是**本会话的第一条事件**
+>   （这是 [§2.4.3](#243-服务端以哪一份为准) 的前提）；
+>   并把它从 **P2 升到 P1**（[§6.1](#61-分级队列)），让**声明先于 init 事件到达**服务端；
+> - `total_init_ms` ≡ **Σ 同会话全部 `ro.sdk.init.end.duration_ms`**（**含**失败与超时）；
+> - `sdk_count` = `result = ok` 的 SDK 个数；
+> - `deferred_count` = **从未被调度**的 enabled SDK 个数（**被跳过的不算 deferred**）；
+> - `partial` 由**端上**判两种不完整（丢弃导致 `seq` 空洞 / 事件未发出）；
+>   **服务端侧**的不完整（已发出但被拒收）**由服务端自己判**，端上不知道。
+>
+> **为什么必须先定口径再写实现**：这四个字段是**会话级聚合**，
+> 挂在单次 init 事件上**语义就是错的** —— 正解是宿主门面的**会话生命周期入口**
+> （`beginSession` / `endSession`），而入口一旦开出去，两端算出来的数不一致就再也收不回来了。
+>
 > **v1.7 变更**：**首次定义线格式**（[§6.5](#65-线格式wire-format)）——
 > 每条事件在 JSON 里是 **一个平铺的对象**，请求体是 **裸数组** 或 **`{"events": [...]}`**。
 > 同时把 `spec_version` 落到线上（每条事件都带），并明确 **`severity` 不上线**。
@@ -139,14 +164,14 @@
 
 | event_type | severity | 触发时机 | 必填字段 | 可选字段 |
 |---|---|---|---|---|
-| `ro.session.start` | info | 会话上下文建立后 | `session_id`, `seq`, `t_mono`, `t_wall`, `platform`, `app_version` | `cold_start`, `device_class`, `variant_id` |
+| `ro.session.start` | info | 会话上下文建立后（**口径见 [§3.2](#32-会话生命周期与聚合字段的口径)**：本会话第一条其它事件产生前自动补发） | `session_id`, `seq`, `t_mono`, `t_wall`, `platform`, `app_version` | `cold_start`, `device_class`, `variant_id` |
 | `ro.sdk.init.begin` | info | 调用 SDK init **之前** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `trigger`, `priority` | `requires_consent`, `attempt`, `variant_id`, `sdk_version`, `host_engine`, `platform`, `app_version`, `cold_start`, `device_class` |
 | `ro.sdk.init.end` | info | SDK init **返回后** | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `duration_ms`, `result` | `result_detail`, `variant_id`, `sdk_version`, `host_engine`, `platform`, `app_version`, `cold_start`, `device_class` |
 | `ro.sdk.init.skipped` | warn | 决定不初始化（**`login_pending` 除外** —— 它是**非终局**的诊断事件，见 §2.2.1） | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `reason` | `consent_state`, `variant_id`, `sdk_version`, `host_engine`, `platform`, `app_version`, `cold_start`, `device_class` |
 | `ro.sdk.circuit.open` | error | 熔断打开 | `session_id`, `seq`, `t_mono`, `t_wall`, `sdk_id`, `consecutive_failures`, `fault_domain` | `stack_digest` |
 | `ro.consent.state` | info | 同意状态变更 | `session_id`, `seq`, `t_mono`, `t_wall`, `state`, `source` | `reason` |
 | `ro.budget.exceeded` | warn | 预算超限 | `session_id`, `seq`, `t_mono`, `t_wall`, `budget_kind`, `actual`, `limit` | `sdk_id` |
-| `ro.session.end` | info | 会话上下文销毁前 | `session_id`, `seq`, `t_mono`, `t_wall`, `total_init_ms`, `sdk_count` | `deferred_count`, `partial` |
+| `ro.session.end` | info | 会话上下文销毁前（**口径见 [§3.2](#32-会话生命周期与聚合字段的口径)**：宿主调用会话生命周期入口结束时发出） | `session_id`, `seq`, `t_mono`, `t_wall`, `total_init_ms`, `sdk_count` | `deferred_count`, `partial` |
 
 ### 2.1 severity 的含义
 
@@ -322,10 +347,10 @@ init 事件上的那份是**冗余副本**，用于让 init 事件自解释。
 | `budget_kind` | enum | `init_total` / `cold_start` / `size` / `memory` |
 | `actual` | uint32 | 实际值（毫秒 / KB / 字节，按 `budget_kind` 解释） |
 | `limit` | uint32 | 预算上限（同上） |
-| `total_init_ms` | uint32 | 本次会话累计初始化耗时 |
-| `sdk_count` | uint32 | 本次会话成功初始化的 SDK 数量 |
-| `deferred_count` | uint32 | 本次会话结束时**仍处于 pending**（未初始化）的 SDK 数量 |
-| `partial` | bool | 本次会话数据是否**不完整**（`seq` 有空洞 / 有事件未能补报） |
+| `total_init_ms` | uint32 | 本次会话累计初始化耗时。**口径见 [§3.2](#32-会话生命周期与聚合字段的口径)**：≡ **Σ 同会话全部 `ro.sdk.init.end.duration_ms`**（**含**失败与超时） |
+| `sdk_count` | uint32 | 本次会话成功初始化的 SDK 数量。**口径见 [§3.2](#32-会话生命周期与聚合字段的口径)**：`ro.sdk.init.end` 且 `result = ok` 的 SDK 个数 |
+| `deferred_count` | uint32 | 本次会话结束时**仍处于 pending**（未初始化）的 SDK 数量。**口径见 [§3.2](#32-会话生命周期与聚合字段的口径)**：**从未被调度**的 enabled SDK 个数（**被跳过的不算**） |
+| `partial` | bool | 本次会话数据是否**不完整**（`seq` 有空洞 / 有事件未能补报）。**口径见 [§3.2](#32-会话生命周期与聚合字段的口径)**：由**端上**判定的两种不完整 |
 | `platform` | enum | `android` / `ios` / `web` / `pc` |
 | `host_engine` | enum | 宿主引擎：`unity` / `cocos` / `native`。由宿主绑定层给出（Unity 绑定给 `unity`，原生给 `native`）；**宿主没有声明时本字段不存在**（不是空串、不是 `"unknown"`） |
 | `app_version` | string(32) | App 版本号 |
@@ -414,6 +439,61 @@ Python 端 `hashlib` —— **三方各自读同一份向量文件**并断言。
 
 > 这组断言是**跨端一致**的那根钉子：只断言「确定性」与「互异性」的测试
 > **证不了**两端算出同一个值——它们各自自洽，却可能一直不一致。
+
+---
+
+### 3.2 会话生命周期与聚合字段的口径
+
+> **v1.8 新增。** 本节把 `ro.session.*` 的**产生时机**与四个**会话级聚合字段**的算法写死。
+> 这四类此前**从未被任何实现产出过**，只写了字段名与一句含义 —— 两端各写各的，
+> 服务端拿到的数就**没法对账**。
+
+#### 3.2.1 `ro.session.start` 的产生时机
+
+| 规则 | 内容 |
+|---|---|
+| **必须是本会话的第一条事件** | 「第一条」= **本会话 `seq` 最小的那条**（`seq = 0`），**不是**「最先到达服务端的那条」。这是 [§2.4.3](#243-服务端以哪一份为准) 的前提 —— 服务端以 `ro.session.start` 上的会话上下文为准，因为它是会话的**第一条**事件 |
+| **必须先于本会话的其它事件到达** | v1.8 起 `ro.session.start` 归 **P1**（[§6.1](#61-分级队列)），与 init 事件**同批**到达，且因为 `seq` 最小、**最先入队**而在批次里排在**最前面** → 服务端按 `session_id` 归并时先到的那份就是**声明** |
+| **谁产生** | **遥测子系统**（不是宿主）。遥测子系统在「本会话第一条**其它**事件产生前」**自动补发**它 |
+| **宿主可以提前显式发** | 宿主在建立会话上下文后调用**会话生命周期入口**（`beginSession`）即可提前发出；两条路径**只会产生一条** `ro.session.start` |
+| **宿主没注入会话上下文时** | **产不出来**（`platform` / `app_version` 是必填）→ 本会话**没有会话声明**；服务端按 [§2.4.3](#243-服务端以哪一份为准) 用 init 事件上的副本兜底，并把该会话标记为「上下文来自 init 副本」 |
+
+> **为什么由遥测子系统补发、而不是全靠宿主自觉**：宿主忘了调 `beginSession` 时，
+> 第一条 init 事件就会先于会话声明到达 —— 服务端按「以声明为准」处理，
+> 就会把 init 事件上的那份当**副本**丢弃，而它其实是**唯一的一份**。
+> 把「第一条必须是声明」这条不变量交给**唯一能保证它的人**（遥测子系统），
+> 比写进文档靠自觉可靠。
+
+#### 3.2.2 `ro.session.end` 的产生时机
+
+| 规则 | 内容 |
+|---|---|
+| **谁产生** | 宿主调用**会话生命周期入口**（`endSession`）时 |
+| **发出前必须先结算** | 宿主先结束本次会话的其它事件发送，**再**算 `partial`，**最后**才发 `ro.session.end` |
+| **为什么是这个顺序** | `partial` 的口径之一是「有事件未能补报」—— 这个结论**只有在试发之后**才知道。所以顺序是：**先发 → 再判 → 再发声明** |
+
+#### 3.2.3 四个聚合字段的算法
+
+| 字段 | 算法 | **不含** |
+|---|---|---|
+| `total_init_ms` | **Σ 同会话全部 `ro.sdk.init.end.duration_ms`** | 不含未被调度的 SDK（它们没有 `duration_ms`）；不含宿主门面自身的开销 |
+| `sdk_count` | `ro.sdk.init.end` 且 `result = ok` 的**不同** `sdk_id` 个数 | 不含超时 / 异常 / 找不到适配器的 |
+| `deferred_count` | 计划里 `enabled` 且**从未被调度**的 SDK 个数 —— 即既没出现在任何 `ro.sdk.init.begin` 里、也没出现在任何 `ro.sdk.init.skipped` 里 | **被跳过的（skipped）不算 deferred**：跳过是**已决策**，deferred 是**没轮到** |
+| `partial` | 端上可判定的两种不完整，**任一成立即为 `true`**：① **有事件被丢弃**（分级队列容量不足）→ 本会话 `seq` 出现空洞；② **有事件未能发出**（会话末发送后仍在 outbox 里未确认）→ 要等下次会话补报 | **不含**服务端侧的不完整（客户端已发出但被服务端拒收）—— 端上不知道，由**服务端自己判** |
+
+> **`total_init_ms` 为什么含失败与超时**：这两个同样**占用了冷启动时间**，
+> 而客户看这个数就是要看「init 花了多久」。把它们排除掉，这个数就**不能**回答客户的问题。
+> 同时它与 `ro.sdk.init.end.duration_ms` 严格对账 —— 服务端可以直接拿两者的差值做一致性检查。
+>
+> **`deferred_count` 为什么不含 skipped**：跳过是**已经做出的决策**
+> （同意被拒 / 依赖被连带 / 熔断），它有 `ro.sdk.init.skipped` 事件可查；
+> `deferred` 说的是「**本会话没轮到**」—— 这才是客户想知道「还有多少没跑起来」的答案。
+
+#### 3.2.4 两端的实现约束
+
+- Kotlin 与 Swift **必须**按本节的算法实现，**不得**各自另立口径。
+- 宿主门面**必须**提供 `beginSession` / `endSession` 两个入口（[§2](#2-事件目录封闭集合8-个) 的「触发时机」列）。
+- **新增携带者不适用**：本节没有新增任何字段，也没有改变任何字段的必填性。
 
 ---
 
@@ -545,11 +625,28 @@ event_id = lowercase_hex( SHA256(E)[0..16] )
 | 级别 | 事件 | 发送时机 | 落盘 |
 |---|---|---|---|
 | **P0** | `ro.sdk.circuit.open` | **立即** | ✅ 必须 |
-| **P1** | `ro.sdk.init.*` | 攒够 **5 条** 或 **10 秒**（先到者） | ✅ 必须 |
-| **P2** | `ro.session.start` / `ro.session.end` / `ro.consent.state` / `ro.budget.exceeded` | 会话末 flush | ✅ 必须 |
+| **P1** | `ro.sdk.init.*` / `ro.session.start` | 攒够 **5 条** 或 **10 秒**（先到者） | ✅ 必须 |
+| **P2** | `ro.session.end` / `ro.consent.state` / `ro.budget.exceeded` | 会话末 flush | ✅ 必须 |
 
 > `ro.sdk.init.skipped` 归 **P1**（与 `ro.sdk.init.*` 同级）——它是 `init` 的一个结局，
 > 不是会话级事件。
+>
+> **v1.8 变更：`ro.session.start` 从 P2 升到 P1。**
+>
+> **为什么**：会话声明是**会话上下文的一份权威副本**（[§2.4.3](#243-服务端以哪一份为准)），
+> 而服务端按 `session_id` 归并会话时取的是**先到的那份**。
+> 声明留在 P2（会话末才 flush）就意味着 **P1 的 init 事件先到**——
+> 先到的 init 副本把会话维度填掉，声明后到反而**填不进去**。
+> 让声明与 init 事件**同级（P1）**，它就与它们**同批到达**，
+> 且因为它 `seq` 最小、**最先入队**，在批次里排在**最前面**——
+> 于是服务端拿到的那份就是**声明**。
+>
+> **顺带的好处**：P2 是缓冲满时**最先被丢弃**的一级。
+> 声明留在 P2，就意味着「会话上下文声明」是整个会话里**最容易丢**的那条 ——
+> 丢了它，这个会话的上下文就只剩 init 事件上的副本。
+>
+> **不影响什么**：事件目录、字段字典、必填性、事件触发时机**都不变**；
+> 变的只是**发送时机**（传输分级），属 [§9](#9-兼容性) 的 minor。
 
 ### 6.2 持久化 outbox（必需，不是优化项）
 
@@ -589,7 +686,7 @@ event_id = lowercase_hex( SHA256(E)[0..16] )
 ```json
 {
   "event_id": "75daf1f26cc086a7b9a298d16f7204d1",
-  "spec_version": "1.7",
+  "spec_version": "1.8",
   "event_type": "ro.sdk.init.end",
   "session_id": "s-1",
   "seq": 0,
@@ -623,7 +720,7 @@ event_id = lowercase_hex( SHA256(E)[0..16] )
 
 #### 6.5.4 `spec_version` 的值
 
-- 每条事件都带 `"spec_version"`，值 = **本规范的版本号**（当前 `1.7`）。
+- 每条事件都带 `"spec_version"`，值 = **本规范的版本号**（当前 `1.8`）。
 - 服务端按 [§9.1](#91-端上--服务端版本协商) 的规则处理：**缺失 = 按最旧兼容**，不拒收。
 
 #### 6.5.5 冻结向量
@@ -768,9 +865,10 @@ Orchestrator.setVariantProvider {
 | 明确既有规则的**字节级编码**（如 v1.2 的 `event_id` 编码） | ✅（不改变字段集合与语义） | minor |
 | **首次明确线格式**（此前只描述行为、从未规定 JSON 形态；如 v1.7 的 §6.5） | ✅（不改变字段集合 / 事件目录 / 触发时机） | minor |
 | 明确**此前未定义**的既有事件语义（不改变字段集合 / 事件目录 / 触发时机）<br>（如 v1.3 的 `login_pending` 终局性、登录态不作为独立事件） | ✅ | minor |
+| 明确**此前未定义**的事件**触发时机**（此前该事件**没有任何生产出口**，口径从未落地；<br>如 v1.8 的 `ro.session.start` / `ro.session.end`——见 [§3.2](#32-会话生命周期与聚合字段的口径)） | ✅（不改变字段集合 / 事件目录 / 必填性） | minor |
 | **删除**字段或事件 | ❌ | —— |
 | 修改字段语义 / 枚举值含义 | ❌ | —— |
-| 修改事件触发时机 | ❌ | —— |
+| 修改**已定义**的事件触发时机 | ❌ | —— |
 | **删除携带者**（让某个已有字段不再出现在某个事件上） | ❌ | —— |
 
 > **「新增携带者」为什么是 minor 而不是补丁级**：字段的**集合**没变，
@@ -788,7 +886,7 @@ Orchestrator.setVariantProvider {
 
 ### 9.1 端上 / 服务端版本协商
 
-- 端上 SDK 上报 `spec_version`（如 `1.7`）。
+- 端上 SDK 上报 `spec_version`（如 `1.8`）。
 - 服务端按版本解析；遇到未知字段**忽略而非报错**（前向兼容）。
 - 端上支持的最低服务端版本写在发布说明中。
 

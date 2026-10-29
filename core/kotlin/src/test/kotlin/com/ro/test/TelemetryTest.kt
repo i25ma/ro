@@ -137,8 +137,8 @@ fun telemetrySuite(r: TestRegistry) {
             val outbox = Outbox(file, capacityBytes = 512)
             val clock = FakeClock()
             val session = SessionContext("s-p0", clock)
-            // 先用 P2 把缓冲塞满
-            repeat(20) { outbox.append(eventOf(TelemetryEventType.SESSION_START, session, clock)) }
+            // 先用 P2 把缓冲塞满（`ro.consent.state` 是 P2；`ro.session.start` 自 v1.8 起是 P1）
+            repeat(20) { outbox.append(eventOf(TelemetryEventType.CONSENT_STATE, session, clock)) }
             // 再放 5 条 P0
             repeat(5) { outbox.append(eventOf(TelemetryEventType.SDK_CIRCUIT_OPEN, session, clock)) }
             val pending = outbox.pending()
@@ -151,7 +151,7 @@ fun telemetrySuite(r: TestRegistry) {
             val clock = FakeClock()
             val queue = EventQueue(clock, capacity = 4)
             val session = SessionContext("s-drop", clock)
-            repeat(4) { queue.offer(eventOf(TelemetryEventType.SESSION_START, session, clock)) }
+            repeat(4) { queue.offer(eventOf(TelemetryEventType.CONSENT_STATE, session, clock)) }
             queue.offer(eventOf(TelemetryEventType.SDK_INIT_BEGIN, session, clock))
             Check.assertEquals(3, queue.p2Count(), "P2 必须先被丢（还剩 3 条）")
             Check.assertEquals(1, queue.p1Count(), "P1 不该在 P2 还在时被丢")

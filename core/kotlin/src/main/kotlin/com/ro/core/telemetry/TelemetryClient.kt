@@ -80,6 +80,14 @@ class TelemetryClient(
     @Volatile
     var hostSessionContext: HostSessionContext? = hostSessionContext
 
+    /**
+     * 本会话是否已经发过 `ro.session.start`（规范 §3.2.1）。
+     *
+     * **不变式**：`ro.session.start` 必须是**本会话的第一条事件** ——
+     * 服务端以它上的会话上下文为准（§2.4.3）。
+     */
+    private var sessionStarted = false
+
     /** `off` 模式下本客户端 **完全惰性**：不分配序号、不落盘、不发送。 */
     val isEnabled: Boolean get() = transport.mode != TelemetryMode.OFF
 
@@ -95,10 +103,14 @@ class TelemetryClient(
      * @return 产生的事件；宿主**没注入**会话上下文时返回 `null` 且**不产生事件**
      *   —— `ro.session.start` 的 `platform` / `app_version` 是**必填**，
      *   缺了就产不出合法事件（服务端按必填校验拒收，见规范 §2.4.2）。
+     *
+     * **本会话只会有一条**（规范 §3.2.1）：重复调用不会产生第二条 ——
+     * 会话声明必须是本会话的**第一条**事件，重复声明会破坏 §2.4.3 的对账前提。
      */
     fun sessionStart(): TelemetryEvent? {
+        if (sessionStarted) return null
         val ctx = hostSessionContext ?: return null
-        return emit(TelemetryEventType.SESSION_START, null) {
+        val event = emit(TelemetryEventType.SESSION_START, null) {
             it.copy(
                 platform = ctx.platform,
                 appVersion = ctx.appVersion,
@@ -106,6 +118,8 @@ class TelemetryClient(
                 deviceClass = ctx.deviceClass,
             )
         }
+        if (event != null) sessionStarted = true
+        return event
     }
 
     /** `ro.sdk.init.begin`。 */
@@ -198,7 +212,14 @@ class TelemetryClient(
         )
     }
 
-    /** `ro.session.end`。 */
+    /**
+     * `ro.session.end`（规范 §3.2.2 / §3.2.3）。
+     *
+     * @param totalInitMs ≡ **Σ 同会话全部 `ro.sdk.init.end.duration_ms`**（**含**失败与超时）。
+     * @param sdkCount `ro.sdk.init.end` 且 `result = ok` 的 SDK 个数。
+     * @param deferredCount **从未被调度**的 enabled SDK 个数（**被跳过的不算**）。
+     * @param partial 端上可判定的两种不完整（见 [isSessionDataIncomplete]）。
+     */
     fun sessionEnd(
         totalInitMs: Int,
         sdkCount: Int,
@@ -277,12 +298,53 @@ class TelemetryClient(
         )
     }
 
+    /**
+     * 确保 `ro.session.start` 已发出（规范 §3.2.1）。
+     *
+     * **为什么遥测子系统自己兜底**：宿主忘了调 `beginSession` 时，
+     * 第一条 init 事件会先于会话声明到达 —— 服务端按「以声明为准」处理，
+     * 会把 init 事件上的那份当**副本**丢弃，而它其实是**唯一的一份**。
+     *
+     * **宿主没注入会话上下文时产不出来**（`platform` / `app_version` 是必填）——
+     * 这时本会话没有会话声明，服务端按 §2.4.3 用 init 副本兜底。
+     */
+    private fun ensureSessionStarted() {
+        if (sessionStarted) return
+        sessionStart()
+    }
+
+    /**
+     * 本次会话数据是否**不完整**（规范 §3.2.3 的 `partial`）。
+     *
+     * **端上只判两种**：
+     * ① **有事件被丢弃**（分级队列容量不足）→ 本会话 `seq` 出现空洞；
+     * ② **有事件未能发出**（仍在 outbox 里未确认）→ 要等下次会话补报。
+     *
+     * **不判服务端侧的不完整**（已发出但被服务端拒收）—— 端上不知道，那是服务端的事。
+     *
+     * ⚠️ **调用时机**：只能在**试发之后**判 —— 「有事件未能补报」这个结论
+     * 在试发之前是拿不到的（见规范 §3.2.2 的顺序）。
+     */
+    fun isSessionDataIncomplete(): Boolean {
+        // ① 有事件被丢弃 → 本会话 `seq` 出现空洞
+        if (queue.droppedCount > 0) return true
+        // ② 队列里还有事件 → 它们**没能发出去**（发送失败的事件会被放回队列）
+        if (!queue.isEmpty()) return true
+        // ③ outbox 里还有未确认的事件 → 要等下次会话补报
+        val pending = outbox?.pending() ?: return false
+        return pending.isNotEmpty()
+    }
+
     private fun emit(
         type: TelemetryEventType,
         sdkId: Int?,
         fill: (TelemetryPayload) -> TelemetryPayload,
     ): TelemetryEvent? {
         if (!isEnabled) return null
+        // 规范 §3.2.1：`ro.session.start` 必须是本会话的**第一条**事件。
+        // 宿主没显式调 `beginSession` 时在这里自动补发 ——
+        // 遥测子系统是**唯一能保证这条不变式**的人。
+        if (type != TelemetryEventType.SESSION_START) ensureSessionStarted()
         val seq = session.nextSeq()
         val now = session.now()
         // 变体：每次现问一次客户；返回 null → 字段 **不存在**（不是空串）。

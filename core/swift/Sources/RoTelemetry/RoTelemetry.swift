@@ -17,7 +17,7 @@ import Foundation
 /// | 级别 | 事件 | 发送时机 |
 /// |---|---|---|
 /// | P0 | `ro.sdk.circuit.open` | **立即**，**永不丢弃** |
-/// | P1 | `ro.sdk.init.*` | 攒够 5 条 或 10 秒 |
+/// | P1 | `ro.sdk.init.*` / `ro.session.start` | 攒够 5 条 或 10 秒 |
 /// | P2 | 会话级事件 | 会话末 flush |
 public final class RoTelemetry {
 
@@ -43,6 +43,23 @@ public final class RoTelemetry {
     // MARK: - 状态
 
     private let lock = NSLock()
+
+    /// 会话声明的 **一次性** 保护锁。
+    ///
+    /// > ⚠️ **它不能是 `lock`**：`lock` 是 `NSLock`（**不可重入**），
+    /// > 而补发 `ro.session.start` 本身要走一遍 `emit`（它会去拿 `lock`）——
+    /// > 持着 `lock` 再去拿它就是 **死锁**。
+    /// > 所以「本会话只会有一条会话声明」这条不变式用 **另一把锁** 保证：
+    /// > 显式发与自动补发 **共用** 它，两条路径 **只会产生一条**。
+    private let sessionStartLock = NSLock()
+
+    /// 本会话是否已经发过 `ro.session.start`（规范 §3.2.1）。
+    ///
+    /// **不变式**：`ro.session.start` 必须是 **本会话的第一条事件** ——
+    /// 服务端以它上的会话上下文为准（§2.4.3）。
+    ///
+    /// > 只在 `sessionStartLock` 保护下读写。
+    private var sessionStarted = false
 
     /// 待发送（尚未确认）的事件信封。
     private var pending: [RoTelemetryEnvelope] = []
@@ -156,8 +173,24 @@ public final class RoTelemetry {
     /// 宿主**没注入**会话上下文时 → **不产生事件**——
     /// `ro.session.start` 的 `platform` / `app_version` 是**必填**，
     /// 缺了就产不出合法事件（服务端按必填校验拒收，见 spec §2.4.2）。
-    public func emitSessionStart() {
-        guard let context = hostSessionContext else { return }
+    ///
+    /// **本会话只会有一条**（规范 §3.2.1）：重复调用不会产生第二条 ——
+    /// 会话声明必须是本会话的**第一条**事件，重复声明会破坏 §2.4.3 的对账前提。
+    /// （「自动补发」那条路径与本方法**共用**同一把锁，两条路径合起来也只有一条。）
+    ///
+    /// - Returns: 是否真的产出了 `ro.session.start`。
+    @discardableResult
+    public func emitSessionStart() -> Bool {
+        // off 模式：**零副作用**——不产生事件。
+        guard transport.mode != .off else { return false }
+        guard let context = hostSessionContext else { return false }
+
+        // 一次性保护：显式发与自动补发 **共用** 这把锁 → 本会话只会有一条。
+        sessionStartLock.lock()
+        defer { sessionStartLock.unlock() }
+        if sessionStarted { return false }
+        sessionStarted = true
+
         // 类型标注是必需的：线格式检查器（scripts/lib/telemetry_wire.py）靠它静态判定
         // 这几个字段是**字符串**还是**布尔**。
         let platform: String = context.platform
@@ -172,6 +205,7 @@ public final class RoTelemetry {
             payload.set(.deviceClass, deviceClass)
         }
         emit(.sessionStart, sdkId: RoEventId.noSdkId, payload: payload)
+        return true
     }
 
     /// `ro.sdk.init.begin`（调用 SDK init **之前**）。
@@ -330,19 +364,70 @@ public final class RoTelemetry {
     }
 
     /// 会话结束：上报 `ro.session.end` 并把 P2 一起冲掉。
+    ///
+    /// **顺序不能反**（规范 §3.2.2）：
+    /// ① 先把本次会话的其它事件发出去（`flush(force: true)`）；
+    /// ② 再判 `partial` —— 「有事件未能补报」这个结论**只有在试发之后**才知道；
+    /// ③ 最后发 `ro.session.end`；
+    /// ④ 再把它送出去。
+    ///
+    /// > `partial` **由遥测子系统自己判**（见 `isSessionDataIncomplete()`）——
+    /// > 宿主**不得**自己传：它判不出来（顺序 ② 在试发之后）。
+    ///
+    /// - Parameters:
+    ///   - totalInitMs: ≡ **Σ 同会话全部 `ro.sdk.init.end.duration_ms`**（**含**失败与超时）。
+    ///   - sdkCount: `ro.sdk.init.end` 且 `result = ok` 的 SDK 个数。
+    ///   - deferredCount: **从未被调度**的 enabled SDK 个数（**被跳过的不算**）。
+    /// - Returns: 是否真的产出了 `ro.session.end`。
+    @discardableResult
     public func endSession(
         totalInitMs: UInt32,
         sdkCount: UInt32,
-        deferredCount: UInt32,
-        partial: Bool
-    ) {
+        deferredCount: UInt32
+    ) -> Bool {
+        // off 模式：**零副作用**——不产生事件。
+        guard transport.mode != .off else { return false }
+
+        // ① 先结清其余事件（会话末 flush，P2 一起发）
+        flush(force: true)
+        // ② 此刻才能判断「有事件未能补报」
+        let incomplete = isSessionDataIncomplete()
+        // ③ 再发会话结束事件（口径见规范 §3.2.3）
         emitSessionEnd(
             totalInitMs: totalInitMs,
             sdkCount: sdkCount,
             deferredCount: deferredCount,
-            partial: partial
+            partial: incomplete
         )
+        // ④ 把它送出去
         flush(force: true)
+        return true
+    }
+
+    /// 本次会话数据是否 **不完整**（规范 §3.2.3 的 `partial`）。
+    ///
+    /// **端上只判两种**：
+    /// ① **有事件被丢弃**（分级队列容量不足）→ 本会话 `seq` 出现空洞；
+    /// ② **有事件未能发出**（仍在 outbox 里未确认）→ 要等下次会话补报。
+    ///
+    /// **不判服务端侧的不完整**（已发出但被服务端拒收）—— 端上不知道，那是服务端的事。
+    ///
+    /// ⚠️ **调用时机**：只能在**试发之后**判 —— 「有事件未能补报」这个结论
+    /// 在试发之前是拿不到的（见规范 §3.2.2 的顺序）。
+    public func isSessionDataIncomplete() -> Bool {
+        lock.lock()
+        let dropped = droppedCount > 0
+        let hasPending = !pending.isEmpty
+        lock.unlock()
+
+        // ① 有事件被丢弃 → 本会话 `seq` 出现空洞
+        if dropped { return true }
+        // ② 队列里还有事件 → 它们**没能发出去**（发送失败的事件会被放回 pending）
+        if hasPending { return true }
+        // ③ outbox 里还有未确认的记录 → 要等下次会话补报。
+        //    （文件 I/O **不得**在持锁状态下做 —— 落盘可能很慢。）
+        let records = (try? store.all()) ?? []
+        return !records.isEmpty
     }
 
     // MARK: - 内部
@@ -392,10 +477,36 @@ public final class RoTelemetry {
         }
     }
 
+    /// 确保 `ro.session.start` 已发出（规范 §3.2.1）。
+    ///
+    /// **为什么遥测子系统自己兜底**：宿主忘了调 `beginSession` 时，
+    /// 第一条 init 事件会先于会话声明到达 —— 服务端按「以声明为准」处理，
+    /// 会把 init 事件上的那份当**副本**丢弃，而它其实是**唯一的一份**。
+    ///
+    /// **宿主没注入会话上下文时产不出来**（`platform` / `app_version` 是必填）——
+    /// 这时本会话没有会话声明，服务端按 §2.4.3 用 init 副本兜底。
+    ///
+    /// ⚠️ **调用时机**：必须在**持有 `lock` 之前**调用 ——
+    /// `lock` 是 `NSLock`（**不可重入**），而补发本身要走一遍 `emit`。
+    private func ensureSessionStarted() {
+        // 与显式发共用 `sessionStartLock` → 两条路径**只会产生一条**。
+        _ = emitSessionStart()
+    }
+
     /// 发射一条事件：落盘 → 入队 → 按分级决定何时发。
     private func emit(_ type: RoTelemetryEventType, sdkId: UInt32, payload: RoTelemetryPayload) {
         // off 模式：**零副作用**——不分配 seq、不落盘、不发送。
         guard transport.mode != .off else { return }
+
+        // 规范 §3.2.1：`ro.session.start` 必须是本会话的**第一条**事件（`seq` 最小）。
+        // 宿主没显式调 `beginSession` 时在这里**自动补发** ——
+        // 遥测子系统是**唯一能保证这条不变式**的人。
+        //
+        // ⚠️ **必须在加锁之前补发**：`lock` 是 `NSLock`（**不可重入**），
+        // 而补发本身要走一遍 `emit`（它会去拿 `lock`）→ 持锁再进 `emit` 就是**死锁**。
+        if type != .sessionStart {
+            ensureSessionStarted()
+        }
 
         lock.lock()
         defer { lock.unlock() }

@@ -42,12 +42,6 @@ public final class RoOrchestrator {
     /// 计划加载失败的原因（`nil` = 加载成功）。
     public private(set) var loadError: Error?
 
-    /// 本会话成功初始化的 SDK 数量。
-    private var initializedCount: UInt32 = 0
-
-    /// 本会话累计 init 耗时（毫秒）。
-    private var totalInitMs: UInt64 = 0
-
     public init(
         plan: RoPlan?,
         adapterIds: [UInt32] = [],
@@ -258,19 +252,43 @@ public final class RoOrchestrator {
         return state
     }
 
-    /// 会话结束：上报 `ro.session.end` 并把 P2 事件冲掉。
-    public func endSession() {
-        lock.lock()
-        let total = totalInitMs
-        let count = initializedCount
-        let deferred = deferredCountLocked()
-        lock.unlock()
+    // MARK: - 会话生命周期
 
-        telemetry?.endSession(
-            totalInitMs: UInt32(min(total, UInt64(UInt32.max))),
-            sdkCount: count,
-            deferredCount: deferred,
-            partial: false
+    /// **会话开始** —— 宿主门面的会话生命周期入口（遥测规范 §3.2.1）。
+    ///
+    /// 宿主在**注入会话上下文之后**调用一次即可。
+    ///
+    /// **不调用也可以**：遥测子系统会在「本会话第一条其它事件产生前」**自动补发**
+    /// `ro.session.start`（规范 §3.2.1）—— 两条路径**只会产生一条**。
+    /// 显式调用的价值是：宿主能**当场知道会话声明有没有产出成功**
+    /// （没注入会话上下文时它产不出来 —— `platform` / `app_version` 是必填），
+    /// 于是「宿主漏配了会话上下文」这件事**当场暴露**，而不是等到服务端说数据不对。
+    ///
+    /// - Returns: 是否真的产出了 `ro.session.start`。
+    @discardableResult
+    public func beginSession() -> Bool {
+        telemetry?.emitSessionStart() ?? false
+    }
+
+    /// **会话结束** —— 宿主门面的会话生命周期入口（遥测规范 §3.2.2）。
+    ///
+    /// **顺序不能反**（由遥测子系统内部保证，见 `RoTelemetry.endSession`）：
+    /// ① 先把本次会话的其它事件发出去（`flush(force: true)`）；
+    /// ② 再判 `partial` —— 「有事件未能补报」这个结论**只有在试发之后**才知道；
+    /// ③ 最后发 `ro.session.end`；
+    /// ④ 再把它送出去。
+    ///
+    /// > `partial` **由遥测子系统自己判**（`isSessionDataIncomplete()`）——
+    /// > 宿主**不得**自己传：它判不出来（顺序 ② 在试发之后）。
+    ///
+    /// - Returns: 是否真的产出了 `ro.session.end`。
+    @discardableResult
+    public func endSession() -> Bool {
+        guard let telemetry = telemetry else { return false }
+        return telemetry.endSession(
+            totalInitMs: UInt32(min(executor.totalInitMs, UInt64(UInt32.max))),
+            sdkCount: executor.succeededInitCount,
+            deferredCount: pendingSdkCount()
         )
     }
 
@@ -311,27 +329,31 @@ public final class RoOrchestrator {
         lock.unlock()
 
         // ④ 执行（在锁外：执行会切线程，不能占着锁）。
-        let outcomes = executor.execute(
+        //
+        // > init 的**记账**（`total_init_ms` / `sdk_count`）在 `HostExecutor` 里，
+        // > 与上报出去的 `duration_ms` **同一个数** —— 宿主不另算一份
+        // > （两个真源迟早漂移，见遥测规范 §3.2.3）。
+        executor.execute(
             actions,
             entries: currentPlan?.entries ?? [],
             adapterIds: currentAdapterIds
         )
-
-        lock.lock()
-        for outcome in outcomes {
-            if outcome.result == "ok" {
-                initializedCount &+= 1
-            }
-            totalInitMs &+= UInt64(outcome.durationMs)
-        }
-        lock.unlock()
     }
 
-    /// 仍然处于 pending（既没 init 也没 skip）的 SDK 数量。
-    private func deferredCountLocked() -> UInt32 {
+    /// 本次会话结束时**从未被调度**的 enabled SDK 数量（规范 §3.2.3 的 `deferred_count`）。
+    ///
+    /// **被跳过的不算**：跳过是**已决策**（同意被拒 / 连带 / 熔断），
+    /// 有 `ro.sdk.init.skipped` 事件可查；
+    /// `deferred` 说的是「**本会话没轮到**」—— 这才是客户想知道「还有多少没跑起来」的答案。
+    ///
+    /// `enabled = false` 的 SDK **不算**：它压根没进编排。
+    private func pendingSdkCount() -> UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
         guard let plan = plan else { return 0 }
         var count: UInt32 = 0
         for entry in plan.entries {
+            guard entry.isEnabled else { continue }
             let bit = UInt64(RoCore.maskBit(entry.sdkId))
             if state.executedMask & bit == 0 && state.skippedMask & bit == 0 {
                 count &+= 1

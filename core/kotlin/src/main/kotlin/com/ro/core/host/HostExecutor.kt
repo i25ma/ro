@@ -68,6 +68,24 @@ class HostExecutor(
     private val disableGate: SdkDisableGate? = null,
 ) {
 
+    /**
+     * 本次会话累计初始化耗时（毫秒）—— 遥测规范 §3.2.3 的 `total_init_ms`。
+     *
+     * **口径**：≡ Σ 同会话全部 `ro.sdk.init.end.duration_ms`（**含**失败与超时）。
+     * 所以它**必须**与上报出去的 `duration_ms` 用**同一个数** ——
+     * 这里是唯一的记账点，**不在别处重算**（否则就出现了两个真源，迟早漂移）。
+     */
+    var totalInitMs: Int = 0
+        private set
+
+    /**
+     * 本次会话**成功**初始化的 SDK 数量 —— 遥测规范 §3.2.3 的 `sdk_count`。
+     *
+     * **口径**：`ro.sdk.init.end` 且 `result = ok` 的 SDK 个数。
+     */
+    var succeededInitCount: Int = 0
+        private set
+
     /** 一次 init 的结果。 */
     enum class InitOutcome {
         /** 成功。 */
@@ -119,6 +137,7 @@ class HostExecutor(
         val adapter = adapterFactory.create(sdkId, adapterId)
         if (adapter == null) {
             telemetry?.sdkInitEnd(sdkId, 0, TelemetryNames.RESULT_EXCEPTION, "adapter_not_found")
+            recordInitResult(0, false)
             return InitOutcome.ADAPTER_NOT_FOUND
         }
 
@@ -133,12 +152,14 @@ class HostExecutor(
                 RunResult.OK -> {
                     healthGuard.onSuccess(sdkId)
                     telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_OK)
+                    recordInitResult(elapsed, true)
                     budget.record(elapsed)
                     InitOutcome.OK
                 }
                 RunResult.TIMEOUT -> {
                     healthGuard.onFailure(sdkId)
                     telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_TIMEOUT)
+                    recordInitResult(elapsed, false)
                     budget.record(elapsed)
                     InitOutcome.TIMEOUT
                 }
@@ -162,9 +183,21 @@ class HostExecutor(
     private fun onAdapterFailure(sdkId: Int, elapsedMs: Int) {
         val opened = healthGuard.onFailure(sdkId)
         telemetry?.sdkInitEnd(sdkId, elapsedMs, TelemetryNames.RESULT_EXCEPTION, "exception")
+        recordInitResult(elapsedMs, false)
         if (opened) {
             telemetry?.circuitOpen(sdkId, healthGuard.failureCount(sdkId), "java")
         }
+    }
+
+    /**
+     * 记一次 init 结果（遥测规范 §3.2.3 的 `total_init_ms` / `sdk_count`）。
+     *
+     * ⚠️ **必须在与 [TelemetryClient.sdkInitEnd] 同一个位置调用**，
+     * 且**用同一个 `elapsedMs`** —— 会话级汇总必须能与逐条 `duration_ms` 对账。
+     */
+    private fun recordInitResult(elapsedMs: Int, succeeded: Boolean) {
+        totalInitMs += elapsedMs
+        if (succeeded) succeededInitCount += 1
     }
 
     private enum class RunResult { OK, TIMEOUT, EXCEPTION }

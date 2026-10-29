@@ -52,6 +52,35 @@ public final class HostExecutor {
     private let telemetry: RoTelemetry?
     private let clock: RoClock
 
+    /// 记账用的锁（`execute` 可能从不同线程进来）。
+    private let counterLock = NSLock()
+
+    /// 累计 init 耗时（毫秒）。
+    private var totalInitMsValue: UInt64 = 0
+
+    /// 成功初始化的 SDK 数量。
+    private var succeededInitCountValue: UInt32 = 0
+
+    /// 本次会话累计初始化耗时（毫秒）—— 遥测规范 §3.2.3 的 `total_init_ms`。
+    ///
+    /// **口径**：≡ Σ 同会话全部 `ro.sdk.init.end.duration_ms`（**含**失败与超时）。
+    /// 所以它**必须**与上报出去的 `duration_ms` 用**同一个数** ——
+    /// 这里是唯一的记账点，**不在别处重算**（否则就出现了两个真源，迟早漂移）。
+    public var totalInitMs: UInt64 {
+        counterLock.lock()
+        defer { counterLock.unlock() }
+        return totalInitMsValue
+    }
+
+    /// 本次会话**成功**初始化的 SDK 数量 —— 遥测规范 §3.2.3 的 `sdk_count`。
+    ///
+    /// **口径**：`ro.sdk.init.end` 且 `result = ok` 的 SDK 个数。
+    public var succeededInitCount: UInt32 {
+        counterLock.lock()
+        defer { counterLock.unlock() }
+        return succeededInitCountValue
+    }
+
     public init(
         registry: RoAdapterFactory,
         scheduler: RoScheduler,
@@ -165,6 +194,8 @@ public final class HostExecutor {
                 result: "exception",
                 resultDetail: "adapter_not_found"
             )
+            // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（0ms / 未成功）。
+            recordInitResult(elapsedMs: 0, succeeded: false)
             healthGuard.recordFailure(sdkId: sdkId)
             return Outcome(sdkId: sdkId, result: "exception", detail: "adapter_not_found")
         }
@@ -211,6 +242,8 @@ public final class HostExecutor {
                 result: "timeout",
                 resultDetail: nil
             )
+            // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（超时也算占用冷启动时间）。
+            recordInitResult(elapsedMs: elapsed, succeeded: false)
             return Outcome(sdkId: sdkId, result: "timeout", durationMs: UInt32(elapsed))
         }
 
@@ -223,6 +256,8 @@ public final class HostExecutor {
                 result: "exception",
                 resultDetail: detail
             )
+            // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**。
+            recordInitResult(elapsedMs: elapsed, succeeded: false)
             return Outcome(sdkId: sdkId, result: "exception", durationMs: UInt32(elapsed), detail: detail)
         }
 
@@ -233,7 +268,20 @@ public final class HostExecutor {
             result: "ok",
             resultDetail: nil
         )
+        // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（只有成功才计入 sdk_count）。
+        recordInitResult(elapsedMs: elapsed, succeeded: true)
         return Outcome(sdkId: sdkId, result: "ok", durationMs: UInt32(elapsed))
+    }
+
+    /// 记一次 init 结果（遥测规范 §3.2.3 的 `total_init_ms` / `sdk_count`）。
+    ///
+    /// ⚠️ **必须在与 `telemetry?.emitSdkInitEnd(...)` 同一个位置调用**，
+    /// 且**用同一个 `elapsedMs`** —— 会话级汇总必须能与逐条 `duration_ms` 对账。
+    private func recordInitResult(elapsedMs: UInt64, succeeded: Bool) {
+        counterLock.lock()
+        totalInitMsValue &+= elapsedMs
+        if succeeded { succeededInitCountValue &+= 1 }
+        counterLock.unlock()
     }
 
     /// 单次超时 = min(entry 的超时, 剩余预算)。

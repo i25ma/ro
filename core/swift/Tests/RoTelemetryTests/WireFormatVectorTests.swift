@@ -22,16 +22,9 @@ import RoTelemetry
 /// 向量文件由 `scripts/lib/wire_format.py` 从规范 §6.5 生成并核对。
 final class WireFormatVectorTests: XCTestCase {
 
-    /// 线格式冻结向量文件的位置（由 `#filePath` 定位，**不依赖工作目录**）。
-    private var vectorsFile: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // RoTelemetryTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // swift
-            .deletingLastPathComponent()   // core
-            .appendingPathComponent("golden")
-            .appendingPathComponent("telemetry")
-            .appendingPathComponent("wire_format_vectors.txt")
+    /// 线格式冻结向量文件的位置（**多候选**定位，**不依赖工作目录**，见 `GoldenVectorLocator`）。
+    private var vectorsFile: URL? {
+        GoldenVectorLocator.url("telemetry/wire_format_vectors.txt")
     }
 
     /// 一条向量。
@@ -47,9 +40,8 @@ final class WireFormatVectorTests: XCTestCase {
     /// ⚠️ **未知形态不放过**：行不是合法 JSON / 缺字段，一律 `XCTFail` 并说明是哪一行 ——
     /// 绝不静默跳过。一个会静默放过新写法的解析器，和没有解析器一样危险。
     private func loadVectors() throws -> [Vector] {
-        let url = vectorsFile
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            XCTFail("找不到线格式冻结向量文件：\(url.path)")
+        guard let url = vectorsFile else {
+            XCTFail(GoldenVectorLocator.describeMiss("telemetry/wire_format_vectors.txt"))
             return []
         }
         let text = try String(contentsOf: url, encoding: .utf8)

@@ -106,7 +106,7 @@ final class GoldenVectorsTests: XCTestCase {
 
     func testRunnerOutputMatchesTheContractFormat() throws {
         let vectors = try loadVectors()
-        let result = GoldenRunner.run(vectors)
+        let result = GoldenRunner.run(vectors: vectors)
         XCTAssertEqual(result.mismatchCount, 0, result.firstMismatch ?? "")
 
         var lines = result.output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -118,9 +118,18 @@ final class GoldenVectorsTests: XCTestCase {
 
         for line in lines {
             XCTAssertFalse(line.hasSuffix(" "), "行尾不得留空格：\(line)")
-            let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            XCTAssertEqual(parts.count, 2, "每行必须恰好一个冒号：\(line)")
-            let body = parts[1]
+            // ⚠️ **用最后一个冒号**分开「用例名」与「动作」——
+            // 用例名里 **可能含冒号**（例如
+            // `v019_.../logged out -> pending (a logout must not skip it either: the user may log in later)`），
+            // 而动作部分（`a,s,r | a,s,r`）**永远不含冒号**。
+            //
+            // 契约（scripts/GOLDEN-RUNNER-CONTRACT.md）只要求「冒号后是动作」，
+            // **没有**要求「整行只有一个冒号」——所以这里不能按「恰好一个冒号」断言。
+            guard let colonIndex = line.lastIndex(of: ":") else {
+                XCTFail("每行必须有一个冒号：\(line)")
+                continue
+            }
+            let body = String(line[line.index(after: colonIndex)...])
             if !body.isEmpty {
                 for triple in body.split(separator: "|") {
                     let fields = triple.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -136,7 +145,7 @@ final class GoldenVectorsTests: XCTestCase {
     /// 契约 §4 给出的示例行必须逐字节一致。
     func testRunnerOutputReproducesTheContractExamples() throws {
         let vectors = try loadVectors()
-        let result = GoldenRunner.run(vectors)
+        let result = GoldenRunner.run(vectors: vectors)
         let lines = result.output.split(separator: "\n").map(String.init)
         XCTAssertEqual(lines[0], "v001_consent_gate/consent granted -> init appsflyer: 1,0,8")
         XCTAssertEqual(lines[1], "v001_consent_gate/consent denied -> skip with reason consent_denied: 2,0,1")
@@ -145,7 +154,7 @@ final class GoldenVectorsTests: XCTestCase {
     /// 无动作的行：冒号后为空，**行尾不留空格**。
     func testEmptyActionLineHasNoTrailingSpace() throws {
         let vectors = try loadVectors()
-        let result = GoldenRunner.run(vectors)
+        let result = GoldenRunner.run(vectors: vectors)
         let emptyLines = result.output
             .split(separator: "\n")
             .map(String.init)
@@ -171,10 +180,10 @@ final class GoldenVectorsTests: XCTestCase {
     /// > 这只影响注释，不影响行为：两端都用「原样使用」的口径。
     func testLatchEventFlagConflictsWithExactlyTwoFrozenCases() throws {
         let vectors = try loadVectors()
-        let defaultRun = GoldenRunner.run(vectors)
+        let defaultRun = GoldenRunner.run(vectors: vectors)
         XCTAssertEqual(defaultRun.mismatchCount, 0, "默认口径必须与冻结向量完全一致")
 
-        let latched = GoldenRunner.run(vectors, latchEvent: true)
+        let latched = GoldenRunner.run(vectors: vectors, latchEvent: true)
         XCTAssertEqual(
             latched.mismatchCount, 2,
             "置位口径必须恰好与 2 条冻结用例冲突（它们故意表达「trigger 还没到」）"

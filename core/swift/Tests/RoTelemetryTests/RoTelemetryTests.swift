@@ -177,21 +177,32 @@ final class RoTelemetryTests: XCTestCase {
     // MARK: - seq 连续性
 
     /// `seq` 在会话内 **严格连续**，从 0 开始，不跳号（spec §4.2）。
+    ///
+    /// > ⚠️ **必须注入会话上下文**：规范 §3.2.1 规定 `ro.session.start` 是本会话的
+    /// > **第一条**事件（`seq` 最小），遥测子系统会在第一条其它事件产生前**自动补发**它。
+    /// > 没有会话上下文时它**产不出来**（`platform` / `app_version` 是必填），
+    /// > 那就只有 5 条 —— 断言 6 条的前提是「声明存在」。
     func testSeqIsStrictlyConsecutive() throws {
         let store = InMemoryRoTelemetryStore()
-        let telemetry = makeTelemetry(store: store)
+        let telemetry = makeTelemetry(
+            store: store,
+            hostSessionContext: RoHostSessionContext(platform: "ios", appVersion: "1.0.0")
+        )
 
         for index in 0..<5 {
             telemetry.emitSdkInitBegin(sdkId: UInt32(index), trigger: 1, priority: 10, requiresConsent: false)
         }
+        // 再显式调一次：**幂等**——本会话只会有一条会话声明（§3.2.1）。
         telemetry.emitSessionStart()
 
         let records = try store.all()
-        XCTAssertEqual(records.count, 6)
+        XCTAssertEqual(records.count, 6, "5 条 init + 1 条会话声明")
         for (index, record) in records.enumerated() {
             XCTAssertEqual(record.seq, UInt32(index), "seq 必须严格连续")
             XCTAssertEqual(record.sessionId, "session-1")
         }
+        // 会话声明必须是**第一条**（seq 最小）。
+        XCTAssertEqual(records.first?.eventType, RoTelemetryEventType.sessionStart.rawValue)
     }
 
     // MARK: - 幂等键
@@ -421,8 +432,11 @@ final class RoTelemetryTests: XCTestCase {
 
     /// `ro.sdk.init.*` 三族事件 **自带** 会话上下文（spec §2.4）。
     ///
-    /// 原因：`ro.session.start` 是 P2（会话末才发）且**在生产代码里没有调用点**——
+    /// 原因：`ro.session.start` 此前是 P2（会话末才发）且**在生产代码里没有调用点**——
     /// 此前这 4 个字段**一条都到不了服务端**。
+    ///
+    /// > v1.8 起会话声明由遥测子系统 **自动补发**（规范 §3.2.1），
+    /// > 所以这里的第一条 init 事件之前会多出一条 `ro.session.start`。
     func testSessionContextRidesOnInitEvents() throws {
         let store = InMemoryRoTelemetryStore()
         let telemetry = makeTelemetry(
@@ -440,7 +454,8 @@ final class RoTelemetryTests: XCTestCase {
         telemetry.emitSdkInitSkipped(sdkId: 1, reason: 1, consentState: "denied")
 
         let records = try store.all()
-        XCTAssertEqual(records.count, 3)
+        // 3 条 init 事件 + 1 条**自动补发**的会话声明（规范 §3.2.1）。
+        XCTAssertEqual(records.count, 4)
         for record in records {
             XCTAssertEqual(
                 record.fields[RoTelemetryField.platform.rawValue], .string("ios"),
@@ -511,7 +526,8 @@ final class RoTelemetryTests: XCTestCase {
         XCTAssertEqual(RoTelemetryEventType.sdkInitBegin.tier, .p1)
         XCTAssertEqual(RoTelemetryEventType.sdkInitEnd.tier, .p1)
         XCTAssertEqual(RoTelemetryEventType.sdkInitSkipped.tier, .p1)
-        XCTAssertEqual(RoTelemetryEventType.sessionStart.tier, .p2)
+        // v1.8：会话声明从 P2 升到 P1（服务端按 session_id 归并时取**先到的那份**）。
+        XCTAssertEqual(RoTelemetryEventType.sessionStart.tier, .p1)
         XCTAssertEqual(RoTelemetryEventType.sessionEnd.tier, .p2)
         XCTAssertEqual(RoTelemetryEventType.consentState.tier, .p2)
         XCTAssertEqual(RoTelemetryEventType.budgetExceeded.tier, .p2)

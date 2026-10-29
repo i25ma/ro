@@ -76,7 +76,12 @@ ro_pass "native 崩溃库静态对账通过"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-CORE_SOURCES="$SRC_DIR/ro_crash_scene.c $SRC_DIR/ro_crash_io.c"
+# ⚠️ **必须是数组，不能是空格拼起来的字符串**：
+# `"$CORE_SOURCES"`（字符串）会把两个源文件当成**一个**参数传出去，
+# MSYS 的路径转换只转换**第一个**路径 → 编译器收到
+# "D:/.../ro_crash_scene.c /d/.../ro_crash_io.c" 这样**一个**文件名 → 「no such file」。
+# 每个源文件必须是**各自一个**参数（"${CORE_SOURCES[@]}"）。
+CORE_SOURCES=("$SRC_DIR/ro_crash_scene.c" "$SRC_DIR/ro_crash_io.c")
 CORE_TEST="$TEST_DIR/ro_crash_scene_test.c"
 
 run_core_test() {
@@ -117,7 +122,7 @@ if [ -n "$CC_BIN" ]; then
   # -fno-omit-frame-pointer：帧指针回溯要用（虽然核心层不依赖它）
   if "$CC_BIN" -std=c99 -Wall -Wextra -Werror -fno-omit-frame-pointer \
       -I "$INCLUDE_DIR" \
-      "$CORE_SOURCES" "$CORE_TEST" \
+      "${CORE_SOURCES[@]}" "$CORE_TEST" \
       -o "$WORK/ro_crash_scene_test"; then
     if run_core_test "$WORK/ro_crash_scene_test"; then
       ro_pass "纯 C 核心单测通过（$CC_BIN）"
@@ -165,29 +170,57 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-# ③ POSIX 信号处理器：编译 + 跑集成测试（仅 POSIX）
+# ③ POSIX 信号处理器：编译 + 跑集成测试（仅在 **真的** 能编 POSIX 代码时）
 # -----------------------------------------------------------------------------
-if [ -n "$CC_BIN" ] && [ "$(uname -s 2>/dev/null || echo unknown)" != "MINGW" ] && \
-   [ "$(uname -s 2>/dev/null || echo unknown)" != "MSYS" ] && \
-   [ "$(uname -s 2>/dev/null || echo unknown)" != "Windows_NT" ]; then
+#
+# ⚠️ **为什么不再用 `uname -s` 精确判断平台**：
+#   原来的守卫是 `uname -s != "MINGW" && != "MSYS" && != "Windows_NT"`。
+#   但 Git Bash 的 `uname -s` 报的是 **`MINGW64_NT-10.0-26100`**，
+#   MSYS2 报 `MSYS_NT-...` —— **都不等于** `MINGW` / `MSYS`，
+#   于是 Windows 上 **误入 POSIX 分支**：拿 Windows 版 clang 去编 POSIX 代码
+#   → `fatal error: 'unistd.h' file not found` → **门禁红**。
+#
+#   操作系统名只是 **间接证据**；「这个编译器能不能编 POSIX 代码」才是 **直接证据**。
+#   所以改成 **按编译失败的原因分类**：
+#     · 缺 **POSIX 系统头文件** → **环境限制** → SKIP + 点名缺哪个头；
+#     · 其它编译错误           → **真缺陷**   → FAIL（并把编译器输出打出来）。
+HOST_OS="$(uname -s 2>/dev/null || echo unknown)"
+case "$HOST_OS" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT* | windows*) HOST_IS_POSIX=0 ;;
+  *) HOST_IS_POSIX=1 ;;
+esac
+
+# POSIX 那一层要用的 **平台专有** 系统头文件（Linux / Android 有；Windows 没有）。
+POSIX_ONLY_HEADERS='ucontext\.h|unistd\.h|signal\.h|sys/syscall\.h|sys/wait\.h|sys/types\.h|elf\.h|link\.h'
+MISSING_HINT='No such file or directory|file not found|Cannot open include file|Could not find'
+
+if [ -n "$CC_BIN" ] && [ "$HOST_IS_POSIX" -eq 1 ]; then
   printf '\n--- POSIX 信号处理器：编译并跑集成测试 ---\n'
   if "$CC_BIN" -std=c99 -Wall -Wextra -Werror -fno-omit-frame-pointer \
       -I "$INCLUDE_DIR" \
-      "$CORE_SOURCES" "$SRC_DIR/ro_crash_signal.c" "$SRC_DIR/ro_crash_modules.c" \
+      "${CORE_SOURCES[@]}" "$SRC_DIR/ro_crash_signal.c" "$SRC_DIR/ro_crash_modules.c" \
       "$TEST_DIR/ro_crash_signal_test.c" \
-      -o "$WORK/ro_crash_signal_test"; then
+      -o "$WORK/ro_crash_signal_test" >"$WORK/signal_build.log" 2>&1; then
     if "$WORK/ro_crash_signal_test"; then
       ro_pass "POSIX 信号处理器集成测试通过"
     else
       ro_fail "POSIX 信号处理器集成测试未通过"
       exit 1
     fi
+  elif grep -qiE "($POSIX_ONLY_HEADERS).*($MISSING_HINT)|($MISSING_HINT).*($POSIX_ONLY_HEADERS)" "$WORK/signal_build.log"; then
+    # **环境限制**，不是代码缺陷：这台机器的编译器 **没有 POSIX 系统头文件**。
+    # 点名缺哪一个头 —— 让人一眼看出是「缺头」还是「代码写错」。
+    MISSING_HEADER="$(grep -oiE "$POSIX_ONLY_HEADERS" "$WORK/signal_build.log" | head -1)"
+    ro_skip "POSIX 信号处理器集成测试：本机的 C 编译器 **缺 POSIX 系统头文件**（${MISSING_HEADER}）→ 这一层无法在本机验证"
+    ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
   else
     ro_fail "POSIX 信号处理器编译失败"
+    cat "$WORK/signal_build.log"
     exit 1
   fi
 elif [ -n "$CC_BIN" ]; then
-  ro_skip "POSIX 信号处理器集成测试：本机不是 POSIX 平台（由 CI 的 ubuntu runner 用 gcc 闭合）"
+  ro_skip "POSIX 信号处理器集成测试：本机不是 POSIX 平台（${HOST_OS}）→ 这一层由 CI 的 native-crash job（ubuntu + gcc）闭合"
+  ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
 else
   ro_skip "POSIX 信号处理器集成测试：本机没有 POSIX C 编译器"
   ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
@@ -219,12 +252,19 @@ if [ -n "$JAVA_HOME_DIR" ] && [ -f "$JAVA_HOME_DIR/include/jni.h" ]; then
   done
 
   if [ -n "$CC_BIN" ] && [ -n "$JNI_MD_INCLUDE" ]; then
-    if "$CC_BIN" -std=c99 -Wall -Wextra -Werror -c \
+    # ⚠️ **必须是 `-std=c++17`，不能是 `-std=c99`**：
+    #   `ro_crash_jni.cpp` 是 **C++** 源文件，编译器按扩展名选 C++ 前端，
+    #   而 `-std=c99` 对 C++ **非法** → `invalid argument '-std=c99' not allowed with 'C++'`。
+    #   （与下面 MSVC 分支的 `-std:c++17` 保持一致。）
+    # ⚠️ 编译输出 **必须留下来**：这一段此前把 stderr 丢进 `/dev/null`，
+    #   失败时只剩一句「JNI 桥编译失败」，看不到真正的原因。
+    if "$CC_BIN" -std=c++17 -Wall -Wextra -Werror -c \
         -I "$INCLUDE_DIR" -I "$JAVA_HOME_DIR/include" -I "$JNI_MD_INCLUDE" \
-        "$SRC_DIR/ro_crash_jni.cpp" -o "$WORK/ro_crash_jni.o" 2>/dev/null; then
+        "$SRC_DIR/ro_crash_jni.cpp" -o "$WORK/ro_crash_jni.o" >"$WORK/jni_build.log" 2>&1; then
       ro_pass "JNI 桥编译通过"
     else
       ro_fail "JNI 桥编译失败"
+      cat "$WORK/jni_build.log"
       exit 1
     fi
   elif [ -n "$MSVC_VCVARS" ]; then

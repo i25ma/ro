@@ -341,7 +341,7 @@ final class GovernTests: XCTestCase {
         let client = RemotePolicyClient(
             fetcher: {
                 RemotePolicyCodec.encode(
-                    RemotePolicy(planId: "other-plan", staticHash: localStaticHash, overrides: [])
+                    RemotePolicy(planId: "other-plan", staticHash: self.localStaticHash, overrides: [])
                 )
             },
             cache: InMemoryRemotePolicyCache(),
@@ -361,7 +361,7 @@ final class GovernTests: XCTestCase {
         let client = RemotePolicyClient(
             fetcher: {
                 RemotePolicyCodec.encode(
-                    RemotePolicy(planId: localPlanId, staticHash: "deadbeef", overrides: [])
+                    RemotePolicy(planId: self.localPlanId, staticHash: "deadbeef", overrides: [])
                 )
             },
             cache: InMemoryRemotePolicyCache(),
@@ -384,8 +384,8 @@ final class GovernTests: XCTestCase {
             fetcher: {
                 RemotePolicyCodec.encode(
                     RemotePolicy(
-                        planId: localPlanId,
-                        staticHash: localStaticHash,
+                        planId: self.localPlanId,
+                        staticHash: self.localStaticHash,
                         overrides: [],
                         killSwitch: true
                     )
@@ -429,7 +429,7 @@ final class GovernTests: XCTestCase {
     func testDynamicOverrideChangesTriggerAndPriority() {
         let plan = RoPlan(
             entries: [
-                RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue, priority: 10),
+                RoSdkEntry(sdkId: 0, priority: 10, trigger: RoTrigger.firstFrame.rawValue),
             ]
         )
         let overlaid = RemotePlanOverlay.apply(

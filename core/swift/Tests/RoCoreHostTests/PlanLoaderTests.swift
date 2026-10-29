@@ -156,7 +156,7 @@ final class PlanLoaderTests: XCTestCase {
 
     func testDynamicSegmentOverridesAllowedFields() throws {
         let data = makePlanBin(
-            entries: [EntrySpec(sdkId: 0, trigger: 1, priority: 100)],
+            entries: [EntrySpec(sdkId: 0, priority: 100, trigger: 1)],
             dynamicOverrides: [
                 (sdkId: 0, fieldMask: 0b0001, trigger: 2, priority: 0, enabled: 0, conditionTimeoutMs: 0),
                 (sdkId: 0, fieldMask: 0b0010, trigger: 0, priority: 55, enabled: 0, conditionTimeoutMs: 0),

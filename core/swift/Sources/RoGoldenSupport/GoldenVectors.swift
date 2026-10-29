@@ -105,7 +105,9 @@ public enum GoldenVectors {
         RoSdkEntry(
             sdkId: UInt32(truncatingIfNeeded: element["sdk_id"]?.uintValue ?? 0),
             priority: UInt32(truncatingIfNeeded: element["priority"]?.uintValue ?? 0),
-            trigger: UInt32(truncatingIfNeeded: element["trigger"]?.uintValue ?? RoTrigger.firstFrame.rawValue),
+            // ⚠️ 两边类型必须一致：`uintValue` 是 UInt64，而 `RoTrigger.*.rawValue` 是 UInt32 ——
+            // `??` 的两个分支类型不一致会直接编译失败（`conflicting arguments to generic parameter 'T'`）。
+            trigger: UInt32(truncatingIfNeeded: element["trigger"]?.uintValue ?? UInt64(RoTrigger.firstFrame.rawValue)),
             requiresConsent: UInt32(truncatingIfNeeded: element["requires_consent"]?.uintValue ?? 0),
             requiresLogin: UInt32(truncatingIfNeeded: element["requires_login"]?.uintValue ?? 0),
             onMainThread: UInt32(truncatingIfNeeded: element["on_main_thread"]?.uintValue ?? 0),
