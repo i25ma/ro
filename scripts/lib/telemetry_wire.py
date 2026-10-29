@@ -1591,6 +1591,223 @@ def _extract_swift_supports_variant_id(path):
     return text[brace:end + 1] if end > 0 else text[brace:]
 
 
+# ---------------------------------------------------------------------------
+# 第四轮：线格式（wire format）—— **形状**对账
+#
+# 前三轮（wire / catalog / carriers）对账的都是**字段名集合**。
+# 但跨端协议至少有三个维度：**键集合** / **嵌套层级** / **请求体外层形态**。
+# 前三轮一个都没查「键在哪一层」——
+# 于是两端各自产出的嵌套形态（Android 的 `payload`、iOS 的 `fields`）
+# 与服务端要的**平铺**形态对不上，门禁全绿而服务端一条都收不了。
+#
+# 这一轮查的就是**形状**：
+#   * 顶层键集合（两端 + 与「可接受键集合」）；
+#   * 顶层**不得**出现嵌套信封键；
+#   * 公共必填字段必须在**顶层**（不在嵌套里）；
+#   * `spec_version` 必须在顶层，且端上常量 == 规范版本号；
+#   * `severity` **不得**上线（它是 §2 的目录元数据，不在 33 字段闭集里）。
+#
+# ⚠️ 这一轮是**静态**的：它抓的是「结构性回归」（便宜、全时段有效）。
+#    「跨端字节级一致」由 `golden/telemetry/wire_format_vectors.txt` 的
+#    三端端到端断言负责（Kotlin / Swift / 服务端读同一份向量）。
+# ---------------------------------------------------------------------------
+
+WIREFORMAT_COMMON_FIELDS = ("session_id", "seq", "t_mono", "t_wall")
+"""每个事件都必须带的公共字段（规范 §2 必填列的前 4 项）。"""
+
+WIREFORMAT_NESTED_KEYS = ("payload", "fields", "data", "body")
+"""**不得**出现在顶层的嵌套信封键 —— 它们会把字段藏进服务端读不到的地方。"""
+
+WIREFORMAT_TRANSPORT_FIELDS = ("event_id", "spec_version", "event_type")
+"""传输层字段（与 `spec_version` 一起构成「非 33 字段」的那部分键）。"""
+
+KOTLIN_WIRE_PUT_RE = re.compile(r'put\(\s*"([a-z0-9_]+)"\s*,')
+KOTLIN_WIRE_LITERAL_RE = re.compile(r'"\\"([a-z0-9_]+)\\":')
+SWIFT_WIRE_SUBSCRIPT_RE = re.compile(r'\bevent\[\s*"([a-z0-9_]+)"\s*\]\s*=')
+SWIFT_WIRE_DYNAMIC_RE = re.compile(r'\bevent\[\s*key\s*\]\s*=')
+KOTLIN_SPEC_VERSION_RE = re.compile(r'TELEMETRY_SPEC_VERSION\s*=\s*"([^"]+)"')
+SWIFT_SPEC_VERSION_RE = re.compile(r'static\s+let\s+version\s*=\s*"([^"]+)"')
+SEVERITY_LITERAL_RE = re.compile(r'\\?"severity\\?"')
+
+
+def _read_text(path):
+    with io.open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _kotlin_spec_version(path):
+    """Kotlin 端 `TELEMETRY_SPEC_VERSION` 常量的值。"""
+    match = KOTLIN_SPEC_VERSION_RE.search(_read_text(path))
+    return match.group(1) if match else None
+
+
+def _swift_spec_version(path):
+    """Swift 端 `RoTelemetrySpec.version` 常量的值。"""
+    match = SWIFT_SPEC_VERSION_RE.search(_read_text(path))
+    return match.group(1) if match else None
+
+
+def _kotlin_top_level_keys(path):
+    """Kotlin 事件编码写出的**顶层**键集合。
+
+    - `put("x", …)` —— 平铺追加的负载字段（`appendFields` 里）；
+    - `"\\"x\\":"` —— 字面量键（`toJson` 里直接写死的传输层字段）。
+
+    ⚠️ `put(` 与字面量键在 Kotlin 侧**只出现在编码路径上**，
+    所以全文扫描等价于「只看编码函数」。
+    """
+    text = _read_text(path)
+    keys = set(KOTLIN_WIRE_PUT_RE.findall(text))
+    keys |= set(KOTLIN_WIRE_LITERAL_RE.findall(text))
+    return keys
+
+
+def _swift_top_level_keys(paths, payload_fields):
+    """Swift 事件编码写出的**顶层**键集合。
+
+    - `event["x"] = …` —— 写死的键；
+    - `event[key] = …` —— **动态**下标 = 把 payload 的字段**平铺**到顶层
+      （此时顶层包含 payload 的全部字段）。
+
+    ⚠️ **扫多个文件取并集**：编码可能住在 `RoWireFormat`（纯函数）里，
+    也可能住在 `TelemetryTransport`（传输层）里 —— 只扫其中一个，
+    另一个挪了位置门禁就会**一直红着**（而基线红着的时候，
+    变异验证会把「一直红」误判成「抓中了」）。
+    """
+    keys = set()
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        text = _read_text(path)
+        keys |= set(SWIFT_WIRE_SUBSCRIPT_RE.findall(text))
+        if SWIFT_WIRE_DYNAMIC_RE.search(text):
+            keys |= set(payload_fields)
+    return keys
+
+
+def cmd_wireformat(args) -> int:
+    root = args.root
+    spec_path = os.path.join(root, "spec", "telemetry-spec.md")
+    kotlin_path = os.path.join(
+        root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core", "telemetry",
+        "TelemetryEvent.kt",
+    )
+    kotlin_spec_path = os.path.join(
+        root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core", "telemetry",
+        "TelemetrySpec.kt",
+    )
+    swift_path = os.path.join(
+        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTransport.swift"
+    )
+    swift_wire_path = os.path.join(
+        root, "core", "swift", "Sources", "RoTelemetry", "RoWireFormat.swift"
+    )
+    swift_types_path = os.path.join(
+        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTypes.swift"
+    )
+    swift_spec_path = os.path.join(
+        root, "core", "swift", "Sources", "RoTelemetry", "RoTelemetrySpec.swift"
+    )
+
+    for path in (
+        spec_path, kotlin_path, kotlin_spec_path, swift_path, swift_types_path, swift_spec_path
+    ):
+        if not os.path.isfile(path):
+            raise OSError("找不到文件：%s" % path)
+
+    spec_text = _read_text(spec_path)
+    problems = []
+
+    # ── W-1：规范 §6.5 的线格式条款必须齐全 ───────────────────────────────
+    import wire_format
+
+    problems += wire_format.check_spec_anchors(spec_text)
+
+    # ── W-2：规范版本号 == Kotlin 常量 == Swift 常量（三处必须一致）────────
+    version = wire_format.spec_version(spec_text)
+    kotlin_version = _kotlin_spec_version(kotlin_spec_path)
+    swift_version = _swift_spec_version(swift_spec_path)
+    if kotlin_version != version:
+        problems.append(
+            "W-2 Kotlin 的 TELEMETRY_SPEC_VERSION=%s 与规范版本号 %s 不一致"
+            % (kotlin_version, version)
+        )
+    if swift_version != version:
+        problems.append(
+            "W-2 Swift 的 RoTelemetrySpec.version=%s 与规范版本号 %s 不一致"
+            % (swift_version, version)
+        )
+
+    # ── 顶层键集合 ────────────────────────────────────────────────────────
+    spec_fields = parse_spec(spec_path)
+    accepted = set(spec_fields) | set(WIREFORMAT_TRANSPORT_FIELDS)
+    # ⚠️ `parse_swift_field_raw_values` 返回的是 {case 名: 线格式名} 的**映射** ——
+    #    这里要的是**线格式名**（`app_version`），不是 case 名（`appVersion`）。
+    payload_fields = set(parse_swift_field_raw_values(swift_types_path).values())
+    kotlin_keys = _kotlin_top_level_keys(kotlin_path)
+    swift_keys = _swift_top_level_keys([swift_path, swift_wire_path], payload_fields)
+
+    # ── W-3 / W-4：顶层键必须在「可接受键集合」里 ──────────────────────────
+    for label, keys in (("Kotlin", kotlin_keys), ("Swift", swift_keys)):
+        for key in sorted(keys - accepted):
+            problems.append(
+                "W-%s %s 的顶层键不在可接受集合里（33 规范字段 + 3 传输层字段）：%s"
+                % ("3" if label == "Kotlin" else "4", label, key)
+            )
+
+    # ── W-5：两端的顶层键集合必须**完全相同** ──────────────────────────────
+    if kotlin_keys != swift_keys:
+        only_kotlin = sorted(kotlin_keys - swift_keys)
+        only_swift = sorted(swift_keys - kotlin_keys)
+        if only_kotlin:
+            problems.append("W-5 只有 Kotlin 写出的顶层键：%s" % ", ".join(only_kotlin))
+        if only_swift:
+            problems.append("W-5 只有 Swift 写出的顶层键：%s" % ", ".join(only_swift))
+
+    # ── W-6：公共必填字段必须在**顶层**（不在嵌套里）───────────────────────
+    for label, keys in (("Kotlin", kotlin_keys), ("Swift", swift_keys)):
+        missing = [f for f in WIREFORMAT_COMMON_FIELDS if f not in keys]
+        if missing:
+            problems.append(
+                "W-6 %s 的顶层缺少公共必填字段：%s" % (label, ", ".join(missing))
+            )
+
+    # ── W-7：三个传输层字段必须在顶层 ──────────────────────────────────────
+    for label, keys in (("Kotlin", kotlin_keys), ("Swift", swift_keys)):
+        missing = [f for f in WIREFORMAT_TRANSPORT_FIELDS if f not in keys]
+        if missing:
+            problems.append("W-7 %s 的顶层缺少传输层字段：%s" % (label, ", ".join(missing)))
+
+    # ── W-8：顶层**不得**出现嵌套信封键 ───────────────────────────────────
+    for label, keys in (("Kotlin", kotlin_keys), ("Swift", swift_keys)):
+        found = sorted(keys & set(WIREFORMAT_NESTED_KEYS))
+        if found:
+            problems.append(
+                "W-8 %s 的顶层出现了嵌套信封键（服务端读不到里面的字段）：%s"
+                % (label, ", ".join(found))
+            )
+
+    # ── W-9：`severity` 不得上线（它是 §2 的目录元数据，不在 33 字段闭集里）──
+    for label, path in (("Kotlin", kotlin_path), ("Swift", swift_path)):
+        if SEVERITY_LITERAL_RE.search(_read_text(path)):
+            problems.append(
+                "W-9 %s 的编码里出现了 severity —— 它不在 33 字段闭集里，服务端会丢弃并点名"
+                % label
+            )
+
+    if problems:
+        for problem in problems:
+            print("[FAIL] %s" % problem)
+        print("[FAIL] 线格式对账失败：%d 个问题" % len(problems))
+        return 1
+
+    print(
+        "wireformat: 通过（顶层键 %d 个 · 可接受键集合 %d 个 · spec_version=%s · 两端一致）"
+        % (len(kotlin_keys), len(accepted), version)
+    )
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="遥测线格式三方对账")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1603,6 +1820,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("carriers")
     p.add_argument("--root", required=True, help="ro 仓库根目录")
     p.set_defaults(func=cmd_carriers)
+    p = sub.add_parser("wireformat")
+    p.add_argument("--root", required=True, help="ro 仓库根目录")
+    p.set_defaults(func=cmd_wireformat)
     args = parser.parse_args(argv)
     try:
         return args.func(args)

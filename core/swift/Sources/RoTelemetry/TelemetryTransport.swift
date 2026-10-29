@@ -122,25 +122,12 @@ public final class URLSessionTelemetryTransport: RoTelemetryTransport {
         request.timeoutInterval = timeoutSeconds
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
 
-        // 信封里带上 event_id（协议层幂等键，**不进 payload**）。
+        // 线格式（`spec/telemetry-spec.md` §6.5）：每条事件是 **一个平铺的 JSON 对象** ——
+        // **顶层就是字段本体**，没有 `fields` / `payload` 之类的嵌套信封。
+        //
+        // 编码本身在 `RoWireFormat`（纯函数，可逐键断言）；这里只负责把它发出去。
         let body: [String: Any] = [
-            "events": batch.map { envelope -> [String: Any] in
-                var fields: [String: Any] = [:]
-                for (key, value) in envelope.record.fields {
-                    switch value {
-                    case .string(let s): fields[key] = s
-                    case .uint(let u): fields[key] = u
-                    case .bool(let b): fields[key] = b
-                    }
-                }
-                return [
-                    "event_id": envelope.eventId,
-                    "session_id": envelope.record.sessionId,
-                    "seq": envelope.record.seq,
-                    "event_type": envelope.record.eventType,
-                    "fields": fields,
-                ]
-            }
+            "events": RoWireFormat.requestBody(batch)
         ]
 
         guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {

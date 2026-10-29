@@ -14,6 +14,7 @@ fun registerAllSuites(r: TestRegistry) {
     hostSuite(r)
     telemetrySuite(r)
     eventIdVectorSuite(r) // 遥测规范 §5.1 · event_id 冻结向量
+    wireFormatVectorSuite(r) // 遥测规范 §6.5 · 线格式冻结向量
     crashDigestVectorSuite(r) // 遥测规范 §3.1 · stack_digest 摘要冻结向量
     // 主计划 M1 / M3 / M4 / M5 的端上组件：
     triggerSuite(r)   // T1.7 触发源

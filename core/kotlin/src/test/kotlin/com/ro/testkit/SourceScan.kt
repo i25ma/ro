@@ -81,6 +81,22 @@ object SourceScan {
             )
     }
 
+    /** `golden/telemetry/wire_format_vectors.txt` 的位置（遥测规范 §6.5 的线格式冻结向量）。 */
+    fun wireFormatVectorsFile(): File {
+        val moduleRoot = moduleRoot()
+        val candidates = listOf(
+            File(moduleRoot, "../../golden/telemetry/wire_format_vectors.txt"),
+            File(moduleRoot, "../golden/telemetry/wire_format_vectors.txt"),
+            File(moduleRoot, "golden/telemetry/wire_format_vectors.txt"),
+            File("golden/telemetry/wire_format_vectors.txt"),
+            File("../golden/telemetry/wire_format_vectors.txt"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: throw TestFailure(
+                "找不到 golden/telemetry/wire_format_vectors.txt，试过：" + candidates.joinToString { it.path },
+            )
+    }
+
     /** `golden/crash/digest_vectors.txt` 的位置（遥测规范 §3.1 的摘要冻结向量）。 */
     fun crashDigestVectorsFile(): File {
         val moduleRoot = moduleRoot()

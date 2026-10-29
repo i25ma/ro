@@ -4,10 +4,19 @@ import com.ro.json.MiniJson
 import java.io.File
 
 /**
- * 遥测事件的 **编解码**（信封 + 负载）。
+ * 遥测事件的 **编解码**（线格式，见 `telemetry-spec.md` §6.5）。
  *
- * 信封：`{"event_type":..., "event_id":..., "severity":..., "payload":{...}}`
- * 负载：`telemetry-spec.md §3` 的 **33 字段闭集**。
+ * 一条事件 = **一个平铺的 JSON 对象**：顶层就是字段本体，
+ * **没有 `payload` / `fields` 之类的嵌套信封**。
+ *
+ * 顶层键 = 传输层字段（`event_id` / `spec_version` / `event_type`）
+ * \+ 该事件实际携带的规范字段（`telemetry-spec.md §3` 的 **33 字段闭集**）。
+ *
+ * ⚠️ `severity` **不上线**（§6.5.2）：它是 §2 事件目录的元数据，
+ * 不在 33 字段闭集里，服务端也不接受。
+ *
+ * ⚠️ **落盘的字节 = 上报的字节** —— outbox 存的就是线格式本身，
+ * 补报时不需要再转一次（也就没有「转一次就漂移一次」的机会）。
  */
 object TelemetryCodec {
 
@@ -15,7 +24,7 @@ object TelemetryCodec {
     fun encode(event: TelemetryEvent): String = event.toJson()
 
     /**
-     * 解码一行 JSON。
+     * 解码一行 JSON（**线格式**）。
      *
      * @return 解不出来时返回 `null`（**不抛异常**——落盘数据可能来自旧版本）。
      */
@@ -25,8 +34,8 @@ object TelemetryCodec {
             val type = TelemetryEventType.entries.firstOrNull { it.eventType == root["event_type"] }
                 ?: return null
             val eventId = root["event_id"] as? String ?: return null
-            @Suppress("UNCHECKED_CAST")
-            val payloadMap = (root["payload"] as? Map<String, Any?>) ?: return null
+            // ⚠️ 线格式是**平铺**的（§6.5）：顶层就是字段本体，**没有 `payload` 嵌套层**。
+            val payloadMap = root
             val payload = TelemetryPayload(
                 sessionId = payloadMap.str("session_id"),
                 seq = payloadMap.long("seq"),

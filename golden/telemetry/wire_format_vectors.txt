@@ -1,0 +1,37 @@
+# RO Telemetry · 线格式冻结向量
+#
+# 规范：spec/telemetry-spec.md §6.5（线格式）与 §3（33 字段闭集）
+# 参考实现：scripts/lib/wire_format.py（规范的可执行形态）
+# 断言方：Kotlin 端 TelemetryClient / Swift 端 RoTelemetry / 服务端 Collector
+#
+# 格式：每行一个 JSON 对象（JSONL）
+#   id       = 用例编号
+#   input    = 端上用来构造事件的输入（不含 event_id / spec_version ——
+#              前者由端上按 §5.1 算法算出，后者由端上按规范版本号填）
+#   expected = 端上编码后**必须逐键相同**的线格式事件（顶层平铺）
+#
+# ⚠️ 比对方式是**逐键**（键集合 + 每个键的值），不是逐字节：
+#   两端的键顺序不同（Kotlin 按固定写入序，Swift 按字母序），
+#   线格式约束的是**形状**（哪些键、值是什么），不是顺序。
+#
+# ⚠️ 本文件是**测试夹具**：expected 的键顺序无关，但**键集合与值**不可改。
+#   改了它，三端断言同时变红 —— 这正是它存在的意义。
+#
+# ⚠️ 冻结向量**不得**为了让某个实现「通过」而手改 expected。
+#   真正要改的是**规范**；改完规范之后：
+#
+#     python scripts/lib/wire_format.py generate --root . --force
+#     python scripts/lib/wire_format.py verify   --root .
+#
+# spec_version = 1.7
+
+{"expected": {"app_version": "1.2.3", "cold_start": true, "device_class": "phone", "event_id": "a51a0ef3b9e8feb75f09352d63f8885d", "event_type": "ro.session.start", "platform": "android", "seq": 0, "session_id": "s-1", "spec_version": "1.7", "t_mono": 1000, "t_wall": 1760000000000, "variant_id": "exp_a"}, "id": "w01", "input": {"event_type": "ro.session.start", "payload": {"app_version": "1.2.3", "cold_start": true, "device_class": "phone", "platform": "android", "seq": 0, "session_id": "s-1", "t_mono": 1000, "t_wall": 1760000000000, "variant_id": "exp_a"}}}
+{"expected": {"app_version": "1.2.3", "event_id": "21785e90d567f01aab3bf2f9e6197716", "event_type": "ro.session.start", "platform": "ios", "seq": 1, "session_id": "s-1", "spec_version": "1.7", "t_mono": 2000, "t_wall": 1760000001000}, "id": "w02", "input": {"event_type": "ro.session.start", "payload": {"app_version": "1.2.3", "platform": "ios", "seq": 1, "session_id": "s-1", "t_mono": 2000, "t_wall": 1760000001000}}}
+{"expected": {"app_version": "1.2.3", "attempt": 1, "cold_start": false, "device_class": "tablet", "event_id": "b25ec9df23753441c9b3a400e18af779", "event_type": "ro.sdk.init.begin", "host_engine": "unity", "platform": "android", "priority": 100, "requires_consent": true, "sdk_id": 0, "sdk_version": "2.0.0", "seq": 2, "session_id": "s-1", "spec_version": "1.7", "t_mono": 3000, "t_wall": 1760000002000, "trigger": "first_frame", "variant_id": "exp_b"}, "id": "w03", "input": {"event_type": "ro.sdk.init.begin", "payload": {"app_version": "1.2.3", "attempt": 1, "cold_start": false, "device_class": "tablet", "host_engine": "unity", "platform": "android", "priority": 100, "requires_consent": true, "sdk_id": 0, "sdk_version": "2.0.0", "seq": 2, "session_id": "s-1", "t_mono": 3000, "t_wall": 1760000002000, "trigger": "first_frame", "variant_id": "exp_b"}}}
+{"expected": {"app_version": "1.2.3", "cold_start": true, "device_class": "phone", "duration_ms": 120, "event_id": "76237999e279a5420df11acf131516da", "event_type": "ro.sdk.init.end", "host_engine": "native", "platform": "android", "result": "ok", "sdk_id": 0, "sdk_version": "2.0.0", "seq": 3, "session_id": "s-1", "spec_version": "1.7", "t_mono": 4000, "t_wall": 1760000003000}, "id": "w04", "input": {"event_type": "ro.sdk.init.end", "payload": {"app_version": "1.2.3", "cold_start": true, "device_class": "phone", "duration_ms": 120, "host_engine": "native", "platform": "android", "result": "ok", "sdk_id": 0, "sdk_version": "2.0.0", "seq": 3, "session_id": "s-1", "t_mono": 4000, "t_wall": 1760000003000}}}
+{"expected": {"app_version": "1.2.3", "duration_ms": 7, "event_id": "92d82680bf87841009336eab7de85955", "event_type": "ro.sdk.init.end", "host_engine": "native", "platform": "ios", "result": "exception", "result_detail": "System.InvalidOperationException", "sdk_id": 3, "seq": 4, "session_id": "s-1", "spec_version": "1.7", "t_mono": 5000, "t_wall": 1760000004000}, "id": "w05", "input": {"event_type": "ro.sdk.init.end", "payload": {"app_version": "1.2.3", "duration_ms": 7, "host_engine": "native", "platform": "ios", "result": "exception", "result_detail": "System.InvalidOperationException", "sdk_id": 3, "seq": 4, "session_id": "s-1", "t_mono": 5000, "t_wall": 1760000004000}}}
+{"expected": {"app_version": "1.2.3", "consent_state": "denied", "event_id": "3f89fc713b59847b85b60476cdc4c6c6", "event_type": "ro.sdk.init.skipped", "host_engine": "native", "platform": "android", "reason": "consent_denied", "sdk_id": 1, "seq": 5, "session_id": "s-1", "spec_version": "1.7", "t_mono": 6000, "t_wall": 1760000005000}, "id": "w06", "input": {"event_type": "ro.sdk.init.skipped", "payload": {"app_version": "1.2.3", "consent_state": "denied", "host_engine": "native", "platform": "android", "reason": "consent_denied", "sdk_id": 1, "seq": 5, "session_id": "s-1", "t_mono": 6000, "t_wall": 1760000005000}}}
+{"expected": {"consecutive_failures": 3, "event_id": "9ba644a11464afc7bdef28eb78e4e0d1", "event_type": "ro.sdk.circuit.open", "fault_domain": "java", "sdk_id": 2, "seq": 6, "session_id": "s-1", "spec_version": "1.7", "stack_digest": "9ab1", "t_mono": 7000, "t_wall": 1760000006000}, "id": "w07", "input": {"event_type": "ro.sdk.circuit.open", "payload": {"consecutive_failures": 3, "fault_domain": "java", "sdk_id": 2, "seq": 6, "session_id": "s-1", "stack_digest": "9ab1", "t_mono": 7000, "t_wall": 1760000006000}}}
+{"expected": {"event_id": "427354667e685455ec779e2b67dedf46", "event_type": "ro.consent.state", "reason": "user_accepted", "seq": 7, "session_id": "s-1", "source": "cmp", "spec_version": "1.7", "state": "granted", "t_mono": 8000, "t_wall": 1760000007000}, "id": "w08", "input": {"event_type": "ro.consent.state", "payload": {"reason": "user_accepted", "seq": 7, "session_id": "s-1", "source": "cmp", "state": "granted", "t_mono": 8000, "t_wall": 1760000007000}}}
+{"expected": {"actual": 2000, "budget_kind": "init_total", "event_id": "15449b189c442cf73fea8143d0901657", "event_type": "ro.budget.exceeded", "limit": 1500, "seq": 8, "session_id": "s-1", "spec_version": "1.7", "t_mono": 9000, "t_wall": 1760000008000}, "id": "w09", "input": {"event_type": "ro.budget.exceeded", "payload": {"actual": 2000, "budget_kind": "init_total", "limit": 1500, "seq": 8, "session_id": "s-1", "t_mono": 9000, "t_wall": 1760000008000}}}
+{"expected": {"deferred_count": 1, "event_id": "bf9c37f5b12e72f8bdce9e1ccf62a32a", "event_type": "ro.session.end", "partial": true, "sdk_count": 3, "seq": 9, "session_id": "s-1", "spec_version": "1.7", "t_mono": 10000, "t_wall": 1760000009000, "total_init_ms": 800}, "id": "w10", "input": {"event_type": "ro.session.end", "payload": {"deferred_count": 1, "partial": true, "sdk_count": 3, "seq": 9, "session_id": "s-1", "t_mono": 10000, "t_wall": 1760000009000, "total_init_ms": 800}}}

@@ -16,10 +16,10 @@
 # 这类缺陷靠人 review 抓不住：Android 一直是对的，iOS 一直是对的（各自自洽），
 # 只有「把两端的载荷放到一起对着规范看」才会暴露。
 #
-# 服务端那一侧（Go）由私有仓的 `spec_consistency_test.go` 对同一份公开规范校验，
-# 于是形成完整链条：**规范 ↔ Kotlin ↔ 规范 ↔ Go** 与 **规范 ↔ Swift**。
+# 服务端那一侧由私有仓的 `spec_consistency_test.rs` 对同一份公开规范校验，
+# 于是形成完整链条：**规范 ↔ Kotlin ↔ 规范 ↔ 服务端** 与 **规范 ↔ Swift**。
 #
-# 本脚本做 **三轮**对账：
+# 本脚本做 **四轮**对账，外加 **一个端上阶段**：
 #
 #   ① `wire`    —— **字段字典**（§3）的逐字段类型对账；
 #   ② `catalog` —— **事件目录**（§2，8 个封闭事件）、**severity**、
@@ -27,6 +27,8 @@
 #                  以及 reason 的 **数值 ↔ 名称恒等映射**（core-abi §4.3）的对账。
 #   ③ `carriers`—— **逐事件携带者矩阵**（§2 的「必填字段 / 可选字段」两列
 #                  ↔ 两端声明 ↔ 两端 **实际写入点**）的对账。
+#   ④ `wireformat` —— **线格式**（§6.5）：顶层键集合、**嵌套层级**、
+#                  `spec_version` 的两端一致性。
 #
 # ② 存在的理由：事件目录是 **封闭集合**，而服务端只认规范里的 8 个。
 # 端上多一个 `ro.login.state`，服务端会 **整条拒收**，客户端 **看不到错误**，
@@ -41,7 +43,15 @@
 #   * 字段字典 33 个、事件目录 8 个，两份实现 **各自自洽**，
 #     但「事件 × 字段」的 **矩阵**没人对过账。
 #
-# 本脚本只做编排，判定逻辑在 `scripts/lib/telemetry_wire.py`。
+# ④ 存在的理由：前三轮对的都是 **字段名集合**，**从不对账「键在哪一层」**。
+# 而跨端协议至少有三个维度：**键集合** / **嵌套层级** / **请求体外层形态**。
+# 结果两端各自产出的嵌套形态（Android 的 `payload`、iOS 的 `fields`）
+# 与服务端要的 **平铺** 形态对不上 —— **门禁全绿，而服务端一条都收不了**：
+# 嵌套键不在可接受键集合里被丢弃，顶层的 `session_id` / `t_mono` / `t_wall` 又不在，
+# 服务端按必填校验 **整批拒收**。**集合闭合 ≠ 形状闭合。**
+#
+# 本脚本只做编排，判定逻辑在 `scripts/lib/telemetry_wire.py`
+# 与 `scripts/lib/wire_format.py`。
 #
 # 用法
 # ----
@@ -67,8 +77,12 @@ CHECKER="$SCRIPT_DIR/lib/telemetry_wire.py"
 SPEC_FILE="$ROOT/spec/telemetry-spec.md"
 KOTLIN_FILE="$ROOT/core/kotlin/src/main/kotlin/com/ro/core/telemetry/TelemetryEvent.kt"
 KOTLIN_CLIENT_FILE="$ROOT/core/kotlin/src/main/kotlin/com/ro/core/telemetry/TelemetryClient.kt"
+KOTLIN_SPEC_FILE="$ROOT/core/kotlin/src/main/kotlin/com/ro/core/telemetry/TelemetrySpec.kt"
 SWIFT_FILE="$ROOT/core/swift/Sources/RoTelemetry/RoTelemetry.swift"
 SWIFT_TYPES_FILE="$ROOT/core/swift/Sources/RoTelemetry/TelemetryTypes.swift"
+SWIFT_TRANSPORT_FILE="$ROOT/core/swift/Sources/RoTelemetry/TelemetryTransport.swift"
+SWIFT_SPEC_FILE="$ROOT/core/swift/Sources/RoTelemetry/RoTelemetrySpec.swift"
+KOTLIN_DIR="$ROOT/core/kotlin"
 
 if [ ! -f "$CHECKER" ]; then
   ro_fail "对账脚本不存在：$CHECKER"
@@ -77,7 +91,8 @@ fi
 
 # 三方里有任何一方不在（例如该端尚未接入），就跳过而不是误判失败。
 MISSING=""
-for f in "$SPEC_FILE" "$KOTLIN_FILE" "$KOTLIN_CLIENT_FILE" "$SWIFT_FILE" "$SWIFT_TYPES_FILE"; do
+for f in "$SPEC_FILE" "$KOTLIN_FILE" "$KOTLIN_CLIENT_FILE" "$KOTLIN_SPEC_FILE" \
+  "$SWIFT_FILE" "$SWIFT_TYPES_FILE" "$SWIFT_TRANSPORT_FILE" "$SWIFT_SPEC_FILE"; do
   if [ ! -f "$f" ]; then
     MISSING="$MISSING $(ro_rel "$f")"
   fi
@@ -111,6 +126,64 @@ run_round() {
 run_round "wire" "遥测线格式三方对账（字段字典）"
 run_round "catalog" "遥测闭集三方对账（事件目录 / severity / 传输分级 / reason）"
 run_round "carriers" "遥测逐事件携带者对账（规范 §2 ↔ 声明 ↔ 实际写入点）"
+run_round "wireformat" "遥测线格式对账（规范 §6.5 ↔ 两端顶层键 ↔ spec_version）"
+
+# ── 规范 ↔ 线格式冻结向量 ────────────────────────────────────────────────
+#
+# 冻结向量是「规范的可执行形态」：它把 §6.5 的线格式条款变成一份
+# **可被机器核对**的字节级约定。规范改了而向量没改 → 红（向量会被重新生成）；
+# 向量被手改而规范没改 → 红（向量与规范对不上）。
+printf '\n--- 线格式冻结向量（规范 §6.5 ↔ golden/telemetry/wire_format_vectors.txt） ---\n'
+set +e
+"$PY" "$SCRIPT_DIR/lib/wire_format.py" verify --root "$ROOT"
+VECTOR_RC=$?
+set -e
+if [ "$VECTOR_RC" -ne 0 ]; then
+  ro_fail "线格式冻结向量与规范不一致"
+  FAILED=1
+else
+  ro_pass "线格式冻结向量与规范一致"
+fi
+
+# ── 端上阶段：Kotlin 读**同一份**冻结向量 ────────────────────────────────
+#
+# 静态门禁只能查「形状」；「跨端字节级一致」要靠两端读同一份向量。
+# Kotlin 端这一环本机可跑；Swift 端只能由 macOS CI 的 `swift test` 闭合。
+run_kotlin_stage() {
+  if [ ! -d "$KOTLIN_DIR" ]; then
+    ro_note "Kotlin 侧线格式断言跳过：找不到 $KOTLIN_DIR"
+    return 0
+  fi
+  local gradle=""
+  if [ -f "$KOTLIN_DIR/gradlew.bat" ]; then
+    gradle="./gradlew.bat"
+  elif [ -f "$KOTLIN_DIR/gradlew" ]; then
+    gradle="./gradlew"
+  else
+    ro_note "Kotlin 侧线格式断言跳过：找不到 gradlew"
+    ro_note "这一环由 CI 的 **kotlin core** job 闭合"
+    return 0
+  fi
+  if ! command -v java >/dev/null 2>&1 && [ -z "${JAVA_HOME:-}" ]; then
+    ro_note "Kotlin 侧线格式断言跳过：本机没有可用的 JDK"
+    ro_note "这一环由 CI 的 **kotlin core** job 闭合"
+    return 0
+  fi
+
+  printf '\n--- Kotlin 端上断言（线格式冻结向量） ---\n'
+  set +e
+  (cd "$KOTLIN_DIR" && "$gradle" --console=plain --offline test)
+  local rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
+    ro_fail "Kotlin 端上线格式断言失败"
+    return 1
+  fi
+  ro_pass "Kotlin 端上读同一份冻结向量，断言通过"
+  return 0
+}
+
+run_kotlin_stage || FAILED=1
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

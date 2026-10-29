@@ -295,18 +295,19 @@ data class TelemetryPayload(
         )
 
         /**
-         * 序列化成 JSON 对象文本。
+         * 把负载的字段**追加**到 [sb]（**不包花括号**）。
          *
          * **只输出非 null 的字段**——可选字段没值就 **不存在**，
          * 不允许用空串冒充（否则会污染服务端的语义）。
+         *
+         * @param leadingComma 是否在**第一个**字段前补一个逗号
+         *   （用于把负载平铺拼到已经写过别的键的对象后面）。
          */
-        fun toJson(payload: TelemetryPayload): String {
-            val sb = StringBuilder()
-            sb.append('{')
+        fun appendFields(sb: StringBuilder, payload: TelemetryPayload, leadingComma: Boolean) {
             var first = true
             fun put(name: String, value: Any?) {
                 if (value == null) return
-                if (!first) sb.append(',')
+                if (!first || leadingComma) sb.append(',')
                 first = false
                 sb.append('"').append(name).append("\":")
                 MiniJson.writeTo(sb, value)
@@ -344,6 +345,19 @@ data class TelemetryPayload(
             put("cold_start", payload.coldStart)
             put("device_class", payload.deviceClass)
             put("variant_id", payload.variantId)
+        }
+
+        /**
+         * 序列化成一个**独立的** JSON 对象（**只有负载**）。
+         *
+         * ⚠️ 这**不是线格式**：线上的一条事件是**平铺**的
+         * （见 `spec/telemetry-spec.md` §6.5），由 [TelemetryEvent.toJson] 负责。
+         * 本函数只给「断言字段闭集」这类测试用。
+         */
+        fun toJson(payload: TelemetryPayload): String {
+            val sb = StringBuilder()
+            sb.append('{')
+            appendFields(sb, payload, leadingComma = false)
             sb.append('}')
             return sb.toString()
         }
@@ -362,14 +376,26 @@ data class TelemetryEvent(
     val eventId: String,
     val payload: TelemetryPayload,
 ) {
-    /** 序列化成信封 JSON（`event_type` / `event_id` / `severity` + `payload`）。 */
+    /**
+     * 序列化成**线格式**的一条事件（`telemetry-spec.md` §6.5）。
+     *
+     * **平铺**：顶层就是事件本体 —— **没有** `payload` / `fields` 之类的嵌套信封。
+     * 顶层键 = 传输层字段（`event_id` / `spec_version` / `event_type`）
+     * \+ 该事件实际携带的规范字段。
+     *
+     * ⚠️ `severity` **不上线**（§6.5.2）：它是 §2 事件目录的元数据，
+     * 不在 §3 的 33 字段字典里，服务端也不接受 —— 写了会被**丢弃并点名**。
+     */
     fun toJson(): String {
         val sb = StringBuilder()
         sb.append('{')
         sb.append("\"event_type\":\"").append(type.eventType).append("\",")
         sb.append("\"event_id\":\"").append(eventId).append("\",")
-        sb.append("\"severity\":\"").append(type.severity.wireName).append("\",")
-        sb.append("\"payload\":").append(TelemetryPayload.toJson(payload))
+        // ⚠️ 这里**不写尾逗号**：后面的负载字段由 [TelemetryPayload.appendFields] 负责，
+        //    它自己会在**第一个**字段前补逗号（leadingComma = true）。
+        //    两边都写就会出现 `,,` —— 那不是合法 JSON，服务端会整批拒收。
+        sb.append("\"spec_version\":\"").append(TELEMETRY_SPEC_VERSION).append("\"")
+        TelemetryPayload.appendFields(sb, payload, leadingComma = true)
         sb.append('}')
         return sb.toString()
     }
