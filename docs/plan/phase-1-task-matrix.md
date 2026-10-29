@@ -52,7 +52,7 @@
 | ID | 任务 | 里程碑 | 依赖 | 本仓产物路径 | 状态 |
 |---|---|---|---|---|---|
 | T1.1 | 冻结 Core ABI（`RoPlan` / `RoState` / `RoAction` + 事件与原因码枚举） | M1 | T0.7 | `spec/core-abi.md`（**ABI v3**：含跨事件 `skipped_mask` / `triggered_mask`）；Kotlin / Swift / Unity 三端等价 struct，数值逐值一致 | **已实现** |
-| T1.2 | Core 纯函数实现（Kotlin）：trigger 判定 + 门闩 + 条件依赖 + 顺序依赖 + `executed_mask` 幂等 | M1 | T1.1 | `core/kotlin/src/main/kotlin/com/ro/core/`（`RoCore.kt` / `RoState.kt` / `RoEnums.kt` …）；`SourceScanTest.kt` 静态扫描无 I/O / 无线程 / 无分配 / 无时钟 | **已实现** |
+| T1.2 | Core 纯函数实现（Kotlin）：trigger 判定 + 门闩 + 条件依赖 + 顺序依赖 + `executed_mask` 幂等 | M1 | T1.1 | `core/kotlin/src/main/kotlin/com/ro/core/`（`RoCore.kt` / `RoState.kt` / `RoEnums.kt` …）；`SourceScanTest.kt` 静态扫描无 I/O / 无线程 / 无分配 / 无时钟 | **已实现**（✅ **语句覆盖率 97.36%** —— 超过 T1.2 的 90% 验收线；覆盖率门禁的棘轮 0.74 → **0.95**；`com/ro/core` / `com/ro/core/govern` 两个包已 **100%**） |
 | T1.3 | Core 纯函数实现（Swift），与 Kotlin 逐字节一致 | M1 | T1.2 | `core/swift/Sources/RoCore/`、`RoCoreHost/`、`RoTelemetry/`；64/64 用例与 Kotlin **逐字节一致** | **部分实现**（一致性由 `core/swift/tools/core_mirror.py` 镜像证明；✅ **Swift 包本机已编译通过**（Swift 6.4.1，`swift build --build-tests` 绿）+ **`swift test` 9 个 target / 176 个测试全绿**——此前该包**从未被任何编译器编译过**，本轮首次编译暴露并修掉 **12 处编译错误**与 **20 处测试失败**，详见 T1.3 的销账说明） |
 | T1.4 | Golden vectors 套件（跨端共享，≥60 用例） | M1 | T1.2 | `golden/core/vectors.json`（**26 向量 / 64 用例**）；id 按数组位置单调 v001–v026 + 生成器位置守卫；覆盖 4 trigger / 门闩 4 态 / 条件依赖 / 顺序依赖 / 超时 / 预算 / 空 plan / 非法 plan；两端共用同一份文件 | **已实现** |
 | T1.5 | 宿主执行层：读 `plan.bin` → 装配 → 转发事件 | M1 | T1.1 | `core/kotlin/.../host/{PlanLoader,PlanHeader,HostExecutor,RoOrchestrator}.kt`、`core/swift/Sources/RoCoreHost/`；ABI 不匹配 → **整份计划拒绝**（fail-safe 降级），Kotlin / Swift / Unity 三端一致；**会话生命周期入口** `beginSession` / `endSession`（遥测规范 §3.2 · `ro.session.start` / `ro.session.end` 的生产出口） | **已实现** |
@@ -124,7 +124,6 @@
 
 | 任务 | 未闭环的子项 | 证据来源 |
 |---|---|---|
-| T1.2 | 语句覆盖率 ≥90%（**本机已有 JaCoCo 仪器**：`scripts/check-kotlin-coverage.sh`；实测 **74.81%**，距 90% 还差 **341 行** —— 门禁只**防回退**，达标要靠补测试） | 补测试（`com/ro/golden` 49% / `com/ro/core` 55% / `com/ro/core/govern` 73% 是缺口最大的三块） |
 | T1.5 | plan 装配耗时 <1ms | 真机基准 |
 | T1.8 | 归因误差 ≤±10ms | 真机（与 T0.4 同批测量对比） |
 | T2.3 | 两端单测中的 Swift 一侧 | macOS CI（`swift test`） |
@@ -173,7 +172,7 @@
 | 跨端组件对等 | `core/swift/tools/check_platform_parity.py` | Kotlin 组件层每有一个类型，Swift 就必须有一个（4 包 / 52 类型 / 52 已对应） |
 | **遥测线格式三方对账** | `scripts/lib/telemetry_wire.py`（由 `scripts/check-telemetry-wire.sh` 包装） | 规范 §3 字段字典 ↔ Kotlin `TelemetryPayload` 属性类型 ↔ Swift `payload.set` 实参形态，逐字段比对（33/33/33）；**未知实参形态一律判失败**，绝不静默放过 |
 | Unity 绑定静态一致性 | `core/bindings/unity/tools/check_unity_conformance.py` | 13 项检查 / 170 条断言；`selftest_conformance.py` 注入缺陷自检 **13/13 全部抓到** |
-| **Kotlin 语句覆盖率（棘轮）** | `scripts/check-kotlin-coverage.sh` + `scripts/lib/kotlin_coverage.py` | 给 `roTest` 挂 **JaCoCo agent** → 出 XML 报告 → 断言**语句覆盖率**不低于**棘轮**（当前 0.74，防回退）；低于**目标** 0.90 时**打印缺口并记账**（T1.2 仍未达成，达标要靠补测试）。⚠️ JaCoCo **不进仓**（二进制 + 自带许可证 + 公开仓要求离线可构建）→ 没有它时**显式 SKIP**，由 CI 的 **kotlin** job 闭合 |
+| **Kotlin 语句覆盖率（棘轮）** | `scripts/check-kotlin-coverage.sh` + `scripts/lib/kotlin_coverage.py` | 给 `roTest` 挂 **JaCoCo agent** → 出 XML 报告 → 断言**语句覆盖率**不低于**棘轮**（**当前 0.95**，防回退；实测 **97.36%** = 2285/2347 行）；⚠️ **棘轮已抬到 0.90 验收线之上** → 门禁从此**真的会守住 0.90**，不再只是「打印缺口」。⚠️ JaCoCo **不进仓**（二进制 + 自带许可证 + 公开仓要求离线可构建）→ 没有它时**显式 SKIP**，由 CI 的 **kotlin** job 闭合。⚠️ **路径必须用 `-Dro.jacoco.agent=` / `-Dro.jacoco.cli=` 传**（不是只靠环境变量）——Gradle **daemon 的环境变量是启动时的快照**，复用 daemon 时不刷新 |
 | **遥测线格式第 4 轮：`wireformat`** | `scripts/lib/telemetry_wire.py`（同一脚本的第四轮） | 规范 §6.5 条款锚点齐全；两端**顶层键集合** ⊆ 服务端可接受键（36 个）且**两端完全相同**；公共必填（`session_id`/`seq`/`t_mono`/`t_wall`）与三个传输层字段（`event_id`/`spec_version`/`event_type`）必须在顶层；顶层**不得**出现嵌套信封键（`payload`/`fields`/`data`/`body`）；`severity` 不得上线；`spec_version` 在规范标题 / Kotlin 常量 / Swift 常量**三处相等** |
 | **线格式冻结向量（三端各自断言）** | `golden/telemetry/wire_format_vectors.txt` + Kotlin `WireFormatVectorTest.kt` + Swift `WireFormatVectorTests.swift` + 闭源仓 `wire_format_test.rs` | 10 条向量覆盖全部 8 个事件类型；Kotlin / Swift 逐键比对自身产出；**服务端那一端是端到端解码断言**（喂进去必须 0 拒收 0 丢弃）——这是「真机数据到底收不收得到」的唯一直接证据 |
 | **Swift 包「能不能编译 + 测试过不过」** | `core/swift` 的 `swift build --build-tests` + `swift test`（CI 的 **swift** job） | 9 个 test target / **176 个测试 / 0 失败**。⚠️ **此前该包从未被任何编译器编译过**（旧的 SwiftPM 构建缓存把编译错误掩盖了），本轮首次真编译暴露并修掉 **12 处编译错误**与 **20 处测试失败**。⚠️ **杀掉 Swift 构建会留下陈旧的模块缓存锁**（`.build/out/ModuleCache.noindex/*.swiftmodule.lock`），下一次构建会**无限挂起**——遇到构建卡死先清这个目录 |

@@ -130,6 +130,38 @@ CASES = (
         "    public struct RoAction\n    {",
         "    public struct RoAction\n    {\n        public void Broken() {",
     ),
+    (
+        "C14",
+        "Runtime/Core/RoOrchestrator.cs",
+        "            Dispatch(RoAbi.EventConsentChanged);",
+        "            telemetryForwarder.sessionStart();\n"
+        "            Dispatch(RoAbi.EventConsentChanged);",
+    ),
+    (
+        "C15",
+        "Runtime/Core/IRoTelemetryForwarder.cs",
+        "        bool SessionStart();",
+        "        bool SessionStartX();",
+    ),
+    (
+        "C16",
+        "Runtime/Interop/RoNativeBridge.Android.cs",
+        "        public void Flush()\n        {\n            if (!installed)",
+        "        public void Flush()\n        {\n"
+        "            Thread worker = new Thread(() => { });\n"
+        "            if (!installed)",
+    ),
+    (
+        # 同一条规则的 **第二种写法**：全限定的 `System.Threading.Thread`。
+        # ⚠️ 这一条是被 **变异测试**逼出来的：检查器原本只认 `new Thread(`，
+        #    写全限定名就能绕过去（等于没查）。
+        "C16",
+        "Runtime/Interop/RoNativeBridge.Android.cs",
+        "        public void Flush()\n        {\n            if (!installed)",
+        "        public void Flush()\n        {\n"
+        "            var worker = new System.Threading.Thread(() => { });\n"
+        "            if (!installed)",
+    ),
 )
 
 

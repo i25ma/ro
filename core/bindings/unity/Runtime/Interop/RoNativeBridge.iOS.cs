@@ -307,6 +307,120 @@ namespace RoUnity.Interop
             return op + ": " + ex.GetType().Name + ": " + ex.Message;
         }
     }
+
+    /// <summary>
+    /// iOS 侧的 **遥测转发** 出口 —— **当前不可用**（明确写下的边界，不是「还没测到」）。
+    /// </summary>
+    /// <remarks>
+    /// ## 为什么不可用
+    ///
+    /// iOS 的原生侧是 Swift，而 Unity 只能通过 **C ABI**（<c>ro_core_*</c>）调到 Swift。
+    /// 而那套 C ABI 是 **冻结的公开合同**：
+    ///
+    /// 1. `spec/c-abi.md` §11 写死：「新增函数（追加在末尾）→ <c>RO_CORE_ABI_VERSION</c> **+1**」；
+    /// 2. `scripts/check-c-abi.sh` 又要求 `RO_CORE_ABI_VERSION` ==
+    ///    Swift 导出 == `spec/core-abi.md` 的 <c>core_abi_version</c> ——
+    ///    **两个版本号被门禁绑在了一起**；
+    /// 3. 而 <c>core_abi_version</c> **就写在 plan.bin 的头里**
+    ///    （`spec/plan-layout.md` §2）—— 升它就等于改 plan.bin 的字节，
+    ///    于是 `golden/build/` 的冻结向量全部作废。
+    ///
+    /// 也就是说：**接 iOS 的遥测链路 = 动冻结向量**，这不是本轮能做的。
+    ///
+    /// ## 因此本类的行为是
+    ///
+    /// * <see cref="IsAvailable"/> 恒为 <c>false</c>；
+    /// * <see cref="Install"/> 恒返回 <c>false</c>（**遥测保持关闭**）；
+    /// * 其余方法全是空操作。
+    ///
+    /// ## 关闭 iOS 这条缺口的最小动作
+    ///
+    /// 给 <c>ro_core_*</c> 追加一组遥测符号，并把
+    /// <c>RO_CORE_ABI_VERSION</c> 与 <c>core_abi_version</c> **一起** 升到 4
+    /// （连带更新 <c>golden/build/</c> 与 <c>spec/core-abi.md</c>），
+    /// 或者 —— 更省事 —— 把遥测符号放进 **另一族** C ABI（自己的版本号），
+    /// 让 <c>core_abi_version</c> 保持 3。
+    /// </remarks>
+    internal sealed class IosTelemetryForwarder : IRoTelemetryForwarder
+    {
+        /// <summary>统一的原因（宿主能直接看到「为什么没数据」）。</summary>
+        private const string Reason =
+            "iOS 的遥测链路尚未接通：ro_core_* C ABI 是冻结的公开合同，"
+            + "接遥测需要升 ABI 版本并作废 golden/build 的冻结向量";
+
+        /// <inheritdoc />
+        public bool IsAvailable
+        {
+            get { return false; }
+        }
+
+        /// <inheritdoc />
+        public bool IsInstalled
+        {
+            get { return false; }
+        }
+
+        /// <inheritdoc />
+        public bool Install(RoTelemetryOptions options)
+        {
+            UnityEngine.Debug.LogWarning("[RO] " + Reason);
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void Uninstall()
+        {
+            // 从来没装上过——没有可卸的东西。
+        }
+
+        /// <inheritdoc />
+        public bool SessionStart()
+        {
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void SdkInitBegin(int sdkId, int trigger, int priority, bool requiresConsent)
+        {
+            // 遥测未接通——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void SdkInitEnd(int sdkId, int durationMs, string result, string resultDetail)
+        {
+            // 遥测未接通——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void SdkInitSkipped(int sdkId, int reason, int consentState)
+        {
+            // 遥测未接通——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void ConsentState(int consentState, int consentSource, string reason)
+        {
+            // 遥测未接通——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void BudgetExceeded(string budgetKind, int actual, int limit, int sdkId)
+        {
+            // 遥测未接通——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public bool SessionEnd(int totalInitMs, int sdkCount, int deferredCount)
+        {
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void Flush()
+        {
+            // 遥测未接通——没有队列可冲。
+        }
+    }
 }
 
 #endif

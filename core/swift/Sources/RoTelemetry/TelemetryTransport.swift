@@ -86,9 +86,11 @@ public final class CallbackTelemetryTransport: RoTelemetryTransport {
 
 /// 基于 `URLSession` 的批量 POST 传输。
 ///
-/// > **gzip 的说明**：spec §6.3 写的是「批量 POST + gzip」。gzip 需要压缩算法，
-/// > 而本仓要求 **零第三方依赖**，因此这里只做批量 POST；
-/// > 需要 gzip 的客户实现自己的 `RoTelemetryTransport` 即可（协议是可插拔的）。
+/// > **gzip 的说明**：spec §6.3.1 规定 **gzip 可选、默认不压缩**。
+/// > 本端**不压缩**——这**不是**偏离规范，而是**正好落在默认口径上**：
+/// > gzip 需要压缩算法，而本仓要求 **零第三方依赖**。
+/// > 需要压缩的客户实现自己的 `RoTelemetryTransport` 即可（协议是可插拔的），
+/// > 但须**自行确认端点支持解压**（规范 §6.3.1）。
 public final class URLSessionTelemetryTransport: RoTelemetryTransport {
 
     public let mode: RoTelemetryMode

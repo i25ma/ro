@@ -50,6 +50,49 @@ namespace RoUnity.Interop
 
         /// <summary>取最近一次失败的原因。</summary>
         internal const string LastError = "lastError";
+
+        // ── 遥测转发（T1.5 欠账② · 走原生桥）────────────────────────────────
+        //
+        // 这批名字对应 Kotlin 的 `com.ro.core.host.RoUnityTelemetry` 门面
+        // （**规范格式事件在原生侧产出**，C# 侧只转发编排事实）。
+        //
+        // 命名规则：`telemetry` 前缀 + 事件名 —— 与门面方法名一一对应
+        // （`sessionStart` → `telemetrySessionStart`）。
+        // `tools/check_unity_telemetry.py` 会把 **四层**（C# / Java / Kotlin / Swift）
+        // 的方法名按这套规则对账。
+
+        /// <summary>装上遥测（宿主显式开启）。</summary>
+        internal const string TelemetryInstall = "telemetryInstall";
+
+        /// <summary>卸下遥测。</summary>
+        internal const string TelemetryUninstall = "telemetryUninstall";
+
+        /// <summary>遥测是否已装上。</summary>
+        internal const string TelemetryInstalled = "telemetryInstalled";
+
+        /// <summary>ro.session.start。</summary>
+        internal const string TelemetrySessionStart = "telemetrySessionStart";
+
+        /// <summary>ro.sdk.init.begin。</summary>
+        internal const string TelemetrySdkInitBegin = "telemetrySdkInitBegin";
+
+        /// <summary>ro.sdk.init.end。</summary>
+        internal const string TelemetrySdkInitEnd = "telemetrySdkInitEnd";
+
+        /// <summary>ro.sdk.init.skipped。</summary>
+        internal const string TelemetrySdkInitSkipped = "telemetrySdkInitSkipped";
+
+        /// <summary>ro.consent.state。</summary>
+        internal const string TelemetryConsentState = "telemetryConsentState";
+
+        /// <summary>ro.budget.exceeded。</summary>
+        internal const string TelemetryBudgetExceeded = "telemetryBudgetExceeded";
+
+        /// <summary>ro.session.end。</summary>
+        internal const string TelemetrySessionEnd = "telemetrySessionEnd";
+
+        /// <summary>冲一次队列。</summary>
+        internal const string TelemetryFlush = "telemetryFlush";
     }
 }
 

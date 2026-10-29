@@ -21,12 +21,51 @@
   - **新增** `Plugins/iOS/ro_core.h`：C ABI 声明
     （与 `core/swift/include/ro_core.h` **逐字节相同**）。
   - **C# 侧一行未改**：`ro_unity_*` 的符号名与签名保持不变。
+- **`RoOrchestrator` 新增一个可选构造参数**（`IRoTelemetryForwarder telemetryForwarder = null`）：
+  **源码兼容**（不传 = 行为与以前完全一样）。`IRoTelemetrySink` **一个方法都没加**。
 
 ### 新增
 
 - **静态检查**（`tools/check_unity_conformance.py` 的 C3 项重写）：
   iOS 插件目录里 **不得再有 `.swift`**、`.mm` **必须** 包含 `ro_core.h`。
 - **C ABI 四方对账**（`scripts/check-c-abi.sh`）：Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射。
+
+### 新增（遥测链路 · 主计划 T1.5 欠账②）
+
+- **Unity 的遥测链路**（**默认关闭**，宿主显式开启）：
+  - C# 侧 **只转发编排事实**，**不** 拼规范格式事件——
+    规范格式事件由 **原生侧** 产出（Kotlin `TelemetryClient` / Swift `RoTelemetry`），
+    两套实现不会漂移；
+  - 新增 `Runtime/Core/IRoTelemetryForwarder.cs`（转发出口）
+    与 `Runtime/Core/RoTelemetryOptions.cs`（端点 / 平台 / 版本 / 冷启动 / 机型 / SDK 版本表）；
+  - Android：`RoNativeBridge.Android.cs` 的 `AndroidTelemetryForwarder`（JNI）+
+    `Plugins/Android/RoUnityBridge.java` 的 11 个 `telemetry*` 静态方法；
+  - 原生门面：Kotlin `com.ro.core.host.RoUnityTelemetry` 与
+    Swift `RoCoreHost.RoUnityTelemetry`（**互为对等物**，方法名与参数一一对应）；
+  - 宿主入口：`RoUnityRuntime.EnableTelemetry` / `EndTelemetrySession` / `FlushTelemetry`。
+- **四层对账门禁**（`tools/check_unity_telemetry.py` + `tools/selftest_telemetry.py`
+  + `scripts/check-unity-telemetry.sh`）：
+  C# ↔ Java ↔ Kotlin ↔ Swift **逐方法** 对账，
+  专门克「改了名字忘了改另一层」这类 **静默失效**。
+  接入 `scripts/run-all.sh`（**21 项 → 22 项**）。
+- **一致性检查新增 3 项**（`tools/check_unity_conformance.py` 的 **C14 / C15 / C16**）：
+  C# 侧 **不得** 使用规范事件的探测方法名（否则 Unity 会被误判成规范事件生产者）；
+  `IRoTelemetryForwarder` 的每个实现类 **必须** 实现全部成员；
+  转发实现里 **不得** 起线程 / 定时器。
+  配套自检 **4 个用例**（C14 / C15 / C16 各 1 个 + C16 的 **全限定写法**
+  `new System.Threading.Thread(` —— 这一条是被 **变异测试** 逼出来的：
+  检查器原本只认 `new Thread(`，写全限定名就能绕过去）。
+
+### 已知缺口
+
+- **iOS 的 Unity 遥测没有链路**：`IosTelemetryForwarder` 是 **显式不可用** 的桩——
+  扩 `ro_core_*` C ABI 必须让 `RO_CORE_ABI_VERSION` +1，
+  而它会改动 `plan.bin` 头里的 `core_abi_version` → **冻结向量失效**。
+- **C# 侧读不到 plan.bin 动态段**：`priority` 只能报 **0**（它是必填字段），
+  `deferred_count` 可能 **偏高**（读不到 `enabled`）。
+- **Unity 侧遥测不落盘**：进程被杀 → 未发事件丢失（由 `partial` 如实标出）。
+- **C# 至今没有经过任何编译器**（本机没有 Unity / .NET / Mono）——
+  遥测链路的 C# 一侧 **未经编译验证**。
 
 ---
 

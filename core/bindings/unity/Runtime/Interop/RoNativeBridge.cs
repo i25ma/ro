@@ -39,5 +39,29 @@ namespace RoUnity.Interop
             return new UnavailableNativeBridge();
 #endif
         }
+
+        /// <summary>
+        /// 建一个与当前编译目标匹配的 **遥测转发** 出口。
+        /// </summary>
+        /// <remarks>
+        /// 与 <see cref="Create"/> **同一套平台选择**：
+        /// <list type="bullet">
+        /// <item>Android 播放器：JNI → Kotlin 的 `com.ro.core.host.RoUnityTelemetry` 门面；</item>
+        /// <item>iOS 播放器：**当前不可用**（`ro_core_*` C ABI 是冻结的公开合同，见
+        /// <see cref="IosTelemetryForwarder"/> 的说明）；</item>
+        /// <item>编辑器 / 其它：空操作实现（**永不崩溃**）。</item>
+        /// </list>
+        /// </remarks>
+        /// <returns>永远不返回 <c>null</c>——没有原生库时返回兜底实现。</returns>
+        internal static IRoTelemetryForwarder CreateTelemetry()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return new AndroidTelemetryForwarder();
+#elif UNITY_IOS && !UNITY_EDITOR
+            return new IosTelemetryForwarder();
+#else
+            return new UnavailableTelemetryForwarder();
+#endif
+        }
     }
 }

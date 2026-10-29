@@ -31,8 +31,9 @@
 #  17. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
 #  18. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
 #  19. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
-#  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（C1–C13 + 检查器自检）
+#  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（C1–C16 + 检查器自检）
 #  21. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
+#  22. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
 #
 # 退出码
 # ------
@@ -114,6 +115,10 @@ run_one "check-unity-conformance.sh" "Unity 静态一致性"
 # Kotlin 语句覆盖率（T1.2）。**需要 JaCoCo** —— 它不进仓（公开仓要求离线可构建），
 # 本机没装就 SKIP，由 CI 的 kotlin job 闭合。
 run_one "check-kotlin-coverage.sh" "Kotlin 覆盖率（语句覆盖率）"
+# Unity 遥测链路的 **四层对账**（C# / Java / Kotlin / Swift）。
+# **不需要 Unity，也不需要 licence**——它对的是「四层的方法名与实参是否一致」，
+# 而这正是「改了名字忘了改另一层」这类静默失效的克星。
+run_one "check-unity-telemetry.sh" "Unity 遥测链路（四层对账）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

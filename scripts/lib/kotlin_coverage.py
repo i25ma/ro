@@ -24,6 +24,10 @@
 # 而一道**长期红着**的门禁会被无视 —— 那等于没有门禁。
 # 棘轮保证「不会更差」，缺口由计划文档与复盘记账（不许悄悄烂在那里）。
 #
+# ⚠️ **现状**：实测 **97.36%** 已越过 0.90，棘轮被抬到 **0.95**（验收线之上）
+# → 门禁从此**真的会守住 0.90**。目标那一档保留着，
+# 是为了将来有人把棘轮调回去时**仍然说得清**它在守什么。
+#
 # 退出码：0 = 通过；1 = 低于棘轮；2 = 报告不存在（SKIP）。
 # =============================================================================
 from __future__ import annotations
@@ -60,7 +64,7 @@ def parse_package_lines(root: ET.Element) -> list[tuple[str, int, int]]:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Kotlin 覆盖率守卫（T1.2）")
     ap.add_argument("--xml", required=True, help="JaCoCo XML 报告路径")
-    ap.add_argument("--threshold", type=float, default=0.74, help="棘轮下限（低于它判红）")
+    ap.add_argument("--threshold", type=float, default=0.95, help="棘轮下限（低于它判红）")
     ap.add_argument("--target", type=float, default=0.90, help="目标线（低于它只打印缺口）")
     args = ap.parse_args(argv)
 

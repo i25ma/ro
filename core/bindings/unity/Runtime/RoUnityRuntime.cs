@@ -152,7 +152,8 @@ namespace RoUnity.Runtime
                 dispatcher,
                 clock,
                 new RoUnityLogger(),
-                TelemetrySink);
+                TelemetrySink,
+                RoNativeBridgeFactory.CreateTelemetry());
 
             // 空闲监控：**后台线程**判定，不占主线程。
             idleMonitor = new RoUnityIdleMonitor(clock, DefaultIdleThresholdMs, orchestrator.OnIdle);
@@ -218,6 +219,85 @@ namespace RoUnity.Runtime
             {
                 idleMonitor.NotifyUserActivity();
             }
+        }
+
+        // ------------------------------------------------------------------ 遥测
+
+        /// <summary>
+        /// 开启遥测（**宿主显式开启**；遥测 **默认关闭**）。
+        /// </summary>
+        /// <param name="options">
+        /// 遥测配置：接收端点（**必填**）、平台、App 版本号、可选的冷启动 / 机型 / SDK 版本表。
+        /// </param>
+        /// <returns>是否真的开启了。</returns>
+        /// <remarks>
+        /// <para>
+        /// **不调用本方法 = 没有任何遥测**：编排照常跑，只是不产生任何事件。
+        /// 本包 **没有** 默认端点，也 **绝不** 隐式上报。
+        /// </para>
+        /// <para>
+        /// 规范格式的事件（<c>session_id</c> / <c>seq</c> / 双时钟 / <c>event_id</c> /
+        /// <c>spec_version</c>）由 **原生侧** 的遥测子系统产出——
+        /// C# 侧只把编排事实转发过去（见 <see cref="IRoTelemetryForwarder"/>）。
+        /// </para>
+        /// <example>
+        /// <code>
+        /// RoUnityRuntime.Instance.EnableTelemetry(new RoTelemetryOptions
+        /// {
+        ///     Endpoint = "https://collector.example.com/v1/ro/events",
+        ///     Platform = "android",
+        ///     AppVersion = Application.version,
+        ///     ColdStart = true,
+        /// });
+        /// </code>
+        /// </example>
+        /// </remarks>
+        public bool EnableTelemetry(RoTelemetryOptions options)
+        {
+            if (orchestrator == null)
+            {
+                Debug.LogWarning("[RO] 编排器尚未创建，无法开启遥测");
+                return false;
+            }
+
+            return orchestrator.EnableTelemetry(options);
+        }
+
+        /// <summary>
+        /// 结束遥测会话（发 <c>ro.session.end</c>；遥测规范 §3.2.2）。
+        /// </summary>
+        /// <returns>是否真的产出了会话结束事件。</returns>
+        /// <remarks>
+        /// 宿主在 **应用退出 / 场景切换** 时调用一次即可。
+        /// 不调用也不会让游戏出问题——只是会话级汇总（<c>total_init_ms</c> / <c>sdk_count</c>）
+        /// 这一次会话就没有数据。
+        /// </remarks>
+        public bool EndTelemetrySession()
+        {
+            if (orchestrator == null)
+            {
+                return false;
+            }
+
+            return orchestrator.EndTelemetrySession();
+        }
+
+        /// <summary>
+        /// 冲一次遥测队列（P1 的「攒够 5 条 **或** 10 秒」规则里的 **10 秒** 那一条）。
+        /// </summary>
+        /// <remarks>
+        /// 「攒够 5 条」由每次事件之后的自动检查覆盖；
+        /// 「10 秒」需要宿主 **周期** 调本方法（例如每帧、或每 5 秒一次）。
+        /// 不调用 **不会** 丢事件——它们只是留在队列里，等下一次事件或会话结束才发出去。
+        /// </remarks>
+        public void FlushTelemetry()
+        {
+            if (orchestrator == null)
+            {
+                return;
+            }
+
+            orchestrator.FlushTelemetry();
         }
 
         /// <summary>读到了 `plan.bin`：装进编排器。</summary>

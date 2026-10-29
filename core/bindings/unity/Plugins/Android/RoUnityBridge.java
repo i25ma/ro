@@ -35,7 +35,9 @@ import com.ro.core.RoPlan;
 import com.ro.core.RoSdkEntry;
 import com.ro.core.RoState;
 import com.ro.core.host.PlanLoader;
+import com.ro.core.host.RoUnityTelemetry;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -382,5 +384,256 @@ public final class RoUnityBridge {
      */
     public static String lastError() {
         return lastError == null ? "" : lastError;
+    }
+
+    // ========================================================================
+    // 遥测转发（T1.5 欠账② · 走原生桥）
+    //
+    // ## 这一段做什么
+    //
+    // C# 侧把 **编排事实** 送到这里，再由 Kotlin 的
+    // `com.ro.core.host.RoUnityTelemetry` 门面用现成的 `TelemetryClient`
+    // 产出 **规范格式** 的事件（`session_id` / `seq` / 双时钟 / `event_id` /
+    // `spec_version` 全在原生侧）。
+    //
+    // > 这正是主计划 T1.5 推荐的修法：**走原生桥**，
+    // > 而不是「在 C# 侧重写一份规范格式实现」（两套实现必然漂移）。
+    //
+    // ## 命名规则
+    //
+    // `telemetry` 前缀 + 门面方法名 —— 与 Kotlin 门面的方法名 **一一对应**
+    // （`sessionStart` → `telemetrySessionStart`）。
+    // `core/bindings/unity/tools/check_unity_telemetry.py` 会把
+    // **四层**（C# / Java / Kotlin / Swift）按这套规则对账。
+    //
+    // ## 铁律照旧
+    //
+    // 每个方法都 `catch (Throwable)`：JNI 抛出的未捕获异常会直接杀掉进程。
+    // ========================================================================
+
+    /**
+     * 装上遥测（宿主显式开启）。
+     *
+     * @param endpoint     接收端点（必填；为空 → 装不上）
+     * @param platform     平台（必填）
+     * @param appVersion   App 版本号（必填）
+     * @param coldStart    冷启动三态：-1=未提供 0=否 1=是
+     * @param deviceClass  设备档位分档；空串 = 未提供
+     * @param sdkIds       SDK 编号表（可为空数组）
+     * @param sdkVersions  与 sdkIds 平行的版本号表
+     * @return 是否装上成功
+     */
+    public static boolean telemetryInstall(
+            String endpoint,
+            String platform,
+            String appVersion,
+            int coldStart,
+            String deviceClass,
+            int[] sdkIds,
+            String[] sdkVersions) {
+        try {
+            if (endpoint == null || platform == null || appVersion == null) {
+                lastError = "telemetryInstall: endpoint / platform / appVersion is null";
+                return false;
+            }
+
+            Map<Integer, String> versions = new HashMap<Integer, String>();
+            if (sdkIds != null && sdkVersions != null) {
+                int count = Math.min(sdkIds.length, sdkVersions.length);
+                for (int i = 0; i < count; i++) {
+                    versions.put(Integer.valueOf(sdkIds[i]), sdkVersions[i] == null ? "" : sdkVersions[i]);
+                }
+            }
+
+            Boolean cold = coldStart < 0 ? null : Boolean.valueOf(coldStart != 0);
+            String device = deviceClass == null || deviceClass.length() == 0 ? null : deviceClass;
+
+            boolean ok = RoUnityTelemetry.install(
+                    endpoint,
+                    platform,
+                    appVersion,
+                    cold,
+                    device,
+                    versions,
+                    null);
+            if (!ok) {
+                lastError = "telemetryInstall rejected by native facade";
+            }
+            return ok;
+        } catch (Throwable t) {
+            lastError = "telemetryInstall failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * 卸下遥测（幂等）。
+     */
+    public static void telemetryUninstall() {
+        try {
+            RoUnityTelemetry.uninstall();
+        } catch (Throwable t) {
+            lastError = "telemetryUninstall failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 遥测是否已装上。
+     *
+     * @return 已装上返回 true
+     */
+    public static boolean telemetryInstalled() {
+        try {
+            return RoUnityTelemetry.isInstalled();
+        } catch (Throwable t) {
+            lastError = "telemetryInstalled failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * 发会话声明（ro.session.start）。
+     *
+     * @return 是否真的产出了会话声明
+     */
+    public static boolean telemetrySessionStart() {
+        try {
+            return RoUnityTelemetry.sessionStart();
+        } catch (Throwable t) {
+            lastError = "telemetrySessionStart failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * 上报 init 开始（ro.sdk.init.begin）。
+     *
+     * @param sdkId            SDK 编号
+     * @param trigger          触发源
+     * @param priority         调度优先级
+     * @param requiresConsent  是否声明了 requires: [consent]
+     */
+    public static void telemetrySdkInitBegin(
+            int sdkId,
+            int trigger,
+            int priority,
+            boolean requiresConsent) {
+        try {
+            RoUnityTelemetry.sdkInitBegin(sdkId, trigger, priority, requiresConsent);
+        } catch (Throwable t) {
+            lastError = "telemetrySdkInitBegin failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 上报 init 结束（ro.sdk.init.end）。
+     *
+     * @param sdkId        SDK 编号
+     * @param durationMs   耗时（毫秒）
+     * @param result       ok / timeout / exception / native_crash
+     * @param resultDetail 细节；空串 = 不带
+     */
+    public static void telemetrySdkInitEnd(
+            int sdkId,
+            int durationMs,
+            String result,
+            String resultDetail) {
+        try {
+            RoUnityTelemetry.sdkInitEnd(
+                    sdkId,
+                    durationMs,
+                    result == null ? "" : result,
+                    resultDetail == null || resultDetail.length() == 0 ? null : resultDetail);
+        } catch (Throwable t) {
+            lastError = "telemetrySdkInitEnd failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 上报 init 被跳过（ro.sdk.init.skipped）。
+     *
+     * @param sdkId        SDK 编号
+     * @param reason       原因码
+     * @param consentState 当时的同意状态
+     */
+    public static void telemetrySdkInitSkipped(int sdkId, int reason, int consentState) {
+        try {
+            RoUnityTelemetry.sdkInitSkipped(sdkId, reason, Integer.valueOf(consentState));
+        } catch (Throwable t) {
+            lastError = "telemetrySdkInitSkipped failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 上报同意状态变化（ro.consent.state）。
+     *
+     * @param state  同意状态
+     * @param source 同意来源
+     * @param reason 原因；空串 = 不带
+     */
+    public static void telemetryConsentState(int state, int source, String reason) {
+        try {
+            RoUnityTelemetry.consentState(
+                    state,
+                    source,
+                    reason == null || reason.length() == 0 ? null : reason);
+        } catch (Throwable t) {
+            lastError = "telemetryConsentState failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 上报预算超限（ro.budget.exceeded）。
+     *
+     * @param budgetKind 预算种类
+     * @param actual     实际值
+     * @param limit      上限值
+     * @param sdkId      相关 SDK；-1 = 没有
+     */
+    public static void telemetryBudgetExceeded(
+            String budgetKind,
+            int actual,
+            int limit,
+            int sdkId) {
+        try {
+            RoUnityTelemetry.budgetExceeded(
+                    budgetKind == null ? "" : budgetKind,
+                    actual,
+                    limit,
+                    sdkId < 0 ? null : Integer.valueOf(sdkId));
+        } catch (Throwable t) {
+            lastError = "telemetryBudgetExceeded failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
+     * 发会话结束（ro.session.end）。
+     *
+     * <p>聚合字段的口径见遥测规范 §3.2.3；{@code partial} 由原生侧的遥测子系统
+     * 自己判（它只能在试发之后才判得出来）。
+     *
+     * @param totalInitMs   Σ 全部 init.end.duration_ms
+     * @param sdkCount      result = ok 的个数
+     * @param deferredCount 从未被调度的 SDK 个数
+     * @return 是否真的产出了会话结束事件
+     */
+    public static boolean telemetrySessionEnd(int totalInitMs, int sdkCount, int deferredCount) {
+        try {
+            return RoUnityTelemetry.sessionEnd(totalInitMs, sdkCount, deferredCount);
+        } catch (Throwable t) {
+            lastError = "telemetrySessionEnd failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * 冲一次遥测队列（不强制）。
+     */
+    public static void telemetryFlush() {
+        try {
+            RoUnityTelemetry.flush();
+        } catch (Throwable t) {
+            lastError = "telemetryFlush failed: " + t.getClass().getName() + ": " + t.getMessage();
+        }
     }
 }

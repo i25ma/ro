@@ -22,4 +22,10 @@ fun registerAllSuites(r: TestRegistry) {
     loginSuite(r)     // T3.9 登录态来源抽象
     governSuite(r)    // T4.4 崩溃熔断 + T4.5 远程降级与开关
     contentSuite(r)   // T5.4 运行期内容通道（客户端一半）
+    // T1.2 的覆盖率补齐：把「几乎没被测过」的四个包补上（详见各文件的说明）。
+    goldenCoverageSuite(r)     // com.ro.golden + com.ro.json
+    governCoverageSuite(r)     // com.ro.core.govern
+    coreCoverageSuite(r)       // com.ro.core + com.ro.core.host + com.ro.core.trigger
+    telemetryCoverageSuite(r)  // com.ro.core.telemetry
+    unityTelemetrySuite(r)     // T1.5 欠账② · Unity 遥测链路（走原生桥）
 }

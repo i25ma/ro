@@ -84,6 +84,7 @@ run_check() {
 
 run_check "check_swift_imports.py" "Swift 模块依赖自洽"
 run_check "check_swift_braces.py" "Swift 分隔符配平"
+run_check "selftest_swift_braces.py" "Swift 分隔符检查器的自检（注入用例 → 必须判对）"
 run_check "check_platform_parity.py" "跨端组件对等（Kotlin ↔ Swift）"
 
 if [ "$FAILED" -ne 0 ]; then

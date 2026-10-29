@@ -73,11 +73,30 @@ tasks.named<Test>("test") {
 // `RO_JACOCO_CLI` 指向 CLI jar（生成报告用）。
 // **没给就复用 agent 那个路径** —— `org.jacoco:jacoco` 这一个 uber-jar 里
 // agent 与 CLI 都有（自带 ASM），所以只下一个 jar 也够用。
+//
+// ⚠️ **为什么用 `providers.*` 而不是 `System.getenv()`**：
+// Gradle **daemon 的环境变量是它启动时的快照**——daemon 复用期间，
+// 客户端新设的 `RO_JACOCO_AGENT` **不会**被刷新。
+// 于是「worker 在没设变量的环境里起过 daemon → 后来的构建复用了它」
+// 就会读到**旧值或空值**，症状是「明明设了变量却报『没有 JaCoCo』」，
+// 或者更糟：**静默用错了一个 jar**。
+//
+// ⚠️ **三种「属性」不是一回事**（踩过）：
+// · `-Dfoo=bar` → **系统属性** → `providers.systemProperty("foo")`；
+//   **不是** `providers.gradleProperty()`（那个只认 `-Pfoo=bar` 与 `gradle.properties`）。
+// · `-Pfoo=bar` → **项目属性** → `providers.gradleProperty("foo")`。
+// · `RO_FOO=bar` → **环境变量** → `providers.environmentVariable("FOO")`。
+// `providers.systemProperty` 走的是**每次构建的参数**，不受 daemon 快照影响 ——
+// 所以门禁脚本用 `-D` 显式传路径。
 val jacocoAgent: String? =
-    (project.findProperty("ro.jacoco.agent") as String?)?.takeIf { it.isNotBlank() }
+    providers.systemProperty("ro.jacoco.agent").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty("ro.jacoco.agent").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("RO_JACOCO_AGENT").orNull?.takeIf { it.isNotBlank() }
         ?: System.getenv("RO_JACOCO_AGENT")?.takeIf { it.isNotBlank() }
 val jacocoCli: String? =
-    (project.findProperty("ro.jacoco.cli") as String?)?.takeIf { it.isNotBlank() }
+    providers.systemProperty("ro.jacoco.cli").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty("ro.jacoco.cli").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("RO_JACOCO_CLI").orNull?.takeIf { it.isNotBlank() }
         ?: System.getenv("RO_JACOCO_CLI")?.takeIf { it.isNotBlank() }
         ?: jacocoAgent
 

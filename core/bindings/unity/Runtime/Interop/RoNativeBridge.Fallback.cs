@@ -91,4 +91,90 @@ namespace RoUnity.Interop
             return 0;
         }
     }
+
+    /// <summary>
+    /// 不可用的遥测转发出口（编辑器 / 非 Android、iOS 平台）。
+    /// </summary>
+    /// <remarks>
+    /// 语义是 **「明确地不可用」**：
+    /// <list type="bullet">
+    /// <item><see cref="IsAvailable"/> 恒为 <c>false</c>；</item>
+    /// <item><see cref="Install"/> 恒返回 <c>false</c>（遥测保持关闭）；</item>
+    /// <item>其余方法恒是空操作——**不产生任何事件、不分配、不抛异常**。</item>
+    /// </list>
+    /// </remarks>
+    internal sealed class UnavailableTelemetryForwarder : IRoTelemetryForwarder
+    {
+        /// <inheritdoc />
+        public bool IsAvailable
+        {
+            get { return false; }
+        }
+
+        /// <inheritdoc />
+        public bool IsInstalled
+        {
+            get { return false; }
+        }
+
+        /// <inheritdoc />
+        public bool Install(RoTelemetryOptions options)
+        {
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void Uninstall()
+        {
+            // 从来没装上过——没有可卸的东西。
+        }
+
+        /// <inheritdoc />
+        public bool SessionStart()
+        {
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void SdkInitBegin(int sdkId, int trigger, int priority, bool requiresConsent)
+        {
+            // 没有原生遥测子系统——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void SdkInitEnd(int sdkId, int durationMs, string result, string resultDetail)
+        {
+            // 没有原生遥测子系统——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void SdkInitSkipped(int sdkId, int reason, int consentState)
+        {
+            // 没有原生遥测子系统——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void ConsentState(int consentState, int consentSource, string reason)
+        {
+            // 没有原生遥测子系统——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public void BudgetExceeded(string budgetKind, int actual, int limit, int sdkId)
+        {
+            // 没有原生遥测子系统——不产生任何事件。
+        }
+
+        /// <inheritdoc />
+        public bool SessionEnd(int totalInitMs, int sdkCount, int deferredCount)
+        {
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void Flush()
+        {
+            // 没有原生遥测子系统——没有队列可冲。
+        }
+    }
 }

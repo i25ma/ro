@@ -144,10 +144,10 @@ class HostExecutor(
         val timeoutMs = budget.effectiveTimeoutMs(entry.timeoutMs)
         telemetry?.sdkInitBegin(sdkId, entry.trigger, entry.priority, entry.requiresConsent != 0)
 
-        val startedAt = clock.monoMs()
+        val startedAt = safeMonoMs()
         return try {
             val result = runInit(adapter, timeoutMs)
-            val elapsed = (clock.monoMs() - startedAt).toInt()
+            val elapsed = elapsedSince(startedAt)
             when (result) {
                 RunResult.OK -> {
                     healthGuard.onSuccess(sdkId)
@@ -170,9 +170,34 @@ class HostExecutor(
             }
         } catch (t: Throwable) {
             // 兜底：连「执行 init」这一步本身都炸了，也不许把游戏带崩。
-            onAdapterFailure(sdkId, (clock.monoMs() - startedAt).toInt())
+            onAdapterFailure(sdkId, elapsedSince(startedAt))
             InitOutcome.EXCEPTION
         }
+    }
+
+    /**
+     * 安全地读一次单调时钟；宿主时钟自己炸了 → 返回 `null`。
+     *
+     * ⚠️ **为什么不能直接调 `clock.monoMs()`**：
+     * 时钟是**宿主注入**的（[RoClock]），宿主实现自己坏掉也是可能的；
+     * 而 `executeInit()` 的承诺是「**连 init 这一步炸了也不许把游戏带崩**」。
+     * 一旦时钟抛异常而没人接，这个承诺就破了——
+     * 此前正是这样：兜底 `catch` 里**又调了一次** `clock.monoMs()`，
+     * 时钟一炸，异常就从 `executeInit()` **逃了出去**。
+     *
+     * 读不到时间就**记 0**（而不是让异常逃出去）。
+     */
+    private fun safeMonoMs(): Long? = try {
+        clock.monoMs()
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** 距 `startedAt` 过了多少毫秒；读不到时间就记 0。 */
+    private fun elapsedSince(startedAt: Long?): Int {
+        if (startedAt == null) return 0
+        val now = safeMonoMs() ?: return 0
+        return (now - startedAt).toInt()
     }
 
     /** 关掉工作线程池。 */

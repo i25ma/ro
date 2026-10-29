@@ -32,7 +32,8 @@
 │        │                                                                   │
 │        ├── IRoAdapterFactory  ──▶ 客户注册的适配器（零反射）                  │
 │        ├── IRoMainThreadDispatcher ──▶ 主线程 / 工作线程派发                  │
-│        └── IRoTelemetrySink    ──▶ ro.* 编排元数据（可选）                    │
+│        ├── IRoTelemetrySink    ──▶ ro.* 编排元数据（可选，**宿主出口**）       │
+│        └── IRoTelemetryForwarder ─▶ 原生遥测门面（**转发编排事实**，默认关闭） │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -43,10 +44,14 @@
 | **RO Core**（native，Kotlin / Swift） | **决定**「这个 SDK 现在该不该初始化」——门闩、依赖、trigger |
 | **RoOrchestrator**（本包，C#） | **执行**动作：置 trigger 位、维护掩码、切线程、超时、异常隔离、预算 |
 | **适配器**（客户提供） | 只做「怎么初始化这个 SDK」 |
+| **原生遥测门面**（Kotlin / Swift） | **产出规范格式事件**（`session_id` / `seq` / 双时钟 / `event_id`）——见 §4.6 |
 
 > Core 的调度算法 **没有** 在 C# 里重写一份——那会变成第二份行为定义，
 > 与「三端逐字节一致」的纪律冲突。C# 侧只做 **宿主** 该做的事
 > （`core-abi.md` §5.2 明确列了这些是宿主的职责）。
+>
+> **遥测也一样**：C# 侧 **不** 拼规范格式事件，
+> 只把 **编排事实**（"某个 SDK 开始初始化了"）转发给原生侧（§4.6）。
 
 ---
 
@@ -172,6 +177,75 @@ RoUnityRuntime.Instance.Orchestrator.OnManual();
 ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 ```
 
+### 4.6 遥测（**默认关闭**，宿主显式开启）
+
+**不调用本节的方法 = 没有任何遥测**：编排照常跑，**一条事件都不产生**。
+本包 **没有** 默认端点，也 **绝不** 隐式上报。
+
+```csharp
+using System.Collections.Generic;
+using UnityEngine;
+using RoUnity.Core;
+using RoUnity.Runtime;
+
+// 宿主启动时（拿到 plan.bin 之后）显式开启：
+bool on = RoUnityRuntime.Instance.EnableTelemetry(new RoTelemetryOptions
+{
+    Endpoint    = "https://collector.example.com/v1/ro/events", // 必填
+    Platform    = "android",                                      // 必填
+    AppVersion  = Application.version,                            // 必填
+    ColdStart   = true,                                           // 可选：不填 → 该字段不存在
+    DeviceClass = "mid",                                         // 可选：不填 → 该字段不存在
+    SdkVersions = new Dictionary<int, string> { [0] = "6.9.0" },  // 可选：查不到 → 不上报
+});
+
+// 应用退出 / 场景切换前：
+RoUnityRuntime.Instance.EndTelemetrySession();   // 发 ro.session.end
+
+// 周期性地冲一次队列（P1 的「攒够 5 条 **或** 10 秒」里的「10 秒」那条）：
+RoUnityRuntime.Instance.FlushTelemetry();
+```
+
+**链路是四层的**：
+
+```
+C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
+                                                  │
+                                                  ▼
+                                Kotlin RoUnityTelemetry（门面）
+                                └▶ TelemetryClient ─▶ **规范格式事件**
+```
+
+| 层 | 干什么 |
+|---|---|
+| C# `RoOrchestrator` | 只产生 **编排事实**（"某个 SDK 开始初始化了"） |
+| C# `IRoTelemetryForwarder` | 转发的 **通道**（默认关闭 → 空操作） |
+| Java `RoUnityBridge` | JNI 转发（一层不多不少） |
+| Kotlin `RoUnityTelemetry` | 用现成的 `TelemetryClient` 产出 **规范格式事件** |
+
+> **为什么不扩 `IRoTelemetrySink`**：它是 **宿主出口**（把编排结果告诉宿主），
+> 回调签名里 **没有** `session_id` / `seq` / `t_mono` / `t_wall` / `event_id` / `event_type`
+> —— **拼不出** 一条规范格式事件；而给它加方法是 **破坏性变更**
+> （所有已接入的宿主都得改）。本包的做法是 **新增** `IRoTelemetryForwarder`，
+> `IRoTelemetrySink` **一个方法都没加**。
+>
+> **为什么不在 C# 侧重写一份**：两套实现必然漂移，而「逐事件携带者」这种合同
+> 一旦漂移 **没人会发现**。规范格式事件 **只在原生侧** 产出。
+
+**关闭时零成本**：没开启时，转发出口的每个方法都是空操作
+（不分配、不序列化、不跨 JNI 边界）。
+
+⚠️ **三个已知的口径缺口**（先说清楚，别在看板上误读）：
+
+| 缺口 | 影响 |
+|---|---|
+| **iOS 侧没有链路** | `IosTelemetryForwarder` 是 **显式不可用** 的桩。Unity 的 iOS 通路走 **冻结的 `ro_core_*` C ABI**，加一个新函数必须让 `RO_CORE_ABI_VERSION` +1，而它会改动 `plan.bin` 头里的 `core_abi_version` → **会让 `golden/build/` 的冻结向量全部失效**。在那之前，**iOS 的 Unity 遥测不可用** |
+| **`priority` 只能报 0** | `priority` 在 plan.bin 的 **动态段**里，而 Unity 的 C# 宿主层 **只读静态段的 6 个 int** → 拿不到真实值。它是 `ro.sdk.init.begin` 的 **必填字段**（缺了整条事件被拒收），因此报 **0**（合法取值 0–999）。**服务端不能把这个 0 读成「优先级 0」** |
+| **`deferred_count` 可能偏高** | 规范口径是「**从未被调度的 enabled** SDK 个数」，而 C# 侧同样 **读不到 `enabled`** → 被配置关掉的 SDK 会被算进去 |
+
+**不落盘**：门面 **不写磁盘**（JNI 通道不该传文件系统路径）→ 进程被系统杀死时，
+队列里未发的事件会丢。这会由 `ro.session.end` 的 `partial` 字段 **如实标出**。
+
 ---
 
 ## 5. 触发源
@@ -197,6 +271,9 @@ ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 | 2 | **`.NET` 无法安全地强杀托管线程** | init 超时只做 **记账**，线程会继续跑完（守护线程） | 与 Kotlin 侧的限制同源；需要真中断要由适配器自己保证 |
 | 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器，或用后续的适配器包 | 主计划 T3.3–T3.6 |
 | 4 | **Unity Editor 测试在本环境跑不了** | 见下节 | 有 Unity licence 的 CI |
+| 5 | **iOS 的 Unity 遥测没有链路** | `IosTelemetryForwarder` 是 **显式不可用** 的桩（原因见 §4.6）；Android 侧是通的（**未经真机验证**） | 要扩 `ro_core_*` C ABI → `RO_CORE_ABI_VERSION` +1 → **冻结向量失效**，需要一次有意识的版本升级 |
+| 6 | **C# 侧读不到 plan.bin 动态段** | `priority` 只能报 **0**；`deferred_count` 可能 **偏高**（见 §4.6） | plan.bin 动态段的 C# 解码器（本轮 **不写** —— 那是另一个缺口） |
+| 7 | **Unity 侧遥测不落盘** | 进程被杀 → 未发事件丢失（由 `ro.session.end` 的 `partial` 如实标出） | 要跨 JNI 传文件系统路径（**不建议**） |
 
 ---
 
@@ -216,15 +293,21 @@ ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
 | 7 | **空闲线程在真机上不崩** | 静置 60 秒，观察日志 |
 | 8 | **Kotlin / Swift Core 的 API 名字与胶水一致** | Android 侧仍需人工核对（见 `Plugins/Android/RoUnityBridge.java` 顶部注释里引用的具体源文件位置）；**iOS 侧已机器化**：`scripts/check-c-abi.sh` 把 Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发 **四方对账** |
 | 9 | **`.mm` 与 `ro_core.h` 能被 Xcode 编译** | macOS + Xcode 出包；本机没有 Xcode |
+| 10 | **遥测链路在 Unity 侧真的跑通** | 出包安装，看日志（`[RO] 遥测已装上` 一类）；**C# 至今没有经过任何编译器** |
+| 11 | **JNI 那 11 个 `telemetry*` 方法真的对得上** | 已 **机器化**：`scripts/check-unity-telemetry.sh` 做 **四层逐方法对账**（C# ↔ Java ↔ Kotlin ↔ Swift）；但 **Java 本身也没在本机编译过** |
+| 12 | **Unity 传过去的值能拼出合规事件** | 原生门面侧有 **本机单测**（Kotlin / Swift 全绿）；**Unity 调用点传什么值** 没验过（`priority = 0` / `deferred_count` 偏高，见 §4.6） |
 
 ### 已经跑过的检查
 
 ```bash
 cd core/bindings/unity
-python tools/check_unity_conformance.py --verbose   # 13 项检查，170 条断言
-python tools/selftest_conformance.py                # 13 个用例全部被抓住
+python tools/check_unity_conformance.py --verbose   # 16 项检查，273 条断言
+python tools/selftest_conformance.py                # 17 个用例全部被抓住
+python tools/check_unity_telemetry.py --verbose     # 4 项检查，88 条断言（四层对账）
+python tools/selftest_telemetry.py                  # 4 个用例全部被抓住
 
 cd ../../..
+bash scripts/check-unity-telemetry.sh               # 四层对账 + 检查器自检（run-all.sh 第 22 项）
 bash scripts/check-c-abi.sh                         # C ABI 四方对账（Swift ↔ 头 ↔ 头 ↔ .mm）
 ```
 

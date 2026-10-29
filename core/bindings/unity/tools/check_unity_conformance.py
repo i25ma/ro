@@ -33,6 +33,10 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
   C10 `.asmdef` 合法、引用可解析、Core 程序集 `noEngineReferences`
   C11 `package.json` 合法
   C12 每个 `.cs` 都被某个 `.asmdef` 覆盖；每个 `.cs` 都有文件头注释
+  C13 C# 源码的括号配平
+  C14 Unity 的 C# 侧 **不得** 使用规范事件的「探测方法名」
+  C15 每个 `IRoTelemetryForwarder` 实现都实现了接口的全部方法
+  C16 遥测转发实现里 **不得** 有后台线程 / 定时器
 
 用法
 ----
@@ -73,6 +77,91 @@ REL_PACKAGE_JSON = "package.json"
 
 REL_CORE_DIR = "Runtime/Core"
 REL_INTEROP_DIR = "Runtime/Interop"
+
+# 遥测转发（T1.5 欠账②）
+REL_TELEMETRY_INTERFACE = "Runtime/Core/IRoTelemetryForwarder.cs"
+REL_TELEMETRY_OPTIONS = "Runtime/Core/RoTelemetryOptions.cs"
+
+# ---------------------------------------------------------------------------
+# 规范事件的「探测方法名」
+# ---------------------------------------------------------------------------
+#
+# 这份名单 **不是** 本脚本自己定的——它抄自闭源仓的成熟度门禁
+# （`scripts/check-maturity-dimensions.py` 的 `event_producers[*].methods`）。
+#
+# 那个门禁会 **扫公开仓的生产源码** 找这些方法名的 **调用点**，
+# 据此判定「哪个平台产出了哪些规范格式事件」。
+#
+# 而 Unity 的 C# 侧 **不产出** 规范格式事件（那是 **原生侧** 的事）：
+# C# 只把编排事实转发过去。所以 C# 侧 **不得** 用这些名字——
+# 一旦用了，门禁会把 Unity 判成规范事件产出方，
+# 而登记表还写着「Unity 不产出」→ **登记与现实对不上，当场报红**。
+#
+# 抄这份名单的唯一真源是闭源仓的登记表；公开仓这边 **不允许** 有私有仓的名字，
+# 因此这里只写方法名清单，并在注释里说明出处。
+SPEC_EVENT_PROBE_METHODS = (
+    "sessionStart",
+    "emitSessionStart",
+    "sessionEnd",
+    "emitSessionEnd",
+    "endSession",
+    "sdkInitBegin",
+    "emitSdkInitBegin",
+    "sdkInitEnd",
+    "emitSdkInitEnd",
+    "sdkInitSkipped",
+    "emitSdkInitSkipped",
+    "circuitOpen",
+    "emitCircuitOpen",
+    "consentState",
+    "emitConsentState",
+    "budgetExceeded",
+    "emitBudgetExceeded",
+)
+
+# 成员调用：`.name(`。
+CS_MEMBER_CALL_RE = re.compile(r"\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+# 接口方法声明：`bool Install(RoTelemetryOptions options);`
+CS_INTERFACE_METHOD_RE = re.compile(
+    r"^\s*(?:bool|void|int|string)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*;",
+    re.M,
+)
+
+# 接口属性声明：`bool IsInstalled { get; }`
+CS_INTERFACE_PROPERTY_RE = re.compile(
+    r"^\s*(?:bool|void|int|string)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*get;\s*\}",
+    re.M,
+)
+
+# 类实现 `IRoTelemetryForwarder`。
+CS_FORWARDER_IMPL_RE = re.compile(
+    r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:[^{]*\bIRoTelemetryForwarder\b"
+)
+
+# 带方法体的方法声明（用来数参数）。
+CS_METHOD_WITH_BODY_RE = re.compile(
+    r"(?:public|internal|private|protected)\s+"
+    r"(?:static\s+|override\s+|virtual\s+|sealed\s+|new\s+)*"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*\{"
+)
+
+# 带 getter 的属性声明（`public bool IsInstalled { get { ... } }`）。
+CS_PROPERTY_WITH_BODY_RE = re.compile(
+    r"(?:public|internal|private|protected)\s+"
+    r"(?:static\s+|override\s+|virtual\s+|sealed\s+|new\s+)*"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*get"
+)
+
+# 后台线程 / 定时器 —— 遥测转发实现里 **不许** 有。
+#
+# ⚠️ **全限定的写法同样要抓**：`new Thread(` 与 `new System.Threading.Thread(`
+# 是同一件事——只认短写法的话，写全限定名就绕过去了（变异测试实测过）。
+THREAD_SPAWN_RE = re.compile(
+    r"(?:new\s+(?:System\.Threading\.)?Thread\s*\(|Task\.Run\s*\(|"
+    r"ThreadPool\.QueueUserWorkItem\s*\(|"
+    r"new\s+(?:System\.Threading\.)?Timer\s*\()"
+)
 
 # 工作线程里允许出现的 UnityEngine API（Unity 官方保证线程安全的那几个）。
 WORKER_SAFE_UNITY_PREFIXES = (
@@ -918,6 +1007,133 @@ def check_c13_braces_balanced(root: str, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 遥测转发（T1.5 欠账②）
+# ---------------------------------------------------------------------------
+
+
+def check_c14_no_spec_event_producer(root: str, report: Report) -> None:
+    """Unity 的 C# 侧 **不得** 使用规范事件的「探测方法名」。
+
+    **为什么**：成熟度门禁按这些方法名的 **调用点** 判定「哪个平台产出了
+    哪些规范格式事件」。Unity 的 C# 侧 **不产出** 规范格式事件（它在原生侧产出），
+    所以 C# 侧一旦用了这些名字，门禁会把 Unity 误判成产出方，
+    登记表（写着「Unity 不产出」）与现实对不上 → **当场报红**。
+    """
+    for rel in collect_cs_files(root):
+        code = strip_comments(read_text(os.path.join(root, rel)))
+        for match in CS_MEMBER_CALL_RE.finditer(code):
+            name = match.group(1)
+            if name not in SPEC_EVENT_PROBE_METHODS:
+                continue
+            report.fail(
+                "C14",
+                "%s:%d" % (rel, line_of(code, match.start())),
+                "C# 侧出现了规范事件的探测方法名 `%s(` —— Unity 的规范格式事件在原生侧产出，"
+                "C# 侧用它会让成熟度门禁把 Unity 误判成规范事件产出方" % name,
+            )
+            break
+        else:
+            report.ok()
+
+
+def parse_forwarder_interface(root: str):
+    """解析 `IRoTelemetryForwarder`：{方法名: 参数个数}。"""
+    path = os.path.join(root, REL_TELEMETRY_INTERFACE)
+    if not os.path.isfile(path):
+        return None
+    code = strip_comments(read_text(path))
+    methods = {}
+    for match in CS_INTERFACE_METHOD_RE.finditer(code):
+        params = match.group(2).strip()
+        count = 0 if not params else len(split_top_level(params))
+        methods.setdefault(match.group(1), count)
+    for match in CS_INTERFACE_PROPERTY_RE.finditer(code):
+        methods.setdefault(match.group(1), 0)
+    return methods
+
+
+def find_forwarder_implementations(root: str):
+    """找出所有 `IRoTelemetryForwarder` 的实现类。
+
+    返回 [(相对路径, 类名, 类体文本), ...]。
+    """
+    found = []
+    for rel in collect_cs_files(root):
+        code = strip_comments(read_text(os.path.join(root, rel)))
+        for match in CS_FORWARDER_IMPL_RE.finditer(code):
+            brace = code.find("{", match.end())
+            if brace < 0:
+                continue
+            end = match_brace(code, brace)
+            if end < 0:
+                continue
+            found.append((rel, match.group(1), code[brace:end + 1]))
+    return found
+
+
+def check_c15_forwarder_alignment(root: str, report: Report) -> None:
+    """每个 `IRoTelemetryForwarder` 实现都实现了接口的 **全部** 方法。
+
+    方法名与 **参数个数** 都必须一致——不一致 = 编译不过，
+    而本包的真编译要 Unity Editor + licence（见 `README.md` §7）。
+    """
+    interface = parse_forwarder_interface(root)
+    if not interface:
+        report.fail("C15", REL_TELEMETRY_INTERFACE, "文件缺失或解析不出接口方法")
+        return
+
+    implementations = find_forwarder_implementations(root)
+    if not implementations:
+        report.fail("C15", "<package>", "没有任何类实现 IRoTelemetryForwarder")
+        return
+
+    for rel, class_name, body in implementations:
+        methods = {}
+        for match in CS_METHOD_WITH_BODY_RE.finditer(body):
+            params = match.group(3).strip()
+            count = 0 if not params else len(split_top_level(params))
+            methods.setdefault(match.group(2), count)
+        for match in CS_PROPERTY_WITH_BODY_RE.finditer(body):
+            methods.setdefault(match.group(2), 0)
+
+        for name, expected in sorted(interface.items()):
+            if name not in methods:
+                report.fail("C15", "%s (%s)" % (rel, class_name),
+                            "没有实现接口方法 `%s`" % name)
+                continue
+            if methods[name] != expected:
+                report.fail("C15", "%s (%s)" % (rel, class_name),
+                            "`%s` 的参数个数是 %d，接口要求 %d"
+                            % (name, methods[name], expected))
+                continue
+            report.ok()
+
+
+def check_c16_no_telemetry_threads(root: str, report: Report) -> None:
+    """遥测转发实现里 **不得** 有后台线程 / 定时器。
+
+    **为什么**：
+      · 「关闭时零成本」——遥测链路不许自己起线程；
+      · **发送归原生侧**（原生遥测子系统有分级队列与重试），
+        C# 侧再起一个线程发事件就是 **两份发送逻辑**，必然漂移。
+    """
+    implementations = find_forwarder_implementations(root)
+    if not implementations:
+        report.fail("C16", "<package>", "没有任何类实现 IRoTelemetryForwarder")
+        return
+
+    for rel, class_name, body in implementations:
+        match = THREAD_SPAWN_RE.search(body)
+        if match:
+            report.fail("C16", "%s (%s)" % (rel, class_name),
+                        "遥测转发实现里出现了后台线程 / 定时器（`%s`）——"
+                        "发送归原生侧，关闭时也不该有额外线程"
+                        % match.group(0).strip())
+        else:
+            report.ok()
+
+
+# ---------------------------------------------------------------------------
 # 文件收集
 # ---------------------------------------------------------------------------
 
@@ -960,6 +1176,9 @@ CHECKS = (
     ("C11 package.json 合法", check_c11_package_json),
     ("C12 文件被 asmdef 覆盖且有文件头", check_c12_file_cover),
     ("C13 C# 括号配平", check_c13_braces_balanced),
+    ("C14 C# 侧不用规范事件的探测方法名", check_c14_no_spec_event_producer),
+    ("C15 转发出口实现对齐接口", check_c15_forwarder_alignment),
+    ("C16 转发实现无后台线程", check_c16_no_telemetry_threads),
 )
 
 

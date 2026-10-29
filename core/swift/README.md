@@ -254,7 +254,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 | **没有** Swift 适配器实现（AppsFlyer / MAX / OneSignal / Firebase 的 iOS adapter） | 适配器是 **独立 artifact**（`ro/adapters/adapters/ro-adapter-*-ios/`），由 **别的 agent** 按 `spec/adapter-interface.md` 写；本目录只提供 **协议** 与 **零反射注册表** |
 | **没有** 打包成 XCFramework / CocoaPods / SPM 发行物 | 发行流程在 `ro/.github/workflows/release.yml` 与主计划里；本目录只出源码包 |
 | **没有** Unity / Cocos 的 C++ 胶水层 | `ro/core/bindings/` 由别的 agent 负责。**但** Swift 侧的 C ABI（`RoCoreC` / `include/ro_core.h`）**已经**提供好了——见 §4.7 |
-| **没有** gzip 压缩的 HTTP 传输 | spec §6.3 写的是「批量 POST + gzip」；gzip 需要压缩算法，而本仓要求 **零第三方依赖**。`RoTelemetryTransport` 是 **可插拔** 的，客户可自行实现带 gzip 的传输 |
+| **没有** gzip 压缩的 HTTP 传输 | spec §6.3.1 规定「gzip **可选、默认不压缩**」，本端**正好落在默认口径上**；gzip 需要压缩算法，而本仓要求 **零第三方依赖**。`RoTelemetryTransport` 是 **可插拔** 的，客户可自行实现带 gzip 的传输（须自行确认端点支持解压） |
 | **没有** plan.bin 的 **生成**（构建侧） | 构建侧在 Rust（`ro/crates/ro-build`）；本目录只 **解码** |
 | **没有** YAML 解析器 | plan 是 **二进制**；YAML 由构建侧消化（`PlanLoader` 里没有任何 YAML/JSON 解析） |
 | **没有** 业务语义事件上报 | spec §1.1 的所有权条款：RO 只报 `ro.*` 命名空间 |

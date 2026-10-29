@@ -56,7 +56,7 @@ PY="$(ro_need_python)"
 
 ro_info "Unity 绑定目录: $(ro_rel "$UNITY_DIR")"
 
-# ---- 1. 静态一致性检查（C1–C13） -----------------------------------------
+# ---- 1. 静态一致性检查（C1–C16） -----------------------------------------
 set +e
 "$PY" "$UNITY_DIR/tools/check_unity_conformance.py"
 CONFORMANCE_RC=$?

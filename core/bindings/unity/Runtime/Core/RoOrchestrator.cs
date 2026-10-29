@@ -38,12 +38,26 @@ namespace RoUnity.Core
         /// </summary>
         public const int DefaultInitTimeoutMs = 5000;
 
+        /// <summary>
+        /// 报给遥测的 <c>priority</c>（遥测规范 §3）——Unity 侧 **拿不到真实值**。
+        /// </summary>
+        /// <remarks>
+        /// <c>priority</c> 来自 plan.bin 的 **动态段**（可热更旋钮），
+        /// 而 Unity 的 C# 宿主层 **只读静态段的 6 个 int**（见 <c>RoAbi.EntryRecordInts</c>），
+        /// 因此拿不到每个 entry 的优先级。
+        ///
+        /// 而 `priority` 是 `ro.sdk.init.begin` 的 **必填字段** —— 缺了整条事件会被服务端拒收，
+        /// 所以这里报 **0**（合法取值：0–999，语义是「仅用于解释排序」）。
+        /// </remarks>
+        public const int UnknownPriority = 0;
+
         private readonly IRoCoreBridge bridge;
         private readonly IRoAdapterFactory adapterFactory;
         private readonly IRoMainThreadDispatcher dispatcher;
         private readonly IRoClock clock;
         private readonly IRoLogger logger;
         private readonly IRoTelemetrySink telemetry;
+        private readonly IRoTelemetryForwarder telemetryForwarder;
 
         private readonly object gate = new object();
 
@@ -63,6 +77,24 @@ namespace RoUnity.Core
         private int spentInitMs;
         private int totalBudgetMs;
 
+        /// <summary>
+        /// 本会话全部 init 的 **累计耗时**（遥测规范 §3.2.3 的 `total_init_ms`）。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ **与 <see cref="spentInitMs"/> 是两回事**：
+        /// <c>spentInitMs</c> 是 **预算** 口径（只记成功的），而
+        /// <c>total_init_ms</c> ≡ **Σ 全部** `ro.sdk.init.end.duration_ms`
+        /// （**含**失败与超时，遥测规范 §3.2.3）。
+        /// Kotlin 侧同样是两个计数器（`BudgetExecutor.spentMs` / `HostExecutor.totalInitMs`）。
+        /// </remarks>
+        private int totalInitMs;
+
+        /// <summary>本会话 **成功**（<c>result = ok</c>）的 SDK 个数（`sdk_count`）。</summary>
+        private int succeededInitCount;
+
+        /// <summary>预算是否已经报过超限（本会话只报一次）。</summary>
+        private bool budgetReported;
+
         /// <summary>最近一次事件（只用于传给 Core 做诊断；Core 的判定不看它）。</summary>
         private int lastEventId = RoAbi.EventFirstFrame;
 
@@ -75,13 +107,18 @@ namespace RoUnity.Core
         /// <param name="clock">单调时钟。</param>
         /// <param name="logger">日志出口（可为空）。</param>
         /// <param name="telemetry">编排元数据出口（可为空 = 不上报）。</param>
+        /// <param name="telemetryForwarder">
+        /// 遥测 **转发** 出口（可为空 = 不上报）。
+        /// 它把编排事实交给原生侧的遥测子系统 —— **规范格式事件在原生侧产出**。
+        /// </param>
         public RoOrchestrator(
             IRoCoreBridge bridge,
             IRoAdapterFactory adapterFactory,
             IRoMainThreadDispatcher dispatcher,
             IRoClock clock,
             IRoLogger logger,
-            IRoTelemetrySink telemetry)
+            IRoTelemetrySink telemetry,
+            IRoTelemetryForwarder telemetryForwarder = null)
         {
             if (bridge == null) throw new ArgumentNullException("bridge");
             if (adapterFactory == null) throw new ArgumentNullException("adapterFactory");
@@ -94,6 +131,7 @@ namespace RoUnity.Core
             this.clock = clock;
             this.logger = logger;
             this.telemetry = telemetry;
+            this.telemetryForwarder = telemetryForwarder;
 
             this.state = RoState.CreateInitial();
         }
@@ -351,6 +389,11 @@ namespace RoUnity.Core
                 telemetry.OnConsentState(consentState, consentMode);
             }
 
+            if (telemetryForwarder != null)
+            {
+                telemetryForwarder.ConsentState(consentState, consentMode, null);
+            }
+
             Dispatch(RoAbi.EventConsentChanged);
         }
 
@@ -455,6 +498,11 @@ namespace RoUnity.Core
                         {
                             telemetry.OnSdkInitSkipped(sdkId, reason, state.ConsentState);
                         }
+
+                        if (telemetryForwarder != null)
+                        {
+                            telemetryForwarder.SdkInitSkipped(sdkId, reason, state.ConsentState);
+                        }
                     }
 
                     // Core 只产出 init / skip 两种动作（`core-abi.md` §5.4）。
@@ -468,18 +516,26 @@ namespace RoUnity.Core
             IRoAdapter adapter = adapterFactory.Create(entry.SdkId, entry.AdapterId);
             if (adapter == null)
             {
-                if (telemetry != null)
-                {
-                    telemetry.OnSdkInitEnd(entry.SdkId, 0, "exception", "adapter_not_found");
-                }
+                ReportInitEnd(entry.SdkId, 0, "exception", "adapter_not_found");
 
                 LogWarn("找不到适配器: sdk_id=" + entry.SdkId + " adapter_id=" + entry.AdapterId);
                 return;
             }
 
+            ReportBudgetIfExhausted(entry.SdkId);
+
             if (telemetry != null)
             {
                 telemetry.OnSdkInitBegin(entry.SdkId, entry.Trigger, entry.RequiresConsent);
+            }
+
+            if (telemetryForwarder != null)
+            {
+                telemetryForwarder.SdkInitBegin(
+                    entry.SdkId,
+                    entry.Trigger,
+                    UnknownPriority,
+                    entry.RequiresConsent);
             }
 
             if (entry.IsMainThread || adapter.RequiresMainThread)
@@ -489,6 +545,47 @@ namespace RoUnity.Core
             else
             {
                 StartWorkerInit(adapter, entry);
+            }
+        }
+
+        /// <summary>
+        /// 预算耗尽时 **报一次** <c>ro.budget.exceeded</c>（遥测规范 §2 的事件目录）。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ **只报，不改行为**：Unity 侧耗尽预算后的行为是「把超时压到 1ms」
+        /// （见 <see cref="EffectiveTimeoutMs"/>），与 Kotlin 侧「直接跳过」不同。
+        /// 本方法 **不** 改变这个行为——它只是让服务端 **看得见** 预算被耗尽过。
+        ///
+        /// 本会话 **只报一次**：预算耗尽后还剩几个 SDK 就会报几次，
+        /// 那会把「一次预算耗尽」放大成 N 条事件。
+        /// </remarks>
+        private void ReportBudgetIfExhausted(int sdkId)
+        {
+            if (totalBudgetMs <= 0)
+            {
+                // 预算不限（0 = unlimited）。
+                return;
+            }
+
+            int remaining = totalBudgetMs - spentInitMs;
+            if (remaining > 0)
+            {
+                return;
+            }
+
+            lock (gate)
+            {
+                if (budgetReported)
+                {
+                    return;
+                }
+
+                budgetReported = true;
+            }
+
+            if (telemetryForwarder != null)
+            {
+                telemetryForwarder.BudgetExceeded("init", spentInitMs, totalBudgetMs, sdkId);
             }
         }
 
@@ -536,10 +633,7 @@ namespace RoUnity.Core
 
                 if (!finished)
                 {
-                    if (telemetry != null)
-                    {
-                        telemetry.OnSdkInitEnd(entry.SdkId, (int)elapsed, "timeout", null);
-                    }
+                    ReportInitEnd(entry.SdkId, (int)elapsed, "timeout", null);
 
                     LogWarn("init 超时: sdk_id=" + entry.SdkId + " budget=" + budget + "ms");
                     return;
@@ -584,10 +678,7 @@ namespace RoUnity.Core
 
             if (!finished)
             {
-                if (telemetry != null)
-                {
-                    telemetry.OnSdkInitEnd(entry.SdkId, (int)elapsed, "timeout", null);
-                }
+                ReportInitEnd(entry.SdkId, (int)elapsed, "timeout", null);
 
                 LogWarn("init 超时: sdk_id=" + entry.SdkId + " budget=" + budget + "ms");
                 return;
@@ -601,10 +692,7 @@ namespace RoUnity.Core
         {
             if (failure != null)
             {
-                if (telemetry != null)
-                {
-                    telemetry.OnSdkInitEnd(entry.SdkId, (int)elapsedMs, "exception", failure.GetType().Name);
-                }
+                ReportInitEnd(entry.SdkId, (int)elapsedMs, "exception", failure.GetType().Name);
 
                 LogError("init 抛异常（已隔离，游戏不受影响）: sdk_id=" + entry.SdkId
                     + " " + failure.GetType().Name + ": " + failure.Message);
@@ -616,9 +704,36 @@ namespace RoUnity.Core
                 spentInitMs += (int)elapsedMs;
             }
 
+            ReportInitEnd(entry.SdkId, (int)elapsedMs, "ok", null);
+        }
+
+        /// <summary>
+        /// 上报一次 init 的结果（**两个出口**）：宿主出口 + 遥测转发出口。
+        /// </summary>
+        /// <remarks>
+        /// 顺带维护会话级聚合（遥测规范 §3.2.3）：
+        /// <c>total_init_ms</c> ≡ **Σ 全部** <c>ro.sdk.init.end.duration_ms</c>（**含**失败与超时）；
+        /// <c>sdk_count</c> = <c>result = ok</c> 的个数。
+        /// </remarks>
+        private void ReportInitEnd(int sdkId, int durationMs, string result, string resultDetail)
+        {
             if (telemetry != null)
             {
-                telemetry.OnSdkInitEnd(entry.SdkId, (int)elapsedMs, "ok", null);
+                telemetry.OnSdkInitEnd(sdkId, durationMs, result, resultDetail);
+            }
+
+            if (telemetryForwarder != null)
+            {
+                telemetryForwarder.SdkInitEnd(sdkId, durationMs, result, resultDetail);
+            }
+
+            lock (gate)
+            {
+                totalInitMs += durationMs;
+                if (result == "ok")
+                {
+                    succeededInitCount++;
+                }
             }
         }
 
@@ -673,6 +788,106 @@ namespace RoUnity.Core
                     return spentInitMs;
                 }
             }
+        }
+
+        // ------------------------------------------------------------------ 遥测
+
+        /// <summary>
+        /// 开启遥测（**宿主显式开启**；遥测规范 §6.3 —— 遥测 **默认关闭**）。
+        /// </summary>
+        /// <param name="options">宿主提供的配置（端点、会话上下文、SDK 版本表）。</param>
+        /// <returns>是否真的开启了。</returns>
+        /// <remarks>
+        /// **没调本方法 = 没有任何遥测**：转发出口全程空操作，
+        /// 不产生事件、不分配、不跨原生边界。
+        /// </remarks>
+        public bool EnableTelemetry(RoTelemetryOptions options)
+        {
+            if (telemetryForwarder == null)
+            {
+                LogWarn("没有遥测转发出口，遥测保持关闭");
+                return false;
+            }
+
+            if (!telemetryForwarder.IsAvailable)
+            {
+                LogWarn("当前平台没有可用的原生遥测链路，遥测保持关闭");
+                return false;
+            }
+
+            if (!telemetryForwarder.Install(options))
+            {
+                LogWarn("装上遥测失败（端点 / 平台 / 版本号缺失？），遥测保持关闭");
+                return false;
+            }
+
+            // 会话声明：显式发一次，让宿主 **当场** 知道有没有产出
+            //（规范 §3.2.1：遥测子系统在「第一条其它事件之前」也会自动补发，
+            //  两条路径合起来 **只会有一条**）。
+            telemetryForwarder.SessionStart();
+            return true;
+        }
+
+        /// <summary>
+        /// 结束遥测会话（发 <c>ro.session.end</c>；遥测规范 §3.2.2）。
+        /// </summary>
+        /// <returns>是否真的产出了会话结束事件。</returns>
+        public bool EndTelemetrySession()
+        {
+            if (telemetryForwarder == null)
+            {
+                return false;
+            }
+
+            int total;
+            int succeeded;
+            int deferred;
+            lock (gate)
+            {
+                total = totalInitMs;
+                succeeded = succeededInitCount;
+                deferred = DeferredSdkCount();
+            }
+
+            return telemetryForwarder.SessionEnd(total, succeeded, deferred);
+        }
+
+        /// <summary>冲一次遥测队列（P1 的「10 秒」规则需要宿主 **周期** 调用）。</summary>
+        public void FlushTelemetry()
+        {
+            if (telemetryForwarder == null)
+            {
+                return;
+            }
+
+            telemetryForwarder.Flush();
+        }
+
+        /// <summary>
+        /// 本会话结束时 **从未被调度** 的 SDK 个数（遥测规范 §3.2.3 的 <c>deferred_count</c>）。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ **口径的已知偏差**：规范说的是「**从未被调度的 enabled** SDK 个数」，
+        /// 而 Unity 的 C# 宿主层 **读不到 <c>enabled</c>**（它在 plan.bin 的动态段里，
+        /// C# 侧只读静态段的 6 个 int）——因此被 **配置关掉** 的 SDK 会被 **算进** deferred。
+        /// </remarks>
+        private int DeferredSdkCount()
+        {
+            int count = entryCount - CountBits(state.ExecutedMask) - CountBits(state.SkippedMask);
+            return count < 0 ? 0 : count;
+        }
+
+        /// <summary>数一个位掩码里有多少个位是 1（.NET Standard 2.1 没有 <c>BitOperations</c>）。</summary>
+        private static int CountBits(ulong mask)
+        {
+            int count = 0;
+            while (mask != 0UL)
+            {
+                mask &= mask - 1UL;
+                count++;
+            }
+
+            return count;
         }
 
         /// <summary>释放会话（应用退出时调用；不调用也不影响正确性）。</summary>

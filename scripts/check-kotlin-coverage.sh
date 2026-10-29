@@ -13,12 +13,17 @@
 #   2. **守住下限**：低于棘轮 → 判红（防回退）；距目标还差多少 → **打印出来**。
 #
 # 阈值分两档，**别混**：
-#   * 棘轮（threshold）= 当前实测值下取整 —— 低于它判红；
-#   * 目标（target）= 0.90 —— 主计划 T1.2 的验收线，**低于它只报缺口，不判红**。
+#   * 棘轮（threshold）= 0.95 —— 低于它判红；
+#   * 目标（target）= 0.90 —— 主计划 T1.2 的验收线。
 #
-# 为什么目标不判红：目标没达成是一个**已知的未完成项**（要补测试才达成），
+# 为什么当初分两档：目标没达成是一个**已知的未完成项**，
 # 而一道**长期红着**的门禁会被无视 —— 那等于没有门禁。
 # 棘轮保证「不会更差」，缺口在公开仓任务矩阵的 T1.2 行与闭源仓主计划里记账。
+#
+# ⚠️ **现在两档的关系变了**：实测 **97.36%** 已越过 0.90，
+# 于是**棘轮（0.95）被抬到验收线之上** → 门禁从此**真的会守住 0.90**，
+# 而不是「达标了仍然只打印缺口」。
+# 目标那一档保留着，是为了将来有人把棘轮调回去时**仍然说得清**它在守什么。
 #
 # 环境变量
 # --------
@@ -27,7 +32,11 @@
 #   RO_JACOCO_CLI         JaCoCo **CLI** jar 的路径（生成报告用）。
 #                         不给就复用 RO_JACOCO_AGENT —— `org.jacoco:jacoco` 这一个
 #                         uber-jar 里 agent 与 CLI 都有（自带 ASM），只下一个也够。
-#   RO_COVERAGE_THRESHOLD 棘轮下限，默认 0.74。
+#   RO_COVERAGE_THRESHOLD 棘轮下限，默认 0.95。
+#                         ⚠️ **为什么是 0.95**：实测已到 **97.36%**（2285/2347 行），
+#                         超过 T1.2 的 0.90 验收线 → 棘轮设在**验收线之上**，
+#                         门禁从此**真的会守住 0.90**，而不是「达标后仍只看缺口」。
+#                         留 ~2.4 个百分点的余量，好让新增源码（分母变大）不至于立刻顶红。
 #   RO_COVERAGE_TARGET    目标线，默认 0.90。
 #   RO_PYTHON             指定 Python 3 解释器。
 #
@@ -45,7 +54,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ROOT="${1:-$RO_REPO_ROOT}"
 KOTLIN_DIR="$ROOT/core/kotlin"
-THRESHOLD="${RO_COVERAGE_THRESHOLD:-0.74}"
+THRESHOLD="${RO_COVERAGE_THRESHOLD:-0.95}"
 TARGET="${RO_COVERAGE_TARGET:-0.90}"
 REPORT="$KOTLIN_DIR/build/jacoco/jacoco.xml"
 
@@ -83,9 +92,18 @@ export RO_JACOCO_AGENT
 export RO_JACOCO_CLI="${RO_JACOCO_CLI:-$RO_JACOCO_AGENT}"
 
 # ---- 跑一次带 agent 的测试并生成报告 ---------------------------------------
+# ⚠️ **为什么显式传 `-Dro.jacoco.agent=` / `-Dro.jacoco.cli=`**：
+#   Gradle **daemon 的环境变量是它启动时的快照**，复用 daemon 时**不会**刷新。
+#   只靠 `RO_JACOCO_AGENT` 环境变量 → 一旦复用了「启动时没有这个变量」的 daemon，
+#   就会读到空值（报「没有 JaCoCo」），甚至**静默用错一个 jar**。
+#   `-D` 走的是**每次构建的参数**，不受 daemon 快照影响。
+#   （环境变量仍然导出——给「新建 daemon」和直接手跑 `gradlew` 的场景兜底。）
 printf '\n--- Kotlin 覆盖率（JaCoCo） ---\n'
 set +e
-(cd "$KOTLIN_DIR" && "$GRADLE" --console=plain --offline jacocoReport)
+(cd "$KOTLIN_DIR" && "$GRADLE" --console=plain --offline \
+    "-Dro.jacoco.agent=$RO_JACOCO_AGENT" \
+    "-Dro.jacoco.cli=$RO_JACOCO_CLI" \
+    jacocoReport)
 rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then

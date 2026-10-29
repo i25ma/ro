@@ -57,7 +57,20 @@ class FileRemotePolicyCache(private val file: File) : RemotePolicyCache {
     override fun write(text: String) {
         val parent = file.parentFile
         if (parent != null && !parent.isDirectory) parent.mkdirs()
-        file.writeText(text, Charsets.UTF_8)
+        // ⚠️ **原子写**（先写临时文件再改名）。
+        //   直接 `file.writeText(...)` 会**先截断**目标文件 —— 进程在写一半被杀
+        //   就留下一个**截断的**缓存文件 → `RemotePolicyCodec.parse` 解析失败 →
+        //   `pollOnce()` 返回 `PollOutcome.None` → **缓存里的 kill_switch 丢失**
+        //   → 应用退回编译期计划：那个本该被关掉的 SDK 继续活着。
+        //   兄弟实现 `FileCrashStateStore.write()` 已经是这个写法
+        //   （crash-handler.md §3.4 的原子写规则），这里保持一致。
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            // 改名失败（跨设备 / 权限）→ 退化成直接覆盖。
+            file.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
     }
 }
 
