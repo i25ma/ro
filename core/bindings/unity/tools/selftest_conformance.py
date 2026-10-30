@@ -44,6 +44,12 @@ CHECKER = os.path.join(HERE, "check_unity_conformance.py")
 # 自检的临时目录必须 **复刻这个布局** —— 否则 C17 在自检里恒红，
 # 那样**每个用例都会「被抓住」**，自检就失去意义了（等于「什么都能抓」）。
 HARNESS_SOURCE = os.path.join(os.path.dirname(PACKAGE_ROOT), "unity-ci")
+
+# 仓库根（包根往上三层：`core/bindings/unity` → 仓库根）。
+REPO_ROOT = os.path.abspath(os.path.join(PACKAGE_ROOT, "..", "..", ".."))
+
+# Unity CI 的 workflow（相对仓库根）。
+UNITY_CI_WORKFLOW_REL = os.path.join(".github", "workflows", "unity-tests.yml")
 PACKAGE_DIR_NAME = "unity"
 HARNESS_DIR_NAME = "unity-ci"
 
@@ -181,7 +187,108 @@ CREATE_CASES = (
         "ci/TestProject/Packages/manifest.json",
         '{\n  "dependencies": {\n    "com.ro.unity": "file:../../"\n  }\n}\n',
     ),
+    (
+        # C18：把「片段」又放回旧位置 —— 两份 YAML 必然漂移
+        "C18",
+        "../unity-ci/unity-tests.yml",
+        "name: 片段副本（GitHub 不会跑它）\n",
+    ),
 )
+
+
+# C18 的注入点：改 **workflow 文件**。
+#
+# ⚠️ workflow **不在包目录里**，所以它不能走 CASES 那套「相对包根」的机制 ——
+#    单开一套，并且每条都对应「licence 串行三道闸」里的一道。
+#
+# 每条用例：(检查项 ID, 标签, 作业 id 或 None=workflow 级, 要删掉的原文)
+#
+# ⚠️ **必须限定在作业块内**：`max-parallel: 1` 与 `UNITY_LICENSE: ...` 在
+#    两个作业里 **各出现一次**；不限定的话「删掉 il2cpp 的」实际删的是
+#    editmode 的 —— 用例名不副实，而它**仍然会红** → 自检看不出这个错。
+WORKFLOW_CASES = (
+    (
+        "C18",
+        "unity-editmode 的 max-parallel 被删掉（矩阵内并发激活）",
+        "unity-editmode",
+        "      max-parallel: 1\n",
+    ),
+    (
+        "C18",
+        "unity-il2cpp 的 max-parallel 被删掉",
+        "unity-il2cpp",
+        "      max-parallel: 1\n",
+    ),
+    (
+        "C18",
+        "unity-il2cpp 的 needs 被删掉（跨作业并发激活）",
+        "unity-il2cpp",
+        "    needs: [unity-editmode]\n",
+    ),
+    (
+        "C18",
+        "workflow 的 concurrency 组被删掉（跨运行并发激活）",
+        None,
+        "concurrency:\n  group: unity-licence\n  cancel-in-progress: false\n",
+    ),
+    (
+        "C18",
+        "unity-editmode 的 unityVersion 矩阵被清空（什么都不跑却显示绿）",
+        "unity-editmode",
+        '          - "2022.3.62f1"\n',
+    ),
+    (
+        "C18",
+        "unity-editmode 的 UNITY_LICENSE 引用被删掉（跑起来必红）",
+        "unity-editmode",
+        "          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n",
+    ),
+)
+
+
+def _job_line_ranges(lines):
+    """找出 `jobs:` 段里每个作业的 (起始行, 结束行) 区间。"""
+    starts = []
+    in_jobs = False
+    for i, ln in enumerate(lines):
+        if re.match(r"^jobs:\s*$", ln):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", ln)
+        if m:
+            starts.append((m.group(1), i))
+    ranges = {}
+    for idx, (jid, start) in enumerate(starts):
+        end = starts[idx + 1][1] if idx + 1 < len(starts) else len(lines)
+        ranges[jid] = (start, end)
+    return ranges
+
+
+def _remove_from_job(text, job_id, needle):
+    """从 workflow 文本里删掉一段原文，返回新文本；找不到返回 None。
+
+    `job_id` 为 None 时删整份文件里的第一处；否则**只在那个作业的块里**删。
+    """
+    lines = text.splitlines(keepends=True)
+    n = needle.count("\n")
+
+    if job_id is None:
+        chunk = "".join(lines)
+        if needle not in chunk:
+            return None
+        return chunk.replace(needle, "", 1)
+
+    ranges = _job_line_ranges(lines)
+    if job_id not in ranges:
+        return None
+    start, end = ranges[job_id]
+    for i in range(start, end):
+        if "".join(lines[i:i + n]) == needle:
+            del lines[i:i + n]
+            return "".join(lines)
+    return None
 
 
 IGNORED = shutil.ignore_patterns(
@@ -192,27 +299,39 @@ IGNORED = shutil.ignore_patterns(
 
 
 def copy_package(destination: str) -> str:
-    """把 **包** 与 **CI 测试工程** 复制到 destination，返回包的根目录。
+    """把 **包**、**CI 测试工程** 与 **Unity CI 的 workflow** 复制到 destination。
 
-    布局必须与真实仓库一致（两者是 **兄弟**）：
+    布局必须与真实仓库一致：
 
-        <destination>/unity/          ← 包
-        <destination>/unity-ci/       ← CI 测试工程
+        <destination>/core/bindings/unity/               ← 包
+        <destination>/core/bindings/unity-ci/            ← CI 测试工程（包的兄弟）
+        <destination>/.github/workflows/unity-tests.yml  ← Unity CI 的 workflow
 
-    ⚠️ 这一条不是洁癖：C17 会检查「测试工程在包目录之外」且「`file:` 路径
-    解析到包根」。若这里只复制包、不复制测试工程，C17 在自检里就会 **恒红** →
+    ⚠️ 这一条不是洁癖：
+      · C17 会检查「测试工程在包目录之外」且「`file:` 路径解析到包根」；
+      · C18 会检查「workflow 在 `.github/workflows/` 下」且「licence 串行三道闸齐全」。
+    若这里不复制测试工程与 workflow，C17 / C18 在自检里就会 **恒红** →
     **每个用例都会「被抓住」** → 自检变成「什么都能抓」，等于没有。
     """
-    package_dest = os.path.join(destination, PACKAGE_DIR_NAME)
+    bindings = os.path.join(destination, "core", "bindings")
+    os.makedirs(bindings, exist_ok=True)
+
+    package_dest = os.path.join(bindings, PACKAGE_DIR_NAME)
     shutil.copytree(PACKAGE_ROOT, package_dest, ignore=IGNORED, dirs_exist_ok=True)
 
     if os.path.isdir(HARNESS_SOURCE):
         shutil.copytree(
             HARNESS_SOURCE,
-            os.path.join(destination, HARNESS_DIR_NAME),
+            os.path.join(bindings, HARNESS_DIR_NAME),
             ignore=IGNORED,
             dirs_exist_ok=True,
         )
+
+    wf_src = os.path.join(REPO_ROOT, UNITY_CI_WORKFLOW_REL)
+    if os.path.isfile(wf_src):
+        wf_dst = os.path.join(destination, UNITY_CI_WORKFLOW_REL)
+        os.makedirs(os.path.dirname(wf_dst), exist_ok=True)
+        shutil.copy2(wf_src, wf_dst)
 
     return package_dest
 
@@ -299,7 +418,31 @@ def main(argv=None) -> int:
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
-    total = len(CASES) + len(CREATE_CASES)
+    # --- 用例三：改 workflow（它不在包目录里，单独一套机制）------------------
+    for check_id, label, job_id, needle in WORKFLOW_CASES:
+        temp_root = tempfile.mkdtemp(prefix="ro-unity-selftest-")
+        try:
+            package_root = copy_package(temp_root)
+            target = os.path.join(temp_root, UNITY_CI_WORKFLOW_REL)
+            with open(target, "r", encoding="utf-8") as fh:
+                text = fh.read()
+
+            mutated = _remove_from_job(text, job_id, needle)
+            if mutated is None:
+                print("BROKEN\t%s\t%s\t注入点不存在（用例本身过期）" % (check_id, label))
+                failures += 1
+                continue
+
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(mutated)
+
+            code, output = run_checker(package_root)
+            if not judge(check_id, label, code, output, args.verbose):
+                failures += 1
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
+
+    total = len(CASES) + len(CREATE_CASES) + len(WORKFLOW_CASES)
     print(
         "SELFTEST\tcases=%d\tcaught=%d\tmissed=%d"
         % (total, total - failures, failures)

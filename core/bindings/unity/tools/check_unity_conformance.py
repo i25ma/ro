@@ -39,6 +39,7 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
   C16 遥测转发实现里 **不得** 有后台线程 / 定时器
   C17 CI 测试工程必须在 **包目录之外**，且用 `file:` 正确引用本包、
       并把本包列入 `testables`（否则包里的 Tests/ 不编译 → CI 跑 0 个用例还显示绿）
+  C18 Unity CI 的 workflow 必须在 `.github/workflows/` 下，且 licence 串行三道闸齐全
 
 用法
 ----
@@ -89,6 +90,25 @@ PACKAGE_NAME = "com.ro.unity"
 #    仓库里的实际布局：`core/bindings/unity`（包）与 `core/bindings/unity-ci`
 #    （测试工程）是 **兄弟**。
 REL_HARNESS_DIR = os.path.join("..", "unity-ci", "TestProject")
+
+# Unity CI 的 workflow 相对 **包根** 的位置。
+#
+# ⚠️ 它必须在 `.github/workflows/` 下 —— GitHub **只认那个目录**。
+#    它此前放在 `core/bindings/unity-ci/unity-tests.yml`，于是 GitHub
+#    **从来没跑过它**（而那段 CI 片段一直看起来是「已就位」的）。
+REL_UNITY_CI_WORKFLOW = os.path.join(
+    "..", "..", "..", ".github", "workflows", "unity-tests.yml"
+)
+
+# 「片段」的旧位置。**只允许存在 workflow 一份** —— 两份 YAML 迟早漂移，
+# 而漂移的那份正是「真正在跑」的那份的风险来源。
+REL_UNITY_CI_FRAGMENT = os.path.join("..", "unity-ci", "unity-tests.yml")
+
+# Unity CI 里必须串行的两个 licence 作业。
+UNITY_CI_LICENCE_JOBS = ("unity-editmode", "unity-il2cpp")
+
+# GameCI 要的三个 secret。少一个就是「跑起来必红」。
+UNITY_CI_SECRETS = ("UNITY_LICENSE", "UNITY_EMAIL", "UNITY_PASSWORD")
 
 # Unity 自己生成的目录（扫描时要跳过，否则会把 `Library/` 里的东西当成源码）。
 UNITY_GENERATED_DIRS = (".git", "Library", "Temp", "Logs", "UserSettings", "obj", "bin")
@@ -1265,6 +1285,215 @@ def collect_source_files(root: str) -> list:
     return result
 
 
+def _workflow_concurrency_group(text: str):
+    """取 workflow 级 `concurrency.group` 的值；没有则返回 None。
+
+    ⚠️ 只认 **顶层** 的 `concurrency:`，且 `group:` 必须是它的 **直接子键**
+    （缩进 2 空格）—— 否则作业里随便一个叫 `group` 的键就能冒充。
+    """
+    m = re.search(r"^concurrency:\s*$", text, re.M)
+    if not m:
+        return None
+    for ln in text[m.end():].splitlines():
+        if not ln.strip():
+            continue
+        if not ln[0].isspace():
+            break
+        g = re.match(r"^  group:\s*(\S+)\s*$", ln)
+        if g:
+            return g.group(1)
+    return None
+
+
+def _parse_unity_ci_workflow(text: str) -> dict:
+    """从 Unity CI 的 workflow 文本里抽出 C18 要看的几件事。
+
+    只解析本门禁需要的那一小片结构，**不引入 YAML 依赖** ——
+    门禁不能因为环境差异（有没有 PyYAML）而改变判定。
+
+    返回：{作业 id: {"needs": [...], "max_parallel": str|None,
+                     "versions": [...], "secrets": set()}}
+
+    ⚠️ 三处容易写错的地方（都踩过）：
+      ① **只有 `jobs:` 段里的两空格键才是作业 id** —— `on:` 段里的
+         `pull_request` / `push` 同样是两空格缩进，不分段就会混进来；
+      ② **版本列表上方通常有一整段注释**（「绿了之后放开成这三个版本」），
+         注释行 **不结束** 列表 —— 把它当成结束 → 矩阵被误判成空 →
+         真实仓库恒红；
+      ③ **secret 必须按作业归属** —— 只查「整份文件里出现过」的话，
+         删掉其中一个作业的引用照样查不出来。
+    """
+    jobs = {}
+    cur = None
+    in_jobs = False
+    in_versions = False
+
+    for ln in text.splitlines():
+        # --- 顶层：`jobs:` 段的开始与结束 ------------------------------------
+        if re.match(r"^jobs:\s*$", ln):
+            in_jobs = True
+            cur = None
+            in_versions = False
+            continue
+        if in_jobs and ln and not ln[0].isspace() and not ln.startswith("#"):
+            in_jobs = False
+            cur = None
+            in_versions = False
+            continue
+        if not in_jobs:
+            continue
+
+        # --- 作业头 -----------------------------------------------------------
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", ln)
+        if m:
+            cur = m.group(1)
+            jobs[cur] = {
+                "needs": [],
+                "max_parallel": None,
+                "versions": [],
+                "secrets": set(),
+            }
+            in_versions = False
+            continue
+
+        if cur is None:
+            continue
+        job = jobs[cur]
+
+        # 这一行引用的 secret（**按作业归属**）。
+        for name in re.findall(r"secrets\.([A-Za-z0-9_]+)", ln):
+            job["secrets"].add(name)
+
+        m2 = re.match(r"^    needs:\s*\[(.*)\]\s*$", ln)
+        if m2:
+            job["needs"] = [
+                x.strip().strip("'\"") for x in m2.group(1).split(",") if x.strip()
+            ]
+            continue
+
+        m3 = re.match(r"^      max-parallel:\s*(\S+)\s*$", ln)
+        if m3:
+            job["max_parallel"] = m3.group(1)
+            continue
+
+        if re.match(r"^        unityVersion:\s*$", ln):
+            in_versions = True
+            continue
+
+        if in_versions:
+            stripped = ln.strip()
+            # ⚠️ 注释行与空行 **不结束** 版本列表。
+            if not stripped or stripped.startswith("#"):
+                continue
+            m5 = re.match(r"^          -\s*(.+?)\s*$", ln)
+            if m5:
+                job["versions"].append(m5.group(1).strip().strip("'\""))
+                continue
+            in_versions = False
+
+    return jobs
+
+
+def check_c18_unity_ci_workflow(root: str, report: Report) -> None:
+    """Unity CI 的 workflow 必须在 `.github/workflows/` 下，且 **licence 串行三道闸**齐全。
+
+    **为什么需要这一项**（2026-10-30 接入 Unity CI 时才暴露出来的事实）：
+
+    Unity Personal 的 licence **一次只能激活一个**。并发激活会让 Unity 启动
+    数秒内 exit -1（GameCI 官方记录的 LICENSE 类故障）→ 门禁**随机地红**。
+
+    「随机红」比「确定地红」危险得多：确定地红只浪费一次排查；随机红会让人
+    **不再相信这个信号** —— 而一个不被相信的门禁等于没有门禁。
+
+    所以串行化必须由**三道闸**同时成立，缺一道就回到随机红：
+      ① workflow 级 `concurrency` —— 不同**运行**之间不并发
+         （`pull_request` 与 `push` 两轮可能同时在跑）；
+      ② `unity-editmode` 的 `max-parallel: 1` —— 矩阵内部不并发；
+      ③ `unity-il2cpp` 的 `needs` 含 `unity-editmode` —— 跨**作业**不并发。
+
+    另外三条：
+      · `unityVersion` 矩阵**不得为空** —— 空矩阵 = 作业什么都不跑 = **显示绿**，
+        而一个用例都没跑（与 C17 的 `testables` 同一类失败）；
+      · **每个** licence 作业都得引用那三个 secret —— 少一个就是「跑起来必红」；
+      · **不得存在「片段」副本**。曾经那份 YAML 放在
+        `core/bindings/unity-ci/unity-tests.yml` —— 不在 `.github/workflows/` 下，
+        GitHub 从来没跑过它，而它在文档里一直看起来是「已就位」。
+    """
+    wf_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_WORKFLOW))
+    wf_rel = os.path.relpath(wf_path, root).replace(os.sep, "/")
+    frag_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_FRAGMENT))
+    frag_rel = os.path.relpath(frag_path, root).replace(os.sep, "/")
+
+    # --- 规则一：不得存在「片段」副本 ----------------------------------------
+    if os.path.isfile(frag_path):
+        report.fail("C18", frag_rel,
+                    "这里还有一份 Unity CI 的 YAML —— 它不在 `.github/workflows/` 下，"
+                    "GitHub 不会跑它；留着两份必然漂移，而漂移的那份正是"
+                    "「真正在跑」的那份的风险来源")
+    else:
+        report.ok()
+
+    if not os.path.isfile(wf_path):
+        report.fail("C18", wf_rel,
+                    "找不到 Unity CI 的 workflow —— 它必须在 `.github/workflows/` 下"
+                    "（GitHub **只认那个目录**；放在别处就永远不会被跑）")
+        return
+    report.ok()
+
+    text = read_text(wf_path)
+    jobs = _parse_unity_ci_workflow(text)
+
+    # --- 规则二：跨运行的并发闸（concurrency） -------------------------------
+    if _workflow_concurrency_group(text):
+        report.ok()
+    else:
+        report.fail("C18", wf_rel,
+                    "workflow 没有顶层 `concurrency.group` —— `pull_request` 与 "
+                    "`push` 两轮运行会**同时**去激活 licence（`max-parallel` 只管"
+                    "作业内部，管不到跨运行）→ 并发激活 → Unity 启动数秒内 "
+                    "exit -1 → **随机红**")
+
+    # --- 规则三/四/五/六：逐作业 ---------------------------------------------
+    for job_id in UNITY_CI_LICENCE_JOBS:
+        job = jobs.get(job_id)
+        if job is None:
+            report.fail("C18", wf_rel, "缺少作业 `%s`" % job_id)
+            continue
+
+        if job["max_parallel"] == "1":
+            report.ok()
+        else:
+            report.fail("C18", wf_rel,
+                        "作业 `%s` 的 `max-parallel` 不是 1（实际 %r）—— "
+                        "Personal licence 一次只能激活一个，并发激活会让 Unity "
+                        "启动数秒内 exit -1" % (job_id, job["max_parallel"]))
+
+        if not job["versions"]:
+            report.fail("C18", wf_rel,
+                        "作业 `%s` 的 `unityVersion` 矩阵是空的 —— 空矩阵 = "
+                        "**什么都不跑却显示绿**（与 C17 的 `testables` 同一类失败）"
+                        % job_id)
+        else:
+            report.ok()
+
+        for secret in UNITY_CI_SECRETS:
+            if secret in job["secrets"]:
+                report.ok()
+            else:
+                report.fail("C18", wf_rel,
+                            "作业 `%s` 没有引用 `secrets.%s` —— 少一个就是"
+                            "「跑起来必红」" % (job_id, secret))
+
+    il2cpp = jobs.get("unity-il2cpp") or {}
+    if "unity-editmode" in (il2cpp.get("needs") or []):
+        report.ok()
+    else:
+        report.fail("C18", wf_rel,
+                    "`unity-il2cpp` 的 `needs` 里没有 `unity-editmode` —— "
+                    "两个 licence 作业会**同时**激活 → 并发激活 → exit -1 → "
+                    "**随机红**")
+
+
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
@@ -1287,6 +1516,8 @@ CHECKS = (
     ("C15 转发出口实现对齐接口", check_c15_forwarder_alignment),
     ("C16 转发实现无后台线程", check_c16_no_telemetry_threads),
     ("C17 CI 测试工程在包外且 file: 引用正确", check_c17_test_harness_layout),
+    ("C18 Unity CI workflow 在 workflows/ 下且 licence 串行三道闸齐全",
+     check_c18_unity_ci_workflow),
 )
 
 

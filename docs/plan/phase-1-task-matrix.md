@@ -81,7 +81,7 @@
 
 | ID | 任务 | 里程碑 | 依赖 | 本仓产物路径 | 状态 |
 |---|---|---|---|---|---|
-| T3.1 | Unity Adapter：`RuntimeInitializeOnLoadMethod` 挂载 + IL2CPP 桥（JNI / ObjC） | M3 | T1.5 | `core/bindings/unity/`（Runtime / Editor / Plugins Android+iOS / Interop / Tests）、`core/bindings/unity-ci/`（GitHub Actions 片段 + TestProject，**在包目录之外**）、`core/bindings/unity/tools/check_unity_conformance.py`（**17 项静态检查 / 274 条断言**）+ `selftest_conformance.py`（注入缺陷自检 **18/18 全部抓到**）、`docs/onboarding/unity.md`；**静态一致性那一半已接进 `ci.yml` 的 `unity-static-conformance` 作业**（**不需要 Unity，也不需要 licence**，本机实测 274 项断言 / 0 违规） | **部分实现**（✅ **2026-10-30：C# 层第一次被真编译器编译** —— 本机 Unity 6000.6.7f1 + Personal licence，EditMode **26/26 全绿**；真跑挖出 4 个只有编译/运行才能发现的缺陷并已修复。**仍未闭合**：IL2CPP / PlayMode 后端（本机没装 IL2CPP 模块）、另外两个 Unity 版本（2021.3 / 2022.3）、以及 **GitHub 上的真编译**（片段写在 `core/bindings/unity-ci/unity-tests.yml`，**不在 `.github/workflows/` 下**，所以此前从未被 GitHub 跑过）） |
+| T3.1 | Unity Adapter：`RuntimeInitializeOnLoadMethod` 挂载 + IL2CPP 桥（JNI / ObjC） | M3 | T1.5 | `core/bindings/unity/`（Runtime / Editor / Plugins Android+iOS / Interop / Tests）、`core/bindings/unity-ci/`（TestProject，**在包目录之外**）、`.github/workflows/unity-tests.yml`（**真编译那两半的 workflow**）、`core/bindings/unity/tools/check_unity_conformance.py`（**18 项静态检查 / 288 条断言**）+ `selftest_conformance.py`（注入缺陷自检 **25/25 全部抓到**）、`docs/onboarding/unity.md`；**静态一致性那一半已接进 `ci.yml` 的 `unity-static-conformance` 作业**（**不需要 Unity，也不需要 licence**，本机实测 288 项断言 / 0 违规） | **部分实现**（✅ **2026-10-30：C# 层第一次被真编译器编译** —— 本机 Unity 6000.6.7f1 + Personal licence，EditMode **26/26 全绿**；真跑挖出 7 处只有编译/运行才能发现的缺陷（4 处代码 + 3 处结构性）并已修复。**仍未闭合**：IL2CPP / PlayMode 后端（本机没装 IL2CPP 模块）、另外两个 Unity 版本（2021.3 / 6000）、以及 **GitHub 上的首跑结果**（workflow 已接进 `.github/workflows/unity-tests.yml`，第一轮只跑 `2022.3.62f1` 验 licence 通路，绿了再放开矩阵；licence 串行化由 **C18** 守住三道闸）） |
 | T3.2 | 原生 Android Adapter（供 Cocos / 自研使用） | M3 | T1.5 | `adapters/adapter-api/`（**SPI 唯一真源**）、`adapters/adapters/`（8 个适配器 + registry）、`adapters/stubs/`、`adapters/conformance/`、`adapters/testkit/` | **部分实现**（**「纯 Android 工程一行代码接入」需 Android SDK 验证**） |
 | T3.3 | AppsFlyer 适配器（含 ATT 门闩集成） | M3 | T2.1,T3.1 | `adapters/adapters/ro-adapter-appsflyer-android/`、`.../ro-adapter-appsflyer-ios/`（代码已就位） | **受阻（需真机或客户）** |
 | T3.4 | AppLovin MAX 适配器 | M3 | T2.2,T3.1 | `adapters/adapters/ro-adapter-max-android/`、`.../ro-adapter-max-ios/`（代码已就位） | **受阻（需真机或客户）** |
@@ -139,7 +139,7 @@
 | T0.4 / T0.5 / T1.10 | Android SDK + 物理设备 / macOS + Xcode + 物理设备 | 设备农场 CI（主计划 M0/M1 的前置条件） |
 | T0.6 / T0.10 | 2 家试点游戏的 release 包 + 书面确认 | 商务（PM） |
 | T2.1 / T2.2 / T2.5 / T2.6 | Xcode / Android SDK + 设备 + 抓包环境 | 同上 |
-| T3.1 | Unity Editor + `UNITY_LICENSE` secret + 三个 Unity 版本 × Mono/IL2CPP 矩阵 | Unity CI（`core/bindings/unity-ci/unity-tests.yml` 已就位） |
+| T3.1 | Unity Editor + `UNITY_LICENSE` secret + 三个 Unity 版本 × Mono/IL2CPP 矩阵 | Unity CI（`.github/workflows/unity-tests.yml` 已就位，**首跑结果待确认**） |
 | T3.3 – T3.6 | 真实第三方 SDK 二进制 + 真机（字节码断言与抓包验证）——**适配器代码已就位，缺的是验收证据** | 适配器 owner + 真机环境 |
 | T3.8 | 低配真机（Android ≤4GB RAM / iPhone ≤iPhone XR 档） | 设备农场 |
 | T5.1 / T5.2 | 2–3 个真实游戏 + 完整发版周期 | 商务 + 客户 |

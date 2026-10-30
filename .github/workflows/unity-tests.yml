@@ -1,28 +1,24 @@
 name: Unity (RO 绑定)
 
 # =============================================================================
-# RO Unity 绑定的 CI 片段。
+# RO Unity 绑定的 CI —— **需要 Unity licence 的那两半**
 #
-# ⚠️ **只有「需要 licence 的那两半」尚未接入 `.github/workflows/ci.yml`**。
-#    `static-conformance` 那一半**已经接了**（主 CI 的 `unity-static-conformance`
-#    作业），它不需要 Unity 也不需要 licence。
-#    启用步骤见 `ci/README.md`。
-#
-# 现状：`ci.yml` 里已经有 `unity-static-conformance` 作业（不含 Unity Editor）。
-#
-# 本片段覆盖三件事：
-#   1. `static-conformance` —— 静态一致性检查（**不需要 Unity**，任何 runner 都能跑）；
-#   2. `unity-editmode`    —— 三个 Unity 版本 × EditMode 测试（= Mono 后端）；
-#   3. `unity-il2cpp`       —— IL2CPP 后端的 PlayMode 测试（真机级后端）。
+# 三件事的分工：
+#   · `static-conformance` —— 静态一致性检查（**不需要 Unity**，任何 runner 都能跑）
+#     **已经在主 CI 里**（`.github/workflows/ci.yml` 的 `unity-static-conformance`
+#     作业），本文件**不重复**它 —— 同一个检查跑两遍只是浪费 runner，
+#     而两份配置迟早会漂移。
+#   · `unity-editmode` —— Unity 版本矩阵 × EditMode 测试（= Mono 后端）；
+#   · `unity-il2cpp`  —— IL2CPP 后端的 PlayMode 测试。
 #
 # 三个 Unity 版本对应主计划 T3.1 的验收标准：
 #   「Unity 2021.3 / 2022.3 / 6000 三个版本均可编译运行；IL2CPP 与 Mono 两种后端均通过」。
 #
 # -----------------------------------------------------------------------------
-# ⚠️ licence 路线：**Unity Personal（免费）**（2026-10-29 决定）
+# ⚠️ licence 路线：**Unity Personal（免费）**（2026-10-29 决定；secret 已于 2026-10-30 设好）
 # -----------------------------------------------------------------------------
 # 仓库 secret 沿用 GameCI 的三个：`UNITY_LICENSE`（.ulf 文件内容）/
-# `UNITY_EMAIL` / `UNITY_PASSWORD` —— 与本片段原本就写好的那三个一致，**不用改**。
+# `UNITY_EMAIL` / `UNITY_PASSWORD`。
 #
 # 路线 1（免费）成立的前提与代价（都是实测过的硬事实，不是推测）：
 #   · Unity Personal 可用于**商业开发**，门槛是「与 Unity 相关的项目收入 +
@@ -33,12 +29,44 @@ name: Unity (RO 绑定)
 #   · ⚠️ **Unity 已不再支持 Personal 的手动激活入口**（GameCI 官方记录）：
 #     只能走 `https://license.unity3d.com/manual` 上传 `.alf`。
 #   · ⚠️ **并发激活会让 Unity 启动数秒内 exit -1**（GameCI 官方记录的 LICENSE 类
-#     故障，处置是等 30 秒重试）。→ **下面的两个 licence 作业必须串行**，
-#     见各自的 `max-parallel: 1` 与 `needs`。
+#     故障，处置是等 30 秒重试）。
 #
-# → 因此这两个作业**不是「矩阵并行跑」**，而是**一个一个排队激活 licence**。
+# → 因此这三个作业**不是「矩阵并行跑」**，而是**一个一个排队激活 licence**。
 #   这个取舍是路线 1 的直接代价：3 个版本 × 2 个后端 = 6 次串行激活，
 #   整轮会慢，但**不会随机地红**（随机红的门禁会被忽略）。
+#
+# -----------------------------------------------------------------------------
+# ⚠️ 串行激活的**三道闸**，少一道就会出现「随机红」
+# -----------------------------------------------------------------------------
+#   ① **本 workflow 的 `concurrency`** —— 不同**运行**之间不并发。
+#      `pull_request` 与 `push` 两轮可能同时在跑；没有这道闸，它们会**同时**
+#      去激活 licence。`max-parallel` 只管**本作业内部**，管不到跨作业、更管不到
+#      跨运行。
+#   ② **`unity-editmode` 的 `max-parallel: 1`** —— 矩阵内部不并发。
+#   ③ **`unity-il2cpp` 的 `needs: [unity-editmode]`** —— 跨**作业**不并发。
+#
+# -----------------------------------------------------------------------------
+# ⚠️ 第一轮：**只跑一个版本**（2022.3.62f1）—— 先验 licence 通路
+# -----------------------------------------------------------------------------
+# 6 次串行激活意味着「第一轮就红」的代价是**几小时**；而 licence 通路本身
+# 完全可以单独验（一个版本 = 一次激活 = 几分钟）。
+# 所以第一轮刻意只留一个版本 —— **它验证的是「licence 能不能用」**，
+# 不是「三个版本都过」。
+#
+# ⚠️ **绿了之后**把两个作业的 `unityVersion` 矩阵放开成三个版本：
+#      - "2021.3.62f1"
+#      - "2022.3.62f1"
+#      - "6000.0.40f1"
+#   （`6000.0.40f1` 与本机验过的 `6000.6.7f1` 不是同一个版本 —— 矩阵用的是
+#    game-ci 镜像里存在的版本号。）
+#
+# -----------------------------------------------------------------------------
+# ⚠️ 这一份文件**就是**它自己（不是「片段的副本」）
+# -----------------------------------------------------------------------------
+# 之前它放在 `core/bindings/unity-ci/unity-tests.yml`，**不在 `.github/workflows/`
+# 下** → GitHub 从来没跑过它。现在它被**移**到 `.github/workflows/unity-tests.yml`
+# （不是复制）—— 复制会留下两份迟早漂移的 YAML，而漂移的那份正是**真正在跑**的
+# 那份的风险来源。
 # =============================================================================
 
 on:
@@ -54,37 +82,24 @@ on:
     paths:
       - "core/bindings/unity/**"
       - "core/bindings/unity-ci/**"
+      - ".github/workflows/unity-tests.yml"
+
+# ⚠️ 全局一个组：Unity Personal 的 licence **一次只能激活一个**。
+#    没有这道闸，`pull_request` 与 `push` 两轮运行会**同时**去激活 → exit -1。
+concurrency:
+  group: unity-licence
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. 静态一致性检查 —— 不需要 Unity，也不需要 licence
-  # ---------------------------------------------------------------------------
-  static-conformance:
-    name: 静态一致性检查
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: 静态检查（C1–C16）
-        run: python core/bindings/unity/tools/check_unity_conformance.py
-
-      - name: 检查器自检（证明检查器不是空转）
-        run: python core/bindings/unity/tools/selftest_conformance.py
-
-  # ---------------------------------------------------------------------------
-  # 2. EditMode 测试 = Mono 后端
+  # 1. EditMode 测试 = Mono 后端
   # ---------------------------------------------------------------------------
   unity-editmode:
     name: EditMode (${{ matrix.unityVersion }})
     runs-on: ubuntu-latest
-    needs: static-conformance
     strategy:
       fail-fast: false
       # ⚠️ **max-parallel: 1 是路线 1（Unity Personal）的硬要求**，不是调优：
@@ -93,9 +108,12 @@ jobs:
       max-parallel: 1
       matrix:
         unityVersion:
-          - "2021.3.62f1"
+          # ⚠️ **第一轮只留一个版本**（先验 licence 通路）。
+          #    绿了之后放开成：
+          #      - "2021.3.62f1"
+          #      - "2022.3.62f1"
+          #      - "6000.0.40f1"
           - "2022.3.62f1"
-          - "6000.0.40f1"
     steps:
       - uses: actions/checkout@v4
 
@@ -120,24 +138,29 @@ jobs:
           artifactsPath: unity-artifacts-${{ matrix.unityVersion }}
 
   # ---------------------------------------------------------------------------
-  # 3. IL2CPP 后端
+  # 2. IL2CPP 后端
+  #
+  #    ⚠️ `needs` 里**必须有 `unity-editmode`**：否则本作业会和 EditMode 那一组
+  #    **同时**去激活 licence → 又是并发激活 → exit -1。
+  #    `max-parallel: 1` 只管**本作业内部**，管不到**跨作业**的并发。
+  #
+  #    顺带的好处：**两个失败原因被这条边分开了** ——
+  #      · licence 不通 → EditMode 红、IL2CPP 跳过；
+  #      · licence 通但 Linux 缺 IL2CPP 模块 → EditMode 绿、IL2CPP 红。
+  #    一眼就能看出是哪一个原因。
   # ---------------------------------------------------------------------------
   unity-il2cpp:
     name: IL2CPP (${{ matrix.unityVersion }})
     runs-on: ubuntu-latest
-    # ⚠️ `needs` 里**加上 `unity-editmode`**：否则本作业会和 EditMode 那一组
-    # **同时**去激活 licence → 又是并发激活 → exit -1。
-    # `max-parallel: 1` 只管**本作业内部**，管不到**跨作业**的并发。
-    needs: [static-conformance, unity-editmode]
+    needs: [unity-editmode]
     strategy:
       fail-fast: false
       # 同上：Personal licence 一次只能激活一个。
       max-parallel: 1
       matrix:
         unityVersion:
-          - "2021.3.62f1"
+          # ⚠️ 同上：**第一轮只留一个版本**。绿了之后放开成三个版本。
           - "2022.3.62f1"
-          - "6000.0.40f1"
     steps:
       - uses: actions/checkout@v4
 

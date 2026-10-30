@@ -9,9 +9,10 @@
 #
 #   · EditMode / IL2CPP 真编译需要 `game-ci/unity-test-runner`，
 #     它在容器里装 Unity Editor —— **必须先有有效的 `UNITY_LICENSE`**；
-#   · 而 `core/bindings/unity-ci/unity-tests.yml`（真编译那两半的片段）
-#     **放在包目录里，不在 `.github/workflows/` 下**，所以它从来没有被
-#     GitHub 跑过。启用步骤见 `core/bindings/unity-ci/README.md`。
+#   · 而真编译那两半的 workflow 现在是 `.github/workflows/unity-tests.yml`
+#     （**2026-10-30 从 `core/bindings/unity-ci/` 移过来** —— 之前那份不在
+#     `.github/workflows/` 下，GitHub 从来没跑过它）。启用步骤与 licence
+#     串行化的三道闸见 `core/bindings/unity-ci/README.md`。
 #
 # 但「静态一致性检查」那一半**不需要 Unity，也不需要 licence** ——
 # 它是纯文本检查，任何 runner 都能跑，而且挡住的是三类**真机上才会炸**的问题：

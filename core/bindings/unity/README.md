@@ -270,7 +270,7 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 | 1 | ~~**Swift Core 没有导出任何 C / ObjC ABI**~~ | ✅ **已修**：`core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出 `ro_core_*`（[`spec/c-abi.md`](../../../spec/c-abi.md)）。Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h` + 预编译 XCFramework，**不再有任何 `.swift`** | —— |
 | 2 | **`.NET` 无法安全地强杀托管线程** | init 超时只做 **记账**，线程会继续跑完（守护线程） | 与 Kotlin 侧的限制同源；需要真中断要由适配器自己保证 |
 | 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器，或用后续的适配器包 | 主计划 T3.3–T3.6 |
-| 4 | **IL2CPP / PlayMode 后端在本环境跑不了** | 本机装了 Unity 6000.6.7f1，但**没装 IL2CPP 模块**（`PlaybackEngines` 只有 WebGL 与 windowsstandalonesupport） | 有 Unity licence 的 CI（`core/bindings/unity-ci/unity-tests.yml`） |
+| 4 | **IL2CPP / PlayMode 后端在本环境跑不了** | 本机装了 Unity 6000.6.7f1，但**没装 IL2CPP 模块**（`PlaybackEngines` 只有 WebGL 与 windowsstandalonesupport） | 有 Unity licence 的 CI（`.github/workflows/unity-tests.yml`） |
 
 | 5 | **iOS 的 Unity 遥测没有链路** | `IosTelemetryForwarder` 是 **显式不可用** 的桩（原因见 §4.6）；Android 侧是通的（**未经真机验证**） | 要扩 `ro_core_*` C ABI → `RO_CORE_ABI_VERSION` +1 → **冻结向量失效**，需要一次有意识的版本升级 |
 | 6 | **C# 侧读不到 plan.bin 动态段** | `priority` 只能报 **0**；`deferred_count` 可能 **偏高**（见 §4.6） | plan.bin 动态段的 C# 解码器（本轮 **不写** —— 那是另一个缺口） |
@@ -289,7 +289,7 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 |---|---|---|
 | 1 | ~~**C# 能编译**~~ | ✅ **已闭合**（2026-10-30）：本机 Unity 6000.6.7f1 真编译通过 |
 | 2 | ~~**纯逻辑单测通过**~~ | ✅ **已闭合**（2026-10-30）：EditMode 26/26 通过 |
-| 3 | **Unity 2021.3 / 2022.3 / 6000 都能编译运行** | `core/bindings/unity-ci/unity-tests.yml`（需 Unity licence）；本机只验过 6000 |
+| 3 | **Unity 2021.3 / 2022.3 / 6000 都能编译运行** | `.github/workflows/unity-tests.yml`（需 Unity licence）；本机只验过 6000 |
 | 4 | **Mono / IL2CPP 两种后端都通过** | 同上 |
 | 5 | **Android JNI 通路真的通** | 出包安装，看 `[RO] RO 已装配: plan_id=...` |
 | 6 | **iOS P/Invoke 通路真的通** | 同上（macOS + Xcode） |

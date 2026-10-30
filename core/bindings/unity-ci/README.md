@@ -1,19 +1,26 @@
 # Unity 绑定的 CI
 
-> **「需要 licence 的那两半」尚未接入主 CI。**
-> `static-conformance` 那一半**已经接了**（主 CI 的 `unity-static-conformance` 作业）；
-> 另外两半要在 `.github/workflows/` 下建一个独立 workflow，因此这里提供
-> **可直接粘贴的片段**。启用方式见下方「怎么启用」。
+> **「需要 licence 的那两半」已接进 `.github/workflows/unity-tests.yml`**（2026-10-30）。
+> `static-conformance` 那一半在**主 CI** 的 `unity-static-conformance` 作业里
+> （**不重复** —— 同一个检查跑两遍只是浪费 runner，两份配置迟早会漂移）。
+>
+> ⚠️ 那份 YAML **此前一直躺在 `core/bindings/unity-ci/` 里 —— 不在 `.github/workflows/`
+> 下**，所以 GitHub **从来没跑过它**，而它在文档里一直看起来是「已就位」。
+> 现在它被**移**（不是复制）到 `.github/workflows/unity-tests.yml`。
+> 静态守卫 **C18** 现在守住这条（见 §3.3）。
 
 ---
 
 ## 1. 现状
 
-| 作业 | 在 `ci.yml` 里？ | 覆盖什么 |
+| 作业 | 在哪儿 | 覆盖什么 |
 |---|---|---|
-| `static-conformance` | ✅ **已接**（作业名 `unity-static-conformance`，`ci.yml` §4c） | 静态一致性检查（C1–C16）+ 检查器自检 |
-| `unity-editmode` | ❌ | 2021.3 / 2022.3 / 6000 的 EditMode 测试（= Mono 后端） |
-| `unity-il2cpp` | ❌ | 同三个版本的 PlayMode 测试（IL2CPP 后端） |
+| `static-conformance` | ✅ **主 CI**（作业名 `unity-static-conformance`，`ci.yml` §4c） | 静态一致性检查 + 检查器自检 |
+| `unity-editmode` | ✅ **`.github/workflows/unity-tests.yml`** | EditMode 测试（= Mono 后端） |
+| `unity-il2cpp` | ✅ **同上** | PlayMode 测试（IL2CPP 后端） |
+
+> ⚠️ **「静态一致性检查」的编号范围不在本文档里写死** —— 门禁从检查器自己的
+> `SUMMARY` 行里取（`range=C1-C18`），人加一项检查，报红文案自动跟着变。
 
 主计划 **T3.1** 的验收标准是：
 
@@ -23,17 +30,16 @@
 
 ---
 
-## 2. 为什么还没接
+## 2. 为什么是「独立 workflow」
 
-| # | 原因 | 谁能解 | 状态 |
-|---|---|---|---|
-| 1 | **需要 Unity licence**：`game-ci/unity-test-runner` 在容器里装 Unity Editor，必须有有效的 `UNITY_LICENSE`（个人或 Pro 的序列号 / 许可证文件）。 | 运维 / 技术负责人：申请 licence 并把它配成仓库 secret | **路线已定（2026-10-29）：Unity Personal 免费 licence** —— 见 §2.1 |
-| 2 | **CI 机器要装三个 Unity 版本**：每个版本 ~5GB，`unityVersion` 矩阵意味着缓存要按版本分别保留。 | 运维：确认 runner 磁盘与缓存配额 | 待办 |
-| 3 | **IL2CPP 的 PlayMode 运行需要 Linux IL2CPP 模块**：`unity3d` 镜像自带 Editor，但 IL2CPP 支持要额外确认。 | 在有 licence 的 CI 上试跑一次即可确认 | 待办 |
-| 4 | **主 CI 的作业清单由 `ci.yml` 的 owner 维护**：本包不越权改那个文件。 | `ci.yml` 的 owner 合并本片段 | 待办 |
+| # | 事实 | 处置 |
+|---|---|---|
+| 1 | **需要 Unity licence**：`game-ci/unity-test-runner` 在容器里装 Unity Editor，必须有有效的 `UNITY_LICENSE`（个人或 Pro 的序列号 / 许可证文件）。 | ✅ **已解**（2026-10-30）：走 **Unity Personal 免费 licence**（见 §2.1），三个 secret 已配到仓库 |
+| 2 | **CI 机器要装三个 Unity 版本**：每个版本 ~5GB，`unityVersion` 矩阵意味着缓存要按版本分别保留。 | **第一轮只跑 `2022.3.62f1`**（先验 licence 通路）→ 绿了再放开成三个版本 |
+| 3 | **IL2CPP 的 PlayMode 运行需要 Linux IL2CPP 模块**：`unity3d` 镜像自带 Editor，但 IL2CPP 支持要额外确认。 | 待首跑确认 —— `needs` 链把两个失败原因**分开**：licence 不通 → EditMode 红、IL2CPP 跳过；licence 通但缺模块 → EditMode 绿、IL2CPP 红 |
+| 4 | **主 CI 的作业清单由 `ci.yml` 的 owner 维护**：本包不越权改那个文件。 | → 改成**独立 workflow** `.github/workflows/unity-tests.yml`，**不越权改 `ci.yml`** |
 
-> 第 1 条是 **硬阻塞**：没有 licence，`game-ci/unity-test-runner` 会直接失败。
-> 静态检查（`static-conformance`）**不需要 licence**，**已经接进主 CI 了**。
+> licence 路线见 §2.1；**licence 串行化的三道闸**见 §3.3。
 
 ### 2.1 licence 路线：Unity Personal（免费）—— 2026-10-29 决定
 
@@ -41,7 +47,7 @@
 
 | 路线 | 结论 | 理由 |
 |---|---|---|
-| **Unity Personal 免费 licence** | ✅ **采用** | 0 元；GameCI 要求的三个 secret（`UNITY_LICENSE` / `UNITY_EMAIL` / `UNITY_PASSWORD`）**与本片段原本就写好的那三个完全一致** → 不用改代码 |
+| **Unity Personal 免费 licence** | ✅ **采用** | 0 元；GameCI 要求的三个 secret（`UNITY_LICENSE` / `UNITY_EMAIL` / `UNITY_PASSWORD`）**与那个 workflow 里原本就写好的那三个完全一致** → 不用改代码 |
 | Unity Build Automation（托管） | ❌ | 不用自己管激活，但按用量计费；**DevOps 的 free plan 一旦超额会直接锁掉项目**，不升级则**云存储 30 天后删除**。我们矩阵很重（3 版本 × 2 后端），超额风险高 |
 | 不采购，接受 T3.1 差一步 | ❌ | 零成本零风险，但 **C# 真编译这一项永久缺失** —— 而这正是 T3.1 的验收标准本身 |
 
@@ -50,7 +56,7 @@
 - **可商用**：Unity Personal 可用于商业开发，门槛是「与 Unity 相关的项目收入 + 公司总融资额，过去 12 个月 < $200K USD」。我们只跑自己包的 EditMode / PlayMode 测试、**不发布游戏**，落在门槛内。**这条门槛要自己确认一次。**
 - **licence 不绑定 Unity 版本，也不绑定操作系统** → 可以在 Windows 上用 Unity Hub 激活拿到 `.ulf`，拿到 Ubuntu CI 上用。
 - ⚠️ **Unity 已不再支持 Personal 的手动激活入口**（GameCI 官方记录）：只能走 `https://license.unity3d.com/manual` 上传 `.alf` 文件。
-- ⚠️ **并发激活会让 Unity 启动数秒内 exit -1**（GameCI 官方记录的 LICENSE 类故障，处置是等 30 秒重试）→ `unity-tests.yml` 里两个 licence 作业**已加 `max-parallel: 1`**，并且 IL2CPP 作业**依赖** EditMode 作业 → 跨作业也不会并发激活。
+- ⚠️ **并发激活会让 Unity 启动数秒内 exit -1**（GameCI 官方记录的 LICENSE 类故障，处置是等 30 秒重试）→ `.github/workflows/unity-tests.yml` 里两个 licence 作业**已加 `max-parallel: 1`**，IL2CPP 作业**依赖** EditMode 作业，workflow 顶层还有**独立的 `concurrency` 组** → 三道闸各管一段（见 §3.3）。
   这个取舍是路线 1 的直接代价：6 次激活**串行**跑，整轮会慢，但**不会随机地红**（随机红的门禁会被忽略）。
 
 ---
@@ -67,10 +73,10 @@
 > 这一半的检查项编号范围**不在文档里写死** —— 门禁从检查器自己的输出里取，
 > 人加一项检查，报红文案自动跟着变（见 `scripts/check-unity-conformance.sh` 的注释）。
 
-### 3.2 再接需要 licence 的那两半（路线 1 · Unity Personal）
+### 3.2 再接需要 licence 的那两半（路线 1 · Unity Personal）—— ✅ **已接**（2026-10-30）
 
-1. **注册 / 登录一个 Unity 账号**（激活 Personal licence 用）。
-2. **拿到 `.ulf` 许可文件**：
+1. ✅ **注册 / 登录一个 Unity 账号**（激活 Personal licence 用）。
+2. ✅ **拿到 `.ulf` 许可文件**：
    - 装 Unity Hub → `Preferences` → `Licenses` → `Add` → 选 **Get a free personal license**
      → **必须点 `Add` 按钮走完激活流程**（licence 出现在 Hub 里 ≠ `.ulf` 已生成）
    - 文件位置：Windows `C:\ProgramData\Unity\Unity_lic.ulf` ·
@@ -80,18 +86,44 @@
      → 走 `https://license.unity3d.com/manual` 上传 `.alf` 文件（GameCI 官方记录的绕法）
    - ✅ **licence 不绑定 Unity 版本、也不绑定操作系统** → 在 Windows 上激活，
      拿到 Ubuntu CI 上用
-3. **配三个仓库 secret**（GameCI 要的就是这三个，与片段里已有的完全一致）：
+3. ✅ **配三个仓库 secret**（GameCI 要的就是这三个，与那个 workflow 里原本就写好的一致）：
    - `UNITY_LICENSE` = `.ulf` 的**文件内容**（不是路径）
    - `UNITY_EMAIL` / `UNITY_PASSWORD` = Unity 账号
-4. **把 `unity-tests.yml` 整个文件复制到 `.github/workflows/unity-tests.yml`**。
-5. **第一次跑只留一个版本**（`2022.3.62f1`）验证 licence 通路，通了再放开矩阵。
-6. ⚠️ **不要删掉片段里的 `max-parallel: 1` 和跨作业的 `needs`** ——
-   它们是路线 1 的**硬要求**：并发激活 licence 会让 Unity 启动数秒内 exit -1，
-   门禁会**随机地红**（随机红的门禁会被忽略）。
+   —— **2026-10-30 已配好**。
+4. ✅ **把那份 YAML 放进 `.github/workflows/`**。
+   - ⚠️ **是「移」，不是「复制」** —— 复制会留下两份迟早漂移的 YAML，
+     而漂移的那份正是「真正在跑」的那份的风险来源。
+   - ⚠️ **GitHub 只认 `.github/workflows/`** —— 之前那份一直躺在
+     `core/bindings/unity-ci/unity-tests.yml`，**从来没被 GitHub 跑过**。
+   - 静态守卫 **C18** 现在守住这条：workflow 必须在 `.github/workflows/` 下，
+     旧位置**不得留副本**。
+5. ✅ **第一次跑只留一个版本**（`2022.3.62f1`）验证 licence 通路，通了再放开矩阵。
+   —— **当前仓库里就是单版本**；放开成三个版本的注释写在那个 workflow 的文件头。
+6. ⚠️ **不要删掉那个 workflow 里的三道闸** —— 见 §3.3。
 
 > **合规自查**：Unity Personal 可商用，但门槛是「与 Unity 相关的项目收入 + 公司总融资额，
 > 过去 12 个月 < $200K USD」。我们只跑自己包的 EditMode / PlayMode 测试、**不发布游戏**。
 > **这条门槛需要自己确认一次**，确认结论写进本文件。
+
+### 3.3 licence 串行化的三道闸（少一道就回到「随机红」）
+
+Unity Personal 的 licence **一次只能激活一个**。并发激活会让 Unity 启动数秒内
+`exit -1`（GameCI 官方记录的 LICENSE 类故障）。
+
+**「随机红」比「确定地红」危险得多**：确定地红只浪费一次排查；随机红会让人
+**不再相信这个信号** —— 而一个不被相信的门禁等于没有门禁。
+
+| # | 闸 | 在哪 | 管住哪一段 |
+|---|---|---|---|
+| ① | workflow 级 `concurrency` | `.github/workflows/unity-tests.yml` 顶层 | 不同**运行**之间（`pull_request` 与 `push` 两轮可能同时在跑） |
+| ② | `max-parallel: 1` | 两个 licence 作业的 `strategy` 里 | **矩阵内部**不并发 |
+| ③ | `needs: [unity-editmode]` | `unity-il2cpp` 作业 | **跨作业**不并发 |
+
+> ⚠️ `max-parallel` 只管**作业内部**，**管不到跨作业、更管不到跨运行** ——
+> 三道闸**各管一段，缺一道就漏一段**。
+>
+> 静态守卫 **C18** 逐条守住这三道闸（外加「矩阵不得为空」与「三个 secret 不得缺」），
+> 并配了 **7 个变异用例**证明它真的会红。
 
 ---
 
@@ -142,9 +174,14 @@ total=26  passed=26  failed=0
 ```
 
 这是 **C# 层第一次被真编译器编译**。此前它只被静态文本检查过，从未被任何编译器看过。
-真跑一共挖出 **6 个只有编译/运行才能发现的缺陷**（`CS0121` 二义性、`CS1061` 方法名不存在、
-`file:` 路径错一层、包内嵌工程导致的自引用递归、`Assets/` 缺失、两个测试自身的期望值写错），
-已全部修复。
+真跑一共挖出 **7 处只有编译/运行才能发现的缺陷**，已全部修复：
+
+- **4 处代码缺陷**：`CS0121` 二义性、`CS1061` 方法名不存在、
+  两个测试自身的期望值写错（`EvaluateCallCount` 比增量 / `NextActions` 一次性消费）；
+- **3 处结构性问题**：`file:` 路径错一层、包内嵌工程导致的自引用递归、`Assets/` 缺失。
+
+> ⚠️ 这两类**得分开说**：代码缺陷是「写得不对」，结构性问题是「摆得不对」——
+> 后者清缓存修不了，只能改目录结构。
 
 **还差的一半**：IL2CPP / PlayMode 后端（本机没装 IL2CPP 模块）与另外两个 Unity 版本 ——
 这两半仍然只能由 Unity CI 闭合。

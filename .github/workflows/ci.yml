@@ -294,9 +294,10 @@ jobs:
   #
   #     T3.1 的验收标准是「三个 Unity 版本 × Mono/IL2CPP 均可编译运行」。
   #     那一半需要 `game-ci/unity-test-runner` → 需要有效的 `UNITY_LICENSE`，
-  #     而且片段在 `core/bindings/unity-ci/unity-tests.yml`（**不在
-  #     .github/workflows/ 下**，所以从来没跑过）。启用步骤见
-  #     `core/bindings/unity-ci/README.md`。
+  #     它现在是**独立的 workflow** `.github/workflows/unity-tests.yml`
+  #     （**2026-10-30 从 `core/bindings/unity-ci/` 移过来** —— 之前那份
+  #     不在 `.github/workflows/` 下，GitHub **从来没跑过它**）。
+  #     licence 串行化的三道闸见 `core/bindings/unity-ci/README.md` §3.3。
   #
   #     但**静态一致性检查这一半不需要 Unity，也不需要 licence** ——
   #     它是纯文本检查，挡住三类真机上才会炸的问题：
