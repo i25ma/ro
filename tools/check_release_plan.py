@@ -68,7 +68,9 @@
 # 门禁还要核对 workflow 本身：
 #   · build 矩阵每一项与声明逐字段相符（os / target / binary / archive）；
 #   · build job 里**不得**出现按 `runner.os` 的分支 —— 归档方式不按平台分叉；
-#   · verify job 必须**覆盖每一个产物** —— 签了名却没人验签，等于没签。
+#   · verify job 必须**覆盖每一个产物** —— 签了名却没人验签，等于没签；
+#   · **公开透明日志的开关必须由仓库可见性驱动** —— 私有期写死 true/false
+#     迟早会被忘掉，而漏改的后果是仓库身份被永久写进公开索引。
 #
 # 退出码：0 = 全部通过；1 = 有断言失败。
 # =============================================================================
@@ -166,6 +168,38 @@ def extract_run_blocks(lines: list[str]) -> list[str]:
         blocks.append("\n".join(body))
         i = j
     return blocks
+
+
+def logical_commands(text: str) -> list[str]:
+    """把 `run:` 块里用**反斜杠续行**的命令拼成「逻辑命令」列表。
+
+    为什么需要它：workflow 里的多行命令长这样 ——
+
+        cosign sign-blob --yes --bundle
+          --tlog-upload="$REPO_IS_PUBLIC"
+          out.sigstore.json artifact.bin
+
+    逐行看是三行，断言「这条命令带了 --tlog-upload」就必须先把它们拼起来，
+    否则断言只能看见第一行，会**假绿**。
+    """
+    cmds: list[str] = []
+    cur: list[str] = []
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if not line.strip():
+            if cur:
+                cmds.append(" ".join(cur))
+                cur = []
+            continue
+        if line.endswith("\\"):
+            cur.append(line[:-1].strip())
+            continue
+        cur.append(line.strip())
+        cmds.append(" ".join(cur))
+        cur = []
+    if cur:
+        cmds.append(" ".join(cur))
+    return cmds
 
 
 def _strip_quotes(value: str) -> str:
@@ -888,6 +922,97 @@ def main(argv: list[str]) -> int:
             all(r in need_set for r in release_uploader_jobs),
             f"验签 job「{jid}」在 Release 上传之后运行",
             f"它 needs {sorted(need_set)}，而上传 Release 的是 {sorted(release_uploader_jobs)}",
+        )
+
+    # =====================================================================
+    # 断言 13：公开透明日志的开关必须由「仓库可见性」驱动
+    #
+    # 为什么要有这一组：
+    #   私有期（仓库还没开放）向公开透明日志写入 = 把仓库身份**永久**留在
+    #   公开索引里 —— Rekor 的条目里带着 Fulcio 签发的证书，证书里有仓库 URI
+    #   （仓库名 / workflow 路径 / tag），任何人按仓库名就能检索到，撤不回来。
+    #
+    #   而「等仓库开放后记得把开关改回来」这种约定**靠人记必然失效**。
+    #   所以开关必须由可见性驱动：改仓库可见性这一个动作就够了。
+    #
+    #   这一组守五件事：
+    #     ① REPO_IS_PUBLIC 由 `github.event.repository.visibility` 推导；
+    #     ② provenance 只在公开仓跑（私有期整个 job 跳过）；
+    #     ③ release job 容忍 provenance 被跳过（否则产物跟着不发）；
+    #     ④ 每一处 cosign 签名都带 `--tlog-upload`，且值取自 REPO_IS_PUBLIC；
+    #     ⑤ 验签侧带 `--insecure-ignore-tlog`，且同样取自 REPO_IS_PUBLIC ——
+    #        **签名侧与验签侧必须同源**：签的时候没写 tlog，验的时候却去
+    #        tlog 查条目，必然以 "signature not found in transparency log"
+    #        失败（这一点本机用 cosign v2.4.1 受控实测过）。
+    # =====================================================================
+    visibility_env_re = re.compile(
+        r"^\s*REPO_IS_PUBLIC:\s*\$\{\{\s*github\.event\.repository\.visibility\s*==\s*'public'\s*\}\}\s*$",
+        re.M,
+    )
+    check(
+        visibility_env_re.search(workflow) is not None,
+        "公开透明日志开关由仓库可见性驱动（REPO_IS_PUBLIC）",
+        "release.yml 里没有 `REPO_IS_PUBLIC: ${{ github.event.repository.visibility == 'public' }}` —— "
+        "开关必须可见性驱动，写死 true/false 迟早会被忘掉",
+    )
+
+    prov_job = jobs.get("provenance")
+    if check(prov_job is not None, "存在 provenance job"):
+        prov_if = prov_job.if_expr or ""
+        check(
+            "github.event.repository.visibility" in prov_if and "'public'" in prov_if,
+            "provenance 只在公开仓跑",
+            f"provenance 的 if 是 {prov_if!r} —— 私有期必须整个 job 跳过，"
+            "否则 generator 会把 attestation 写进公开 Rekor",
+        )
+
+    rel_job = jobs.get("release")
+    if check(rel_job is not None, "存在 release job"):
+        rel_if = rel_job.if_expr or ""
+        check(
+            "always()" in rel_if and "needs.collect.result" in rel_if,
+            "release job 容忍 provenance 被跳过",
+            f"release 的 if 是 {rel_if!r} —— 需要 `always()` + 只约束 collect 的结果，"
+            "否则 provenance 一跳过，整个发布就跟着跳过",
+        )
+        check(
+            "needs.provenance.result" not in rel_if,
+            "provenance 是 release 的软依赖（不被其结果约束）",
+            f"release 的 if 是 {rel_if!r} —— 它把 provenance 约束成了硬依赖，"
+            "私有期 provenance 被跳过时发布会一起被跳过",
+        )
+
+    all_cmds: list[str] = []
+    for job in jobs.values():
+        for block in job.run_blocks:
+            all_cmds.extend(logical_commands(block))
+    sign_cmds = [c for c in all_cmds if "cosign sign-blob" in c]
+    verify_cmds = [c for c in all_cmds if "cosign verify-blob" in c]
+
+    check(
+        bool(sign_cmds),
+        "workflow 里有 cosign 签名步骤",
+        "没找到 `cosign sign-blob` —— 签名路径不见了",
+    )
+    for idx, cmd in enumerate(sign_cmds, start=1):
+        check(
+            '--tlog-upload="$REPO_IS_PUBLIC"' in cmd,
+            f"第 {idx} 处 cosign 签名的 tlog 开关由可见性驱动",
+            f"命令是 {cmd!r} —— 缺少 `--tlog-upload` 且取自 REPO_IS_PUBLIC，"
+            "私有期会照常写公开透明日志",
+        )
+
+    check(
+        bool(verify_cmds),
+        "workflow 里有 cosign 验签步骤",
+        "没找到 `cosign verify-blob` —— 验签路径不见了",
+    )
+    for idx, cmd in enumerate(verify_cmds, start=1):
+        check(
+            '--insecure-ignore-tlog="$REPO_IS_PUBLIC"' in cmd,
+            f"第 {idx} 处 cosign 验签与签名口径一致",
+            f"命令是 {cmd!r} —— 缺少 `--insecure-ignore-tlog` 且取自 REPO_IS_PUBLIC，"
+            "私有期签名侧没写 tlog、验签侧却去查条目，必然失败",
         )
 
     print()

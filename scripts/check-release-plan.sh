@@ -64,4 +64,20 @@ if ! "$PY" "$ROOT/tools/check_release_plan.py" --root "$ROOT"; then
 fi
 ro_pass "发布计划门禁通过"
 
+# ---- 私有期可见性开关的**失败路径**自检 -------------------------------------
+# 这一步的作用是**证明那组断言不是空转**：把「私有期不写公开透明日志」
+# 的每一条保护亲手拆掉一次，门禁必须当场报红，且报红时**点名正确的理由**。
+# 一个永远返回 0 的检查器也会全绿 —— 所以「断言写完了」不是证据，
+# 「拆掉它就会红」才是。
+set +e
+"$PY" "$ROOT/tools/selftest_release_privacy.py" "$ROOT"
+SELFTEST_RC=$?
+set -e
+
+if [ "$SELFTEST_RC" -ne 0 ]; then
+  ro_fail "私有期可见性开关的失败路径自检未通过 —— 上面那组断言不可信（门禁本身可能坏了）"
+  exit 1
+fi
+ro_pass "私有期可见性开关自检通过（注入缺陷全部被抓到）"
+
 exit 0

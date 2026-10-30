@@ -27,6 +27,25 @@
 #   · SLSA provenance（intoto.jsonl）→ 证明「这个产物由哪次构建产生」
 #   · verify job 重新下载产物并 `cosign verify-blob` → **校验失败必须让整条流水线失败**
 #
+# ⚠️ 私有期（仓库尚未开放）的处置
+# ---------------------------------
+# 仓库还没开放时，**向公开透明日志写入 = 把仓库身份永久留在公开索引里**：
+# Rekor 的条目里带着 Fulcio 签发的证书，证书里有仓库 URI
+# （仓库名 / workflow 路径 / tag），任何人按仓库名就能检索到。
+#
+# 所以私有期的姿态是「**不向任何公共透明日志写入**」：
+#   · SLSA provenance —— provenance **整个 job 不跑**（generator 内部也会写 Rekor）；
+#   · cosign 的 Rekor tlog 上传 —— `--tlog-upload=false`。
+#
+# 关键点：**开关由仓库可见性驱动，不是写死的。**
+# 仓库开放之后完整供应链证明**自动恢复**，不依赖任何人记得「把开关改回来」。
+#
+# ⚠️ 私有期还有一个**残留暴露面**，它不由上面的开关控制：
+#    keyless 签名必须向 Fulcio 申请证书，而 Fulcio 签发的证书带公开 CT 日志的
+#    SCT —— 证书里的仓库 URI 因此会进入公开的**证书**透明日志（可被 crt.sh
+#    之类的索引器检索到）。**关掉 Rekor 并不能关掉这一条。**
+#    私有期是否改用仓库自有密钥签名，见闭源仓计划文档里的对应条目。
+#
 # ⚠️ 权限说明
 #   · provenance job 需要 `id-token: write`（keyless 签名要 OIDC token）
 #     与 `contents: write`（把 provenance 挂到 Release 上）
@@ -54,6 +73,18 @@ env:
   # cosign keyless 校验参数（verify job 使用）
   COSIGN_CERT_IDENTITY: 'https://github.com/i25ma/ro/.github/workflows/release.yml@refs/tags/*'
   COSIGN_CERT_OIDC_ISSUER: 'https://token.actions.githubusercontent.com'
+  # ------------------------------------------------------------------
+  # 仓库可见性 → 公开透明日志开关（**私有期的唯一真源**）
+  #
+  # 公开仓：true  → provenance 照跑、cosign 照常写 Rekor（完整供应链证明）
+  # 私有仓：false → provenance 不跑、cosign 不写 Rekor（零公开透明日志写入）
+  #
+  # 为什么由**可见性**驱动而不是写死一个 true/false：
+  #   「等仓库开放后记得把开关改回来」这种约定靠人记必然失效 ——
+  #   而漏改的后果是仓库身份被永久写进公开索引，撤不回来。
+  #   改成由可见性驱动之后，**改仓库可见性这一个动作**就够了。
+  # ------------------------------------------------------------------
+  REPO_IS_PUBLIC: ${{ github.event.repository.visibility == 'public' }}
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -124,7 +155,12 @@ jobs:
           cd dist
           # 显式签 `${{ matrix.archive }}`，不用 glob —— glob 会把「目录里恰好
           # 躺着别的文件」也签进去，而签名对象必须与归档名逐字对应。
+          #
+          # `--tlog-upload` 由仓库可见性驱动：
+          #   公开仓 → true  → 照常写 Rekor（透明日志是供应链证明的一部分）
+          #   私有仓 → false → **不向公开透明日志写入任何东西**
           cosign sign-blob --yes --bundle \
+            --tlog-upload="$REPO_IS_PUBLIC" \
             "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
       - name: 上传产物
         uses: actions/upload-artifact@v4
@@ -179,7 +215,10 @@ jobs:
       - name: cosign keyless 签名
         run: |
           cd dist
+          # 与通用渠道**逐字一致**的签名参数 —— 差别只在 `--tlog-upload` 的
+          # 值由可见性驱动（公开仓 true / 私有仓 false）。
           cosign sign-blob --yes --bundle \
+            --tlog-upload="$REPO_IS_PUBLIC" \
             RoCoreC.xcframework.zip.sigstore.json RoCoreC.xcframework.zip
       - name: 上传产物
         uses: actions/upload-artifact@v4
@@ -259,6 +298,10 @@ jobs:
   provenance:
     name: SLSA provenance
     needs: collect
+    # 私有期**整个 job 不跑**：generator 内部会把 attestation 写进公开的
+    # Rekor 透明日志，那会把仓库身份（仓库名 / workflow 路径 / tag）
+    # 永久留在公开索引里。公开期自动恢复。
+    if: github.event.repository.visibility == 'public'
     permissions:
       id-token: write    # keyless 签名 attestation 需要 OIDC token
       contents: write    # 把 provenance 挂到 GitHub Release
@@ -277,6 +320,15 @@ jobs:
   release:
     name: 上传到 GitHub Release
     needs: [collect, provenance]
+    # provenance 在私有期被**跳过**（见上面那条 `if`）。
+    # 若这里还用默认的 `if: success()`，provenance 一跳过，
+    # **整个发布就跟着跳过** —— 产物全都不发，而且是静默地不发。
+    #
+    # 所以必须是 `always()` + 只约束 collect 的结果：
+    #   collect    = **硬依赖**（产物汇总失败 → 没有东西可发）
+    #   provenance = **软依赖**（成不成都无所谓 —— 它要么跑了并挂上 Release，
+    #                            要么在私有期根本没跑）
+    if: always() && needs.collect.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -295,7 +347,11 @@ jobs:
       - name: 签名 SHA256SUMS
         run: |
           cd dist
-          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          # 与产物归档**同一个** tlog 开关 —— 签名与验签的口径必须一致，
+          # 否则「签的时候没写 tlog，验的时候却去 tlog 里找」必然失败。
+          cosign sign-blob --yes --bundle \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            SHA256SUMS.sigstore.json SHA256SUMS
       - name: 创建或更新 Release
         env:
           TAG: ${{ github.ref_name }}
@@ -323,6 +379,12 @@ jobs:
   #
   #    `required: true` 的产物（全部 CLI）**必须**出现在 Release 里，缺席即失败；
   #    `required: false` 的（XCFramework，可缺席）缺席时跳过验签，不算失败。
+  #
+  #    ⚠️ 私有期的**已知限制**（公开期不存在）：
+  #       bundle 里没有 Rekor 条目做时间锚，而 keyless 证书来自 Fulcio、
+  #       有效期很短 —— 证书一旦过期，验签会以
+  #       "expected a signed timestamp to verify an expired certificate" 失败。
+  #       公开期恢复 tlog 后，条目里的 integratedTime 就是时间锚，不受影响。
   # ---------------------------------------------------------------------------
   verify:
     name: 签名校验 (${{ matrix.asset }})
@@ -383,8 +445,15 @@ jobs:
           cd verify
           # 签名链断了就等于「来路不明的二进制进了客户工程」——
           # 对 CLI 和 XCFramework 同理，所以这里只有**一条**验签路径。
+          #
+          # `--insecure-ignore-tlog` 由仓库可见性驱动，**必须与签名侧同源**：
+          #   私有仓签名时没写 Rekor（bundle 里没有条目），验签时若还去 Rekor
+          #   查条目，必然以 `signature not found in transparency log` 失败 ——
+          #   这一点本机用 cosign v2.4.1 受控实测过（见闭源仓计划文档的记录）。
+          #   公开仓两边都查条目 → 保持透明日志校验（即当前行为）。
           cosign verify-blob \
             --bundle '${{ matrix.archive }}.sigstore.json' \
             --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
             --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
+            --insecure-ignore-tlog="$REPO_IS_PUBLIC" \
             '${{ matrix.archive }}'
