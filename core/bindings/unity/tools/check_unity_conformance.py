@@ -1394,6 +1394,18 @@ def _parse_unity_ci_workflow(text: str) -> dict:
     return jobs
 
 
+# ⚠️ **矩阵里不得出现没有 linux-il2cpp 镜像的版本**（2026-10-30 实测 registry）：
+#   `unityci/editor:ubuntu-2021.3.62f1-linux-il2cpp-*` **全部 404**
+#   → 把它放进矩阵，`unity-il2cpp` 作业会**拉镜像就红**，而报错是
+#   「找不到镜像」，**跟测试没关系** → 排查方向会被带偏。
+#   （`ubuntu-2022.3.62f1-linux-il2cpp-3` 与 `ubuntu-6000.0.40f1-linux-il2cpp-*`
+#    **实测存在**。）
+#
+# ⚠️ 这是**黑名单**而不是白名单 —— 白名单会在矩阵合法增加版本时误报，
+#   黑名单只在「已实测踩到」的版本上拦。
+UNITY_CI_NO_IL2CPP_IMAGE_VERSIONS = ("2021.3.62f1",)
+
+
 def check_c18_unity_ci_workflow(root: str, report: Report) -> None:
     """Unity CI 的 workflow 必须在 `.github/workflows/` 下，且 **licence 串行三道闸**齐全。
 
@@ -1473,6 +1485,19 @@ def check_c18_unity_ci_workflow(root: str, report: Report) -> None:
                         "作业 `%s` 的 `unityVersion` 矩阵是空的 —— 空矩阵 = "
                         "**什么都不跑却显示绿**（与 C17 的 `testables` 同一类失败）"
                         % job_id)
+        else:
+            report.ok()
+
+        bad_vers = [v for v in job["versions"]
+                    if v in UNITY_CI_NO_IL2CPP_IMAGE_VERSIONS]
+        if bad_vers:
+            report.fail("C18", wf_rel,
+                        "作业 `%s` 的 `unityVersion` 矩阵里有**没有 linux-il2cpp "
+                        "镜像**的版本：%s —— `unityci/editor:ubuntu-<版本>"
+                        "-linux-il2cpp-*` **全部 404**（2026-10-30 实测 registry）"
+                        "→ IL2CPP 那个作业会**拉镜像就红**，而报错是「找不到镜像」，"
+                        "**跟测试没关系** → 排查方向会被带偏"
+                        % (job_id, "、".join(bad_vers)))
         else:
             report.ok()
 
