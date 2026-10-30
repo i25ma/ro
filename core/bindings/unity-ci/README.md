@@ -55,7 +55,7 @@
 
 - **可商用**：Unity Personal 可用于商业开发，门槛是「与 Unity 相关的项目收入 + 公司总融资额，过去 12 个月 < $200K USD」。我们只跑自己包的 EditMode / PlayMode 测试、**不发布游戏**，落在门槛内。**这条门槛要自己确认一次。**
 - **licence 不绑定 Unity 版本，也不绑定操作系统** → 可以在 Windows 上用 Unity Hub 激活拿到 `.ulf`，拿到 Ubuntu CI 上用。
-- ⚠️ **Unity 已不再支持 Personal 的手动激活入口**（GameCI 官方记录）：只能走 `https://license.unity3d.com/manual` 上传 `.alf` 文件。
+- ⚠️ **曾经**踩过「Unity 下线 Personal 手动激活入口」的坑（`license.unity3d.com/manual` 只剩 Pro/Plus 选项）—— **但那是 v3 时代的绕法**：GameCI **v4** 官方 activation 文档给的 Personal 路线就是「Unity Hub → `.ulf` → secret」，**根本不需要 `.alf` 那一套**。我们实际走的正是 v4 的路线（2026-10-30 已在 Windows 上用 Hub 拿到 `.ulf`）。
 - ⚠️ **并发激活会让 Unity 启动数秒内 exit -1**（GameCI 官方记录的 LICENSE 类故障，处置是等 30 秒重试）→ `.github/workflows/unity-tests.yml` 里两个 licence 作业**已加 `max-parallel: 1`**，IL2CPP 作业**依赖** EditMode 作业，workflow 顶层还有**独立的 `concurrency` 组** → 三道闸各管一段（见 §3.3）。
   这个取舍是路线 1 的直接代价：6 次激活**串行**跑，整轮会慢，但**不会随机地红**（随机红的门禁会被忽略）。
 
@@ -82,12 +82,21 @@
    - 文件位置：Windows `C:\ProgramData\Unity\Unity_lic.ulf` ·
      macOS `/Library/Application Support/Unity/Unity_lic.ulf` ·
      Linux `~/.local/share/unity3d/Unity/Unity_lic.ulf`
-   - **如果 Hub 里只有「Unity Pro or Plus」选项** → Personal 的手动激活入口已被 Unity 下线
-     → 走 `https://license.unity3d.com/manual` 上传 `.alf` 文件（GameCI 官方记录的绕法）
+   - **如果 Hub 里只有「Unity Pro or Plus」选项** → 那是 `license.unity3d.com/manual`
+     那条**历史**路径被 Unity 下线了；**v4 不需要走它**（v4 的 Personal 路线就是
+     Hub → `.ulf`）—— 真拿不到 `.ulf` 时才需要回到 GameCI v3 文档里的 `.alf` 绕法
+     （我们没走这条）
    - ✅ **licence 不绑定 Unity 版本、也不绑定操作系统** → 在 Windows 上激活，
      拿到 Ubuntu CI 上用
 3. ✅ **配三个仓库 secret**（GameCI 要的就是这三个，与那个 workflow 里原本就写好的一致）：
-   - `UNITY_LICENSE` = `.ulf` 的**文件内容**（不是路径）
+   - `UNITY_LICENSE` = `.ulf` 的**文件内容**（不是路径）。
+     ⚠️ **可以是 `.ulf` 原文，也可以是它的 base64** —— GameCI 会把 secret 的内容
+     **原样**写成 `UnityLicenseFile.ulf` 再让 Unity 加载，所以**存 base64 时必须由
+     workflow 先解码**：2026-10-30 首跑就是这么红的
+     （`Cannot load ULF license: Data at the root level is invalid. Line 1, position 1.`
+     —— base64 的第一个字符不是 `<`）。
+     workflow 里那个「准备 licence」步骤会**解码 + 逐行遮蔽 + 用真 XML 解析校验**
+     （静态守卫 **C21** 守住它）。
    - `UNITY_EMAIL` / `UNITY_PASSWORD` = Unity 账号
    —— **2026-10-30 已配好**。
 4. ✅ **把那份 YAML 放进 `.github/workflows/`**。
