@@ -125,6 +125,41 @@ jobs:
           restore-keys: |
             unity-library-${{ matrix.unityVersion }}-
 
+      # ------------------------------------------------------------------
+      # ⚠️ 拉 Unity 镜像**之前**必须先把磁盘腾出来（2026-10-26 首跑实测）
+      # ------------------------------------------------------------------
+      # 首跑报错形态：
+      #   Error: Unable to find image 'unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3' locally
+      # 这一行**不含任何诊断信息** —— docker 对任何「本地没有、现去拉」的镜像
+      # 都会先打印它，真正的原因在**下一行**。
+      #
+      # 已实测的事实（2026-10-26）：
+      #   · 镜像**确实存在**：Docker Hub 上 `ubuntu-2022.3.62f1-linux-il2cpp-3`
+      #     的 manifest / amd64 子 manifest / config blob 全部 HTTP 200，
+      #     tag_status=active，压缩体积 **4.82 GB / 28 层**；
+      #   · `mirror.gcr.io` 的 pull-through 缓存里**只有** `-base-3`，
+      #     `-linux-il2cpp-3` 是 404 → 「换个镜像源绕过去」这条路**不成立**；
+      #   · GameCI 官方 FAQ 单列一节「Docker image sizes and "no space left on
+      #     device"」：free runner 的余量约 **14 GB**，而 linux-il2cpp 镜像压缩
+      #     就 4.82 GB、**展开后更大** → 拉镜像时把磁盘写满，报出来的第一行
+      #     正是上面那句。
+      #
+      # → 拉之前先把 runner 上这个作业用不到的预装工具链删掉，
+      #   并且**把磁盘水位打出来**（下次红了不用再猜）。
+      - name: 腾磁盘 + 记录水位（GameCI 官方 build 模板的做法）
+        run: |
+          set -euo pipefail
+          echo "== 拉镜像之前的磁盘 =="
+          df -h /
+          df -i /
+          # GameCI 官方 build 模板删的也是这几个（这个作业用不到）
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          echo "== 清理之后的磁盘 =="
+          df -h /
+          df -i /
+
       - name: 跑 EditMode 测试
         uses: game-ci/unity-test-runner@v4
         env:
@@ -136,6 +171,28 @@ jobs:
           unityVersion: ${{ matrix.unityVersion }}
           testMode: editmode
           artifactsPath: unity-artifacts-${{ matrix.unityVersion }}
+
+      # ------------------------------------------------------------------
+      # ⚠️ 失败时必须把 **真正的原因** 打出来（2026-10-26 首跑实测）
+      # ------------------------------------------------------------------
+      # 「Unable to find image … locally」这一行**永远**会出现在失败日志里，
+      # 但它本身**不说明任何原因** —— 磁盘满、Docker Hub 限流、网络超时
+      # 全都是这一行。真正的原因在 **docker daemon 的日志**里。
+      # 这个步骤把那段日志打出来 → 不用再靠猜。
+      - name: 诊断（只在失败时跑）：打印 docker daemon 的真实错误
+        if: failure()
+        run: |
+          set +e
+          echo "::group::磁盘水位"
+          df -h /
+          df -i /
+          echo "::endgroup::"
+          echo "::group::docker 占用"
+          docker system df || true
+          echo "::endgroup::"
+          echo "::group::docker daemon 日志 —— 拉镜像失败的真正原因在这一段"
+          sudo journalctl -u docker --no-pager -n 150 || true
+          echo "::endgroup::"
 
   # ---------------------------------------------------------------------------
   # 2. IL2CPP 后端
@@ -172,6 +229,27 @@ jobs:
           restore-keys: |
             unity-library-il2cpp-${{ matrix.unityVersion }}-
 
+      # ------------------------------------------------------------------
+      # ⚠️ 拉 Unity 镜像**之前**必须先把磁盘腾出来（2026-10-26 首跑实测）
+      # ------------------------------------------------------------------
+      # 理由与上面 `unity-editmode` 的同名步骤完全一样（GameCI 官方 FAQ：
+      # 「Docker image sizes and "no space left on device"」——free runner 的
+      # 余量约 14 GB，而 linux-il2cpp 镜像压缩就 4.82 GB、展开后更大）。
+      # **两个作业是各自的 runner**（磁盘不共享），所以**两个都要腾**。
+      - name: 腾磁盘 + 记录水位（GameCI 官方 build 模板的做法）
+        run: |
+          set -euo pipefail
+          echo "== 拉镜像之前的磁盘 =="
+          df -h /
+          df -i /
+          # GameCI 官方 build 模板删的也是这几个（这个作业用不到）
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          echo "== 清理之后的磁盘 =="
+          df -h /
+          df -i /
+
       - name: 跑 PlayMode 测试（IL2CPP 后端）
         uses: game-ci/unity-test-runner@v4
         env:
@@ -184,3 +262,23 @@ jobs:
           testMode: playmode
           customParameters: -scriptingBackend IL2CPP
           artifactsPath: unity-artifacts-il2cpp-${{ matrix.unityVersion }}
+
+      # ------------------------------------------------------------------
+      # ⚠️ 失败时必须把 **真正的原因** 打出来（2026-10-26 首跑实测）
+      # ------------------------------------------------------------------
+      # 同 `unity-editmode` 的诊断步骤：docker 的「Unable to find image …
+      # locally」不说明原因，原因在 daemon 日志里。
+      - name: 诊断（只在失败时跑）：打印 docker daemon 的真实错误
+        if: failure()
+        run: |
+          set +e
+          echo "::group::磁盘水位"
+          df -h /
+          df -i /
+          echo "::endgroup::"
+          echo "::group::docker 占用"
+          docker system df || true
+          echo "::endgroup::"
+          echo "::group::docker daemon 日志 —— 拉镜像失败的真正原因在这一段"
+          sudo journalctl -u docker --no-pager -n 150 || true
+          echo "::endgroup::"

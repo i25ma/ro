@@ -196,52 +196,153 @@ CREATE_CASES = (
 )
 
 
-# C18 的注入点：改 **workflow 文件**。
+# C18 / C19 的注入点：改 **workflow 文件**。
 #
 # ⚠️ workflow **不在包目录里**，所以它不能走 CASES 那套「相对包根」的机制 ——
-#    单开一套，并且每条都对应「licence 串行三道闸」里的一道。
+#    单开一套。
 #
-# 每条用例：(检查项 ID, 标签, 作业 id 或 None=workflow 级, 要删掉的原文)
+# 每条用例：
+#   (检查项 ID, 标签, 作业 id 或 None=workflow 级, 要改掉的原文,
+#    **期望输出点名的理由**（全部命中才算抓到）, 替换成什么（None = 删掉）)
 #
 # ⚠️ **必须限定在作业块内**：`max-parallel: 1` 与 `UNITY_LICENSE: ...` 在
 #    两个作业里 **各出现一次**；不限定的话「删掉 il2cpp 的」实际删的是
 #    editmode 的 —— 用例名不副实，而它**仍然会红** → 自检看不出这个错。
+#
+# ⚠️ **必须断言输出点名了正确的理由**（2026-10-26 补上）：
+#    同一个作业里可能同时存在好几条缺陷，检查器抓到的是**另一条**照样会红 ——
+#    那样这条用例就「证明了一个从没被验证过的保护」。
+#    只对 workflow 用例做这个断言，是因为**只有它们**有多条规则共用一个检查项；
+#    CASES 里每条都是「一个文件的一次改写 ↔ 一个检查项」，抓到 C9 就够了。
+#
+# ⚠️ 注入点要用的**原文片段**必须与 workflow 逐字一致；对不上时自检会打印
+#    BROKEN「注入点不存在」—— 那是**正确**的信号（用例过期了），不是静默通过。
+DISK_STEP_TEXT = """      - name: 腾磁盘 + 记录水位（GameCI 官方 build 模板的做法）
+        run: |
+          set -euo pipefail
+          echo "== 拉镜像之前的磁盘 =="
+          df -h /
+          df -i /
+          # GameCI 官方 build 模板删的也是这几个（这个作业用不到）
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          echo "== 清理之后的磁盘 =="
+          df -h /
+          df -i /
+"""
+
+DIAG_STEP_TEXT = """      - name: 诊断（只在失败时跑）：打印 docker daemon 的真实错误
+        if: failure()
+        run: |
+          set +e
+          echo "::group::磁盘水位"
+          df -h /
+          df -i /
+          echo "::endgroup::"
+          echo "::group::docker 占用"
+          docker system df || true
+          echo "::endgroup::"
+          echo "::group::docker daemon 日志 —— 拉镜像失败的真正原因在这一段"
+          sudo journalctl -u docker --no-pager -n 150 || true
+          echo "::endgroup::"
+"""
+
+IL2CPP_ACTION_TEXT = """      - name: 跑 PlayMode 测试（IL2CPP 后端）
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: core/bindings/unity-ci/TestProject
+          unityVersion: ${{ matrix.unityVersion }}
+          testMode: playmode
+          customParameters: -scriptingBackend IL2CPP
+          artifactsPath: unity-artifacts-il2cpp-${{ matrix.unityVersion }}
+"""
+
 WORKFLOW_CASES = (
     (
         "C18",
         "unity-editmode 的 max-parallel 被删掉（矩阵内并发激活）",
         "unity-editmode",
         "      max-parallel: 1\n",
+        ("unity-editmode", "max-parallel"),
+        None,
     ),
     (
         "C18",
         "unity-il2cpp 的 max-parallel 被删掉",
         "unity-il2cpp",
         "      max-parallel: 1\n",
+        ("unity-il2cpp", "max-parallel"),
+        None,
     ),
     (
         "C18",
         "unity-il2cpp 的 needs 被删掉（跨作业并发激活）",
         "unity-il2cpp",
         "    needs: [unity-editmode]\n",
+        ("unity-il2cpp", "needs"),
+        None,
     ),
     (
         "C18",
         "workflow 的 concurrency 组被删掉（跨运行并发激活）",
         None,
         "concurrency:\n  group: unity-licence\n  cancel-in-progress: false\n",
+        ("concurrency",),
+        None,
     ),
     (
         "C18",
         "unity-editmode 的 unityVersion 矩阵被清空（什么都不跑却显示绿）",
         "unity-editmode",
         '          - "2022.3.62f1"\n',
+        ("unity-editmode", "unityVersion"),
+        None,
     ),
     (
         "C18",
         "unity-editmode 的 UNITY_LICENSE 引用被删掉（跑起来必红）",
         "unity-editmode",
         "          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n",
+        ("UNITY_LICENSE",),
+        None,
+    ),
+    # --- C19：磁盘余量与失败诊断 -------------------------------------------
+    (
+        "C19",
+        "unity-editmode 的腾磁盘步骤被删掉（拉镜像前不腾空间）",
+        "unity-editmode",
+        DISK_STEP_TEXT,
+        ("unity-editmode", "回收空间"),
+        None,
+    ),
+    (
+        "C19",
+        "unity-il2cpp 的腾磁盘步骤被挪到 Unity action 之后（顺序错了）",
+        "unity-il2cpp",
+        DISK_STEP_TEXT + "\n" + IL2CPP_ACTION_TEXT,
+        ("unity-il2cpp", "之后"),
+        IL2CPP_ACTION_TEXT + "\n" + DISK_STEP_TEXT,
+    ),
+    (
+        "C19",
+        "unity-il2cpp 的失败诊断步骤被删掉（红了也不知道真实原因）",
+        "unity-il2cpp",
+        DIAG_STEP_TEXT,
+        ("unity-il2cpp", "daemon"),
+        None,
+    ),
+    (
+        "C19",
+        "unity-editmode 的诊断步骤不再打印 docker daemon 日志",
+        "unity-editmode",
+        "          sudo journalctl -u docker --no-pager -n 150 || true\n",
+        ("unity-editmode", "daemon"),
+        None,
     ),
 )
 
@@ -266,10 +367,13 @@ def _job_line_ranges(lines):
     return ranges
 
 
-def _remove_from_job(text, job_id, needle):
-    """从 workflow 文本里删掉一段原文，返回新文本；找不到返回 None。
+def _edit_in_job(text, job_id, needle, replacement=""):
+    """在作业块内把一段原文替换成 `replacement`（默认 = 删掉），返回新文本；找不到返回 None。
 
-    `job_id` 为 None 时删整份文件里的第一处；否则**只在那个作业的块里**删。
+    `job_id` 为 None 时改整份文件里的第一处；否则**只在那个作业的块里**改。
+
+    ⚠️ 「只在那个作业的块里」不是洁癖 —— 同名片段在两个作业里各出现一次，
+       不限定的话「删掉 il2cpp 的」实际删的是 editmode 的。
     """
     lines = text.splitlines(keepends=True)
     n = needle.count("\n")
@@ -278,7 +382,7 @@ def _remove_from_job(text, job_id, needle):
         chunk = "".join(lines)
         if needle not in chunk:
             return None
-        return chunk.replace(needle, "", 1)
+        return chunk.replace(needle, replacement, 1)
 
     ranges = _job_line_ranges(lines)
     if job_id not in ranges:
@@ -286,7 +390,7 @@ def _remove_from_job(text, job_id, needle):
     start, end = ranges[job_id]
     for i in range(start, end):
         if "".join(lines[i:i + n]) == needle:
-            del lines[i:i + n]
+            lines[i:i + n] = replacement.splitlines(keepends=True)
             return "".join(lines)
     return None
 
@@ -348,24 +452,40 @@ def run_checker(root: str):
     return proc.returncode, proc.stdout
 
 
-def judge(check_id: str, label: str, code: int, output: str, verbose: bool) -> bool:
-    """断言：检查器 **抓到了** 这条注入的缺陷，且输出点名了 **正确的检查项**。
+def judge(check_id: str, label: str, code: int, output: str, verbose: bool,
+          reason=None) -> bool:
+    """断言：检查器 **抓到了** 这条注入的缺陷，且输出点名了 **正确的检查项与理由**。
 
     ⚠️ 必须点名具体检查项 —— 只看「退出码非 0」是不够的：
     那只能证明「有东西坏了」，不能证明「坏的是我注入的那一条」。
+
+    ⚠️ 还必须点名**正确的理由**（`reason`）：同一个作业里可能同时存在
+    好几条缺陷，检查器抓到的是**另一条**照样会红 —— 那样这条用例就
+    「证明了一个从没被验证过的保护」。
     """
-    caught = code != 0 and re.search(r"^HIT\t%s\t" % check_id, output, re.M) is not None
-    if caught:
-        print("CAUGHT\t%s\t%s" % (check_id, label))
-        if verbose:
-            for line in output.splitlines():
-                if line.startswith("HIT"):
-                    print("        %s" % line)
-    else:
+    hits = re.findall(r"^HIT\t%s\t(.*)$" % check_id, output, re.M)
+    if code == 0 or not hits:
         print("MISSED\t%s\t%s\t检查器没有抓住这个缺陷" % (check_id, label))
         if verbose:
             print(output)
-    return caught
+        return False
+
+    if reason:
+        need = (reason,) if isinstance(reason, str) else tuple(reason)
+        if not [h for h in hits if all(part in h for part in need)]:
+            print("WRONGREASON\t%s\t%s\t抓到了，但没有一条同时点名 %s"
+                  % (check_id, label, " + ".join(need)))
+            if verbose:
+                for h in hits:
+                    print("        HIT\t%s\t%s" % (check_id, h))
+            return False
+
+    print("CAUGHT\t%s\t%s" % (check_id, label))
+    if verbose:
+        for line in output.splitlines():
+            if line.startswith("HIT"):
+                print("        %s" % line)
+    return True
 
 
 def main(argv=None) -> int:
@@ -419,7 +539,7 @@ def main(argv=None) -> int:
             shutil.rmtree(temp_root, ignore_errors=True)
 
     # --- 用例三：改 workflow（它不在包目录里，单独一套机制）------------------
-    for check_id, label, job_id, needle in WORKFLOW_CASES:
+    for check_id, label, job_id, needle, reason, replacement in WORKFLOW_CASES:
         temp_root = tempfile.mkdtemp(prefix="ro-unity-selftest-")
         try:
             package_root = copy_package(temp_root)
@@ -427,7 +547,7 @@ def main(argv=None) -> int:
             with open(target, "r", encoding="utf-8") as fh:
                 text = fh.read()
 
-            mutated = _remove_from_job(text, job_id, needle)
+            mutated = _edit_in_job(text, job_id, needle, replacement or "")
             if mutated is None:
                 print("BROKEN\t%s\t%s\t注入点不存在（用例本身过期）" % (check_id, label))
                 failures += 1
@@ -437,12 +557,29 @@ def main(argv=None) -> int:
                 fh.write(mutated)
 
             code, output = run_checker(package_root)
-            if not judge(check_id, label, code, output, args.verbose):
+            if not judge(check_id, label, code, output, args.verbose, reason):
                 failures += 1
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
-    total = len(CASES) + len(CREATE_CASES) + len(WORKFLOW_CASES)
+    # --- 用例四：原样不动时必须**保持绿** ------------------------------------
+    # ⚠️ 没有这一条，门禁就可能变成「什么都能抓」——
+    #    那样它报红时没人会当真（一个不被相信的门禁等于没有门禁）。
+    temp_root = tempfile.mkdtemp(prefix="ro-unity-selftest-green-")
+    try:
+        package_root = copy_package(temp_root)
+        code, output = run_checker(package_root)
+        if code == 0:
+            print("GREEN\tC19\t原样不动时检查器必须全绿\tOK")
+        else:
+            print("MISSED\tC19\t原样不动时检查器报红了 —— 检查项对真实仓库过严")
+            failures += 1
+            if args.verbose:
+                print(output)
+    finally:
+        shutil.rmtree(temp_root, ignore_errors=True)
+
+    total = len(CASES) + len(CREATE_CASES) + len(WORKFLOW_CASES) + 1
     print(
         "SELFTEST\tcases=%d\tcaught=%d\tmissed=%d"
         % (total, total - failures, failures)

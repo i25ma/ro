@@ -1495,6 +1495,231 @@ def check_c18_unity_ci_workflow(root: str, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# C19：Unity CI 的磁盘余量 + 失败诊断
+# ---------------------------------------------------------------------------
+# 2026-10-26 首跑实测出来的失败形态：
+#   Error: Unable to find image 'unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3' locally
+#
+# 这一行**不说明任何原因** —— docker 对任何「本地没有、现去拉」的镜像都会先
+# 打印它；真正的原因在**下一行**（磁盘满 / Docker Hub 限流 / 网络超时都长这样）。
+#
+# 已实测：镜像**确实存在**（manifest / amd64 子 manifest / config blob 全 200，
+# tag_status=active，压缩 4.82 GB / 28 层）→ 失败发生在 **runner 环境**里。
+#
+# 所以这里守住两件**必须机械成立**的事：
+#   ① **拉镜像之前**先量磁盘、先回收空间（GameCI 官方 FAQ：free runner 的余量
+#      约 14 GB，而 linux-il2cpp 镜像展开后比压缩体积大得多）；
+#   ② **失败时**把 docker daemon 的日志打出来（那里才有真正的错误）。
+#
+# ⚠️ 下面是判定用的**机制指纹**。要换实现方式（比如不再用
+#    `docker image prune`），**必须同步改这里和自检里的用例** ——
+#    否则门禁会对着旧指纹报红（而不是放过真缺陷）。
+UNITY_CI_ACTION_MARK = "game-ci/unity-test-runner"
+UNITY_CI_DISK_PROBE_MARK = "df -h"
+UNITY_CI_DISK_RECLAIM_MARK = "docker image prune"
+UNITY_CI_DAEMON_LOG_MARK = "journalctl"
+UNITY_CI_FAILURE_COND_MARK = "failure()"
+
+
+def _unity_ci_job_blocks(text: str):
+    """把 `jobs:` 段切成 `{作业 id: [行]}`。"""
+    blocks = {}
+    cur = None
+    buf = []
+    in_jobs = False
+    for ln in text.splitlines():
+        if re.match(r"^jobs:\s*$", ln):
+            in_jobs = True
+            continue
+        if in_jobs and ln and not ln[0].isspace() and not ln.startswith("#"):
+            if cur is not None:
+                blocks[cur] = buf
+            in_jobs = False
+            cur = None
+            buf = []
+            continue
+        if not in_jobs:
+            continue
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", ln)
+        if m:
+            if cur is not None:
+                blocks[cur] = buf
+            cur = m.group(1)
+            buf = []
+            continue
+        if cur is not None:
+            buf.append(ln)
+    if cur is not None:
+        blocks[cur] = buf
+    return blocks
+
+
+def _parse_unity_ci_steps(text: str) -> dict:
+    """解析出每个作业的步骤序列。
+
+    返回 `{作业 id: [{"name":…, "uses":…, "if":…, "run":…}, …]}`。
+
+    ⚠️ 手写 YAML 解析的三处坑（都踩过就会判错）：
+      ① 步骤是 `      - `（**6** 空格），作业头是 `  `（**2** 空格），
+         步骤的**键**是 **8** 空格 —— 三个缩进层级不能混；
+      ② `run: |` 的内容行缩进 **> 8**，必须靠缩进归属，否则会把下一个步骤
+         的键吃进 run 里（于是「这个步骤里有没有 journalctl」会判错）；
+      ③ 作业级的键（`    runs-on:` 等，4 空格）**不属于任何步骤**。
+    """
+    steps_by_job = {}
+    for job_id, block in _unity_ci_job_blocks(text).items():
+        steps = []
+        state = {"step": None, "in_run": False, "run_lines": []}
+
+        def close_run():
+            if state["in_run"] and state["step"] is not None:
+                state["step"]["run"] = (
+                    (state["step"].get("run") or "")
+                    + "\n"
+                    + "\n".join(state["run_lines"])
+                )
+            state["in_run"] = False
+            state["run_lines"] = []
+
+        def close_step():
+            close_run()
+            if state["step"] is not None:
+                steps.append(state["step"])
+            state["step"] = None
+
+        for ln in block:
+            ms = re.match(r"^      -\s?(.*)$", ln)
+            if ms:
+                close_step()
+                state["step"] = {
+                    "name": None, "uses": None, "if": None, "run": None,
+                }
+                inline = ms.group(1).strip()
+                if inline:
+                    mi = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", inline)
+                    if mi and mi.group(1) in state["step"]:
+                        state["step"][mi.group(1)] = mi.group(2).strip()
+                continue
+            if state["step"] is None:
+                continue
+            mk = re.match(r"^        ([A-Za-z0-9_-]+):(.*)$", ln)
+            if mk:
+                close_run()
+                key = mk.group(1)
+                val = mk.group(2).strip()
+                if key in state["step"]:
+                    state["step"][key] = val
+                    if key == "run" and val[:1] in ("|", ">"):
+                        state["in_run"] = True
+                continue
+            if state["in_run"]:
+                state["run_lines"].append(ln)
+        close_step()
+        steps_by_job[job_id] = steps
+    return steps_by_job
+
+
+def check_c19_unity_ci_disk_headroom(root: str, report: Report) -> None:
+    """每个 Unity licence 作业都必须「拉镜像前先腾磁盘」+「失败时打印 daemon 日志」。
+
+    **为什么需要这一项**（2026-10-26 首跑实测）：
+
+    首跑报的是
+    `Unable to find image 'unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3' locally`。
+    这一行**不说明原因** —— docker 对任何「本地没有、现去拉」的镜像都会先打印它。
+
+    已实测的事实把「镜像不存在 / 拉不动」这一族排除掉了：Docker Hub 上这个
+    标签的 manifest、amd64 子 manifest、config blob **全部 HTTP 200**，
+    `tag_status=active`，压缩体积 4.82 GB / 28 层。
+    → 失败发生在 **runner 环境**里。
+
+    GameCI 官方 FAQ 把这一类失败单列为「Docker image sizes and "no space left
+    on device"」：free runner 的余量约 **14 GB**，而 linux-il2cpp 镜像压缩就
+    4.82 GB、**展开后更大** → 拉镜像时把磁盘写满，报出来的第一行正是上面那句。
+
+    于是两件事必须**机械成立**（不能靠「记得写」）：
+      ① **拉镜像之前**先量磁盘、先回收空间 —— 顺序错了等于没做；
+      ② **失败时**把 docker daemon 的日志打出来 —— 那里才有真正的错误
+         （`no space left on device` / `toomanyrequests` / 超时…），
+         有了它，下次红**不用再猜**。
+    """
+    wf_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_WORKFLOW))
+    wf_rel = os.path.relpath(wf_path, root).replace(os.sep, "/")
+    if not os.path.isfile(wf_path):
+        report.fail("C19", wf_rel, "找不到 Unity CI 的 workflow —— C19 无从判定")
+        return
+    report.ok()
+
+    text = read_text(wf_path)
+    steps_by_job = _parse_unity_ci_steps(text)
+
+    for job_id in UNITY_CI_LICENCE_JOBS:
+        steps = steps_by_job.get(job_id) or []
+        if not steps:
+            report.fail("C19", wf_rel,
+                        "作业 `%s` 里一个步骤都没有 —— C19 无从判定" % job_id)
+            continue
+
+        # --- Unity action 在哪一步 -------------------------------------------
+        action_idx = None
+        for i, st in enumerate(steps):
+            if UNITY_CI_ACTION_MARK in (st.get("uses") or ""):
+                action_idx = i
+                break
+        if action_idx is None:
+            report.fail("C19", wf_rel,
+                        "作业 `%s` 里没有 `%s` —— 它现在根本不跑 Unity 测试"
+                        % (job_id, UNITY_CI_ACTION_MARK))
+            continue
+        report.ok()
+
+        # --- 规则一：拉镜像**之前**先量磁盘 + 回收空间 -------------------------
+        disk_idx = None
+        for i, st in enumerate(steps):
+            run = st.get("run") or ""
+            if (UNITY_CI_DISK_PROBE_MARK in run
+                    and UNITY_CI_DISK_RECLAIM_MARK in run):
+                disk_idx = i
+                break
+        if disk_idx is None:
+            report.fail(
+                "C19", wf_rel,
+                "作业 `%s` 没有「拉镜像前先量磁盘并回收空间」的步骤"
+                "（run 里要同时出现 `%s` 与 `%s`）—— GameCI 官方 FAQ 写着 "
+                "free runner 的余量约 14 GB，而 linux-il2cpp 镜像压缩就 4.82 GB、"
+                "展开后更大；拉镜像时写满磁盘，报出来的第一行就是"
+                "「Unable to find image … locally」"
+                % (job_id, UNITY_CI_DISK_PROBE_MARK, UNITY_CI_DISK_RECLAIM_MARK))
+        elif disk_idx > action_idx:
+            report.fail(
+                "C19", wf_rel,
+                "作业 `%s` 的「腾磁盘」步骤排在 Unity action **之后**"
+                "（第 %d 步 vs 第 %d 步）—— 镜像是在磁盘满之前拉下来的，"
+                "拉完再回收空间没有意义" % (job_id, disk_idx, action_idx))
+        else:
+            report.ok()
+
+        # --- 规则二：失败时把 docker daemon 的真实错误打出来 --------------------
+        has_diag = False
+        for st in steps:
+            if (UNITY_CI_FAILURE_COND_MARK in (st.get("if") or "")
+                    and UNITY_CI_DAEMON_LOG_MARK in (st.get("run") or "")):
+                has_diag = True
+                break
+        if not has_diag:
+            report.fail(
+                "C19", wf_rel,
+                "作业 `%s` 没有「失败时打印 docker daemon 日志」的步骤"
+                "（需要 `if: %s` 且 run 里出现 `%s`）—— "
+                "「Unable to find image … locally」这一行**不说明原因**"
+                "（磁盘满 / Docker Hub 限流 / 网络超时都是它），"
+                "真正的原因在 daemon 日志里"
+                % (job_id, UNITY_CI_FAILURE_COND_MARK, UNITY_CI_DAEMON_LOG_MARK))
+        else:
+            report.ok()
+
+
+# ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
 
@@ -1518,6 +1743,8 @@ CHECKS = (
     ("C17 CI 测试工程在包外且 file: 引用正确", check_c17_test_harness_layout),
     ("C18 Unity CI workflow 在 workflows/ 下且 licence 串行三道闸齐全",
      check_c18_unity_ci_workflow),
+    ("C19 Unity CI 拉镜像前腾磁盘 + 失败时打印 daemon 日志",
+     check_c19_unity_ci_disk_headroom),
 )
 
 
