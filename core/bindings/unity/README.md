@@ -270,7 +270,8 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 | 1 | ~~**Swift Core 没有导出任何 C / ObjC ABI**~~ | ✅ **已修**：`core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出 `ro_core_*`（[`spec/c-abi.md`](../../../spec/c-abi.md)）。Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h` + 预编译 XCFramework，**不再有任何 `.swift`** | —— |
 | 2 | **`.NET` 无法安全地强杀托管线程** | init 超时只做 **记账**，线程会继续跑完（守护线程） | 与 Kotlin 侧的限制同源；需要真中断要由适配器自己保证 |
 | 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器，或用后续的适配器包 | 主计划 T3.3–T3.6 |
-| 4 | **Unity Editor 测试在本环境跑不了** | 见下节 | 有 Unity licence 的 CI |
+| 4 | **IL2CPP / PlayMode 后端在本环境跑不了** | 本机装了 Unity 6000.6.7f1，但**没装 IL2CPP 模块**（`PlaybackEngines` 只有 WebGL 与 windowsstandalonesupport） | 有 Unity licence 的 CI（`core/bindings/unity-ci/unity-tests.yml`） |
+
 | 5 | **iOS 的 Unity 遥测没有链路** | `IosTelemetryForwarder` 是 **显式不可用** 的桩（原因见 §4.6）；Android 侧是通的（**未经真机验证**） | 要扩 `ro_core_*` C ABI → `RO_CORE_ABI_VERSION` +1 → **冻结向量失效**，需要一次有意识的版本升级 |
 | 6 | **C# 侧读不到 plan.bin 动态段** | `priority` 只能报 **0**；`deferred_count` 可能 **偏高**（见 §4.6） | plan.bin 动态段的 C# 解码器（本轮 **不写** —— 那是另一个缺口） |
 | 7 | **Unity 侧遥测不落盘** | 进程被杀 → 未发事件丢失（由 `ro.session.end` 的 `partial` 如实标出） | 要跨 JNI 传文件系统路径（**不建议**） |
@@ -280,20 +281,22 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 ## 7. 本环境 **验证不了** 的部分
 
 > 下面这些是 **真实存在的缺口**，不是免责声明式的客套。
-> 本包的 C# **没有经过任何编译器**——本机没有 Unity、没有 .NET SDK、没有 Mono。
+> ✅ **2026-10-30 更新**：本机的 C# **已经过真编译器**（Unity 6000.6.7f1，
+> EditMode **26/26 全绿**）——见 [`core/bindings/unity-ci/README.md`](../unity-ci/README.md) §4.3。
+> 下面第 1 / 2 条已闭合，其余仍然成立。
 
 | # | 未验证的东西 | 怎么验（需要什么） |
 |---|---|---|
-| 1 | **C# 能编译** | 有 Unity 的机器上打开工程；或 `dotnet build` 纯逻辑部分 |
-| 2 | **纯逻辑单测通过** | `dotnet test`（见 [`Tests/README.md`](Tests/README.md)）或 Unity Test Runner |
-| 3 | **Unity 2021.3 / 2022.3 / 6000 都能编译运行** | `ci/unity-tests.yml`（需 Unity licence） |
+| 1 | ~~**C# 能编译**~~ | ✅ **已闭合**（2026-10-30）：本机 Unity 6000.6.7f1 真编译通过 |
+| 2 | ~~**纯逻辑单测通过**~~ | ✅ **已闭合**（2026-10-30）：EditMode 26/26 通过 |
+| 3 | **Unity 2021.3 / 2022.3 / 6000 都能编译运行** | `core/bindings/unity-ci/unity-tests.yml`（需 Unity licence）；本机只验过 6000 |
 | 4 | **Mono / IL2CPP 两种后端都通过** | 同上 |
 | 5 | **Android JNI 通路真的通** | 出包安装，看 `[RO] RO 已装配: plan_id=...` |
 | 6 | **iOS P/Invoke 通路真的通** | 同上（macOS + Xcode） |
 | 7 | **空闲线程在真机上不崩** | 静置 60 秒，观察日志 |
 | 8 | **Kotlin / Swift Core 的 API 名字与胶水一致** | Android 侧仍需人工核对（见 `Plugins/Android/RoUnityBridge.java` 顶部注释里引用的具体源文件位置）；**iOS 侧已机器化**：`scripts/check-c-abi.sh` 把 Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发 **四方对账** |
 | 9 | **`.mm` 与 `ro_core.h` 能被 Xcode 编译** | macOS + Xcode 出包；本机没有 Xcode |
-| 10 | **遥测链路在 Unity 侧真的跑通** | 出包安装，看日志（`[RO] 遥测已装上` 一类）；**C# 至今没有经过任何编译器** |
+| 10 | **遥测链路在 Unity 侧真的跑通** | 出包安装，看日志（`[RO] 遥测已装上` 一类）；**C# 侧已编译、已单测**，但真机链路仍未验 |
 | 11 | **JNI 那 11 个 `telemetry*` 方法真的对得上** | 已 **机器化**：`scripts/check-unity-telemetry.sh` 做 **四层逐方法对账**（C# ↔ Java ↔ Kotlin ↔ Swift）；但 **Java 本身也没在本机编译过** |
 | 12 | **Unity 传过去的值能拼出合规事件** | 原生门面侧有 **本机单测**（Kotlin / Swift 全绿）；**Unity 调用点传什么值** 没验过（`priority = 0` / `deferred_count` 偏高，见 §4.6） |
 

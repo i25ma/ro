@@ -166,7 +166,7 @@ def main(argv: list[str]) -> int:
     with open(os.path.join(repo_root, "release-targets.json"), "r", encoding="utf-8") as fh:
         plan = json.load(fh)
 
-    repo = args.repo or plan.get("install", {}).get("repo", "ro-runtime/ro")
+    repo = args.repo or plan.get("install", {}).get("repo", "i25ma/ro")
 
     if args.asset_dir:
         asset_dir = os.path.abspath(args.asset_dir)

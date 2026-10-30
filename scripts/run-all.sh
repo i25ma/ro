@@ -31,7 +31,7 @@
 #  17. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
 #  18. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
 #  19. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
-#  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（C1–C16 + 检查器自检）
+#  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（检查项编号范围**不写死**，由脚本从检查器的 SUMMARY 行取）+ 检查器自检
 #  21. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
 #  22. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
 #
@@ -110,7 +110,7 @@ run_one "perf-gate.sh" "性能闸门"
 # perf-gate 只会走 SKIP 分支。「它能不能拦住回归」至今一次都没被验证过。
 run_one "check-perf-gate-selftest.sh" "性能闸门失败路径自检"
 # Unity 绑定的静态一致性 + 检查器自检。**不需要 Unity，也不需要 licence**，
-# 因此可以现在就接；真编译那两半另见 core/bindings/unity/ci/README.md。
+# 因此可以现在就接；真编译那两半另见 core/bindings/unity-ci/README.md。
 run_one "check-unity-conformance.sh" "Unity 静态一致性"
 # Kotlin 语句覆盖率（T1.2）。**需要 JaCoCo** —— 它不进仓（公开仓要求离线可构建），
 # 本机没装就 SKIP，由 CI 的 kotlin job 闭合。

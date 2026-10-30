@@ -17,6 +17,7 @@
 ----
   magic.py format  <path>...                     打印每个文件的判定格式
   magic.py scan    --root <dir> [--exclude-dir a,b] [--exclude-path x]
+                               [--exclude-dir-extra a,b] [--exclude-path-extra x]
                                                    递归扫描，报告命中原生二进制的文件
   magic.py ext     --root <dir>                  递归扫描，报告禁止的打包产物扩展名
   magic.py symbols <path>...                     在给定二进制里查解析器符号
@@ -133,6 +134,19 @@ DEFAULT_EXCLUDE_DIRS = (
 DEFAULT_EXCLUDE_PATHS = (
     # Gradle wrapper 是官方分发的引导 jar，属于工具链而非编译产物。
     os.path.join("gradle", "wrapper"),
+    # Unity Editor 生成的目录 —— **编译产物**，不是源码。
+    #
+    # ⚠️ 为什么必须排除：Unity 把 C# 编译成 **PE 格式的 .dll** 放进 `Library/`，
+    #    而断言 ①-A 是按 **文件头魔数** 判「原生二进制」的 → 这批 .dll 会被
+    #    **误判成违规**（实测 36 处）。它们与 `target/` / `build/` / `.gradle/`
+    #    同类：**构建产物，不是源码**。
+    #
+    # ⚠️ 这里用**路径**而不是目录名：`Library` / `Temp` / `Logs` / `UserSettings`
+    #    是很常见的名字，按名字排除会误伤别处的同名目录。
+    os.path.join("core", "bindings", "unity-ci", "TestProject", "Library"),
+    os.path.join("core", "bindings", "unity-ci", "TestProject", "Temp"),
+    os.path.join("core", "bindings", "unity-ci", "TestProject", "Logs"),
+    os.path.join("core", "bindings", "unity-ci", "TestProject", "UserSettings"),
 )
 
 # 禁止出现在开源仓源码树里的「已编译 / 已打包」产物扩展名。
@@ -234,6 +248,12 @@ def split_dirs(value):
 def walk_files(root: str, exclude_dirs, exclude_paths):
     """遍历 root，产出 (绝对路径, 相对 root 的路径)。"""
     exclude_dirs = split_dirs(exclude_dirs)
+    # ⚠️ `exclude_paths` **也必须按逗号拆**。
+    #    漏了这一步，它就是一个**字符串**，下面的 `for ex in exclude_paths`
+    #    会**逐字符**遍历 —— 于是每一条路径规则都**永远匹配不上**，
+    #    排除机制**静默失效**（2026-10-30 才被发现：`gradle/wrapper` 的排除
+    #    从来没生效过，只是一直没被触发）。
+    exclude_paths = split_dirs(exclude_paths)
     root = os.path.abspath(root)
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in exclude_dirs)
@@ -257,9 +277,25 @@ def cmd_format(args) -> int:
     return 0
 
 
+def merge_excludes(base, extra):
+    """把「额外排除项」**追加**到默认表后面。
+
+    ⚠️ 为什么要有「追加」而不是「覆盖」：
+    覆盖会丢掉默认表里**已经有的**项（`.venv` / `venv` / `.mypy_cache` /
+    `.pytest_cache` / Unity 的 `Library` …）—— 那些同样是**构建产物**目录。
+    → 调用方要加东西时走 `--exclude-dir-extra` / `--exclude-path-extra`，
+    **不要**用 `--exclude-dir` / `--exclude-path` 去覆盖。
+    """
+    items = split_dirs(base)
+    items |= split_dirs(extra)
+    return sorted(items)
+
+
 def cmd_scan(args) -> int:
+    exclude_dirs = merge_excludes(args.exclude_dir, args.exclude_dir_extra)
+    exclude_paths = merge_excludes(args.exclude_path, args.exclude_path_extra)
     hits = 0
-    for full, rel in walk_files(args.root, args.exclude_dir, args.exclude_path):
+    for full, rel in walk_files(args.root, exclude_dirs, exclude_paths):
         if not os.path.isfile(full):
             continue
         fmt = detect_format(read_head(full))
@@ -271,8 +307,10 @@ def cmd_scan(args) -> int:
 
 def cmd_ext(args) -> int:
     """报告禁止的打包产物扩展名（文件）与产物形态目录（.framework / .xcframework）。"""
+    exclude_dirs = merge_excludes(args.exclude_dir, args.exclude_dir_extra)
+    exclude_paths = merge_excludes(args.exclude_path, args.exclude_path_extra)
     hits = 0
-    for full, rel in walk_files(args.root, args.exclude_dir, args.exclude_path):
+    for full, rel in walk_files(args.root, exclude_dirs, exclude_paths):
         low = rel.lower()
         name = os.path.basename(low)
         hit = None
@@ -314,12 +352,16 @@ def main(argv=None) -> int:
     p_scan.add_argument("--root", required=True)
     p_scan.add_argument("--exclude-dir", default=",".join(DEFAULT_EXCLUDE_DIRS))
     p_scan.add_argument("--exclude-path", default=",".join(DEFAULT_EXCLUDE_PATHS))
+    p_scan.add_argument("--exclude-dir-extra", default="", help="**追加**的排除目录名（逗号分隔）")
+    p_scan.add_argument("--exclude-path-extra", default="", help="**追加**的排除路径（逗号分隔）")
     p_scan.set_defaults(func=cmd_scan)
 
     p_ext = sub.add_parser("ext", help="递归扫描禁止的打包产物扩展名")
     p_ext.add_argument("--root", required=True)
     p_ext.add_argument("--exclude-dir", default=",".join(DEFAULT_EXCLUDE_DIRS))
     p_ext.add_argument("--exclude-path", default=",".join(DEFAULT_EXCLUDE_PATHS))
+    p_ext.add_argument("--exclude-dir-extra", default="", help="**追加**的排除目录名（逗号分隔）")
+    p_ext.add_argument("--exclude-path-extra", default="", help="**追加**的排除路径（逗号分隔）")
     p_ext.set_defaults(func=cmd_ext)
 
     p_sym = sub.add_parser("symbols", help="查解析器符号")

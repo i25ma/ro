@@ -37,6 +37,8 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
   C14 Unity 的 C# 侧 **不得** 使用规范事件的「探测方法名」
   C15 每个 `IRoTelemetryForwarder` 实现都实现了接口的全部方法
   C16 遥测转发实现里 **不得** 有后台线程 / 定时器
+  C17 CI 测试工程必须在 **包目录之外**，且用 `file:` 正确引用本包、
+      并把本包列入 `testables`（否则包里的 Tests/ 不编译 → CI 跑 0 个用例还显示绿）
 
 用法
 ----
@@ -77,6 +79,19 @@ REL_PACKAGE_JSON = "package.json"
 
 REL_CORE_DIR = "Runtime/Core"
 REL_INTEROP_DIR = "Runtime/Interop"
+
+# 本包的 UPM 包名（`package.json` 的 `name`）。
+PACKAGE_NAME = "com.ro.unity"
+
+# CI 测试工程（Unity 工程）相对 **包根** 的位置。
+#
+# ⚠️ 它必须在包目录 **之外** —— 理由见 `check_c17_test_harness_layout`。
+#    仓库里的实际布局：`core/bindings/unity`（包）与 `core/bindings/unity-ci`
+#    （测试工程）是 **兄弟**。
+REL_HARNESS_DIR = os.path.join("..", "unity-ci", "TestProject")
+
+# Unity 自己生成的目录（扫描时要跳过，否则会把 `Library/` 里的东西当成源码）。
+UNITY_GENERATED_DIRS = (".git", "Library", "Temp", "Logs", "UserSettings", "obj", "bin")
 
 # 遥测转发（T1.5 欠账②）
 REL_TELEMETRY_INTERFACE = "Runtime/Core/IRoTelemetryForwarder.cs"
@@ -1133,9 +1148,101 @@ def check_c16_no_telemetry_threads(root: str, report: Report) -> None:
             report.ok()
 
 
+def check_c17_test_harness_layout(root: str, report: Report) -> None:
+    """CI 测试工程必须在 **包目录之外**，且用 `file:` 正确引用本包。
+
+    **为什么需要这一项**（2026-10-30 本机真跑 Unity 才暴露出来）：
+
+    Unity 会把 `file:` 引用的本地包 **挂进工程**（`Packages/com.ro.unity` 是个
+    junction）。若测试工程在包目录**里面**，就形成 **自引用递归**：
+
+        core/bindings/unity/           ← 包
+        └── ci/TestProject/            ← 工程
+            └── Packages/com.ro.unity  ← junction 指回上面那个包
+
+    工程挂载包 → 包里又出现这个工程 → Unity 扫资源时无限下钻。实测报出四类故障：
+    `Detected Library folder embedded in an asset folder`、ProjectSettings 的
+    GUID 冲突、`Multiple matches found for assembly name 'UnityEngine.TestRunner'`、
+    `Directory monitor buffer overflow`。
+
+    **这不是「清一下 Library」能修的** —— 根源在目录结构上。
+
+    另外两件事也一起守住：
+      · `file:` 的相对基准是 **manifest.json 所在目录**（= `Packages/`），
+        写错一层 Unity 会去找一个**不存在**的目录 —— 这条曾让 CI 片段从来跑不通；
+      · `testables` 必须列出本包，否则包里的 `Tests/` 根本不编译 →
+        CI **一个用例都不跑却显示绿**（最安静的一种失败）。
+    """
+    # --- 规则一：包目录内不得存在 Unity 工程 ---------------------------------
+    for rel in find_nested_unity_projects(root):
+        report.fail(
+            "C17",
+            rel,
+            "包目录里出现了 Unity 工程（`Packages/manifest.json`）——"
+            "Unity 会把本包挂进工程，包里再装工程就形成自引用递归；"
+            "测试工程必须放在包目录之外",
+        )
+
+    # --- 规则二：包外的测试工程必须用 file: 正确引用本包 ---------------------
+    harness = os.path.normpath(os.path.join(root, REL_HARNESS_DIR))
+    manifest_path = os.path.join(harness, "Packages", "manifest.json")
+    harness_rel = os.path.relpath(harness, root).replace(os.sep, "/")
+
+    if not os.path.isfile(manifest_path):
+        report.fail("C17", harness_rel,
+                    "找不到 CI 测试工程的 manifest.json —— 测试工程必须放在包目录之外，"
+                    "且位于 %s" % harness_rel)
+        return
+
+    try:
+        data = json.loads(read_text(manifest_path))
+    except ValueError as exc:
+        report.fail("C17", harness_rel, "manifest.json 非法: %s" % exc)
+        return
+
+    deps = data.get("dependencies") or {}
+    spec = deps.get(PACKAGE_NAME)
+    if not isinstance(spec, str) or not spec.startswith("file:"):
+        report.fail("C17", harness_rel,
+                    "`%s` 必须用 `file:` 引用本包，实际是 %r" % (PACKAGE_NAME, spec))
+        return
+
+    # `file:` 的相对基准是 **manifest.json 所在目录**（= `Packages/`）
+    resolved = os.path.normpath(
+        os.path.join(os.path.dirname(manifest_path), spec[len("file:"):])
+    )
+    if os.path.normcase(resolved) != os.path.normcase(os.path.normpath(root)):
+        report.fail("C17", harness_rel,
+                    "`%s: %s` 解析到 %s，不是包根 %s"
+                    % (PACKAGE_NAME, spec, resolved, root))
+        return
+
+    # --- 规则三：必须把本包列入 testables（否则 Tests/ 不编译 → 0 个用例） -----
+    testables = data.get("testables") or []
+    if not isinstance(testables, list) or PACKAGE_NAME not in testables:
+        report.fail("C17", harness_rel,
+                    "`testables` 必须列出 `%s`，否则包里的 Tests/ 不会被编译 —— "
+                    "CI 会一个用例都不跑却显示绿" % PACKAGE_NAME)
+        return
+
+    report.ok()
+
+
 # ---------------------------------------------------------------------------
 # 文件收集
 # ---------------------------------------------------------------------------
+
+
+def find_nested_unity_projects(root: str) -> list:
+    """包目录内所有 Unity 工程的 `Packages/manifest.json`（相对路径列表）。"""
+    hits = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in UNITY_GENERATED_DIRS)
+        if os.path.basename(dirpath) == "Packages" and "manifest.json" in filenames:
+            hits.append(
+                os.path.relpath(os.path.join(dirpath, "manifest.json"), root).replace(os.sep, "/")
+            )
+    return hits
 
 
 def collect_cs_files(root: str) -> list:
@@ -1179,6 +1286,7 @@ CHECKS = (
     ("C14 C# 侧不用规范事件的探测方法名", check_c14_no_spec_event_producer),
     ("C15 转发出口实现对齐接口", check_c15_forwarder_alignment),
     ("C16 转发实现无后台线程", check_c16_no_telemetry_threads),
+    ("C17 CI 测试工程在包外且 file: 引用正确", check_c17_test_harness_layout),
 )
 
 

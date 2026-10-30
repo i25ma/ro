@@ -657,7 +657,14 @@ namespace RoUnity.Core
             long startedAt = clock.MonotonicMs;
             Exception failure = null;
 
-            Thread thread = new Thread(delegate
+            // ⚠️ **这里必须用 lambda，不能用 `delegate { … }`**：
+            //    C# 的**无参匿名方法**同时可转 `ThreadStart` 与 `ParameterizedThreadStart`
+            //    → 编译器报 **CS0121「二义性调用」**，整个工程编不过。
+            //    （这个文件此前**从未被任何编译器编译过** —— 2026-10-30 本机真跑 Unity
+            //    才第一次暴露出来；`Tests/Standalone` 编的是同一份源码，`dotnet test`
+            //    也过不了。）
+            //    `() => { … }` 零参 lambda **只能**绑定到零参委托 → 无歧义。
+            Thread thread = new Thread(() =>
             {
                 try
                 {

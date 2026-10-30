@@ -33,8 +33,14 @@
 #
 # 排除目录
 # --------
-#   .git/ target/ build/ node_modules/ .gradle/ .build/ DerivedData/ dist/ tmp/
-#   以及 gradle/wrapper/（Gradle wrapper 是官方分发的引导 jar，属工具链而非编译产物）
+#   **默认排除表在 `scripts/lib/magic.py`**（`DEFAULT_EXCLUDE_DIRS` /
+#   `DEFAULT_EXCLUDE_PATHS`）—— 那是**唯一真源**，本脚本不再自己抄一份
+#   （抄一份就会漂移：曾经把 `.venv` / `venv` / Unity 的 `Library` 全丢掉了）。
+#   默认包含：.git/ target/ build/ node_modules/ .gradle/ .build/ DerivedData/
+#   dist/ tmp/ .idea/ .vscode/ __pycache__/ .venv/ venv/ .mypy_cache/ .pytest_cache/
+#   以及 gradle/wrapper/ 与 Unity 的 Library/ Temp/ Logs/ UserSettings/。
+#
+#   本脚本只负责**追加**额外排除项（`RO_NATIVE_SCAN_EXTRA_EXCLUDE`）。
 #
 # 失败方式
 # --------
@@ -59,11 +65,9 @@ fi
 
 PY="$(ro_need_python)"
 
-EXCLUDE_DIRS=".git,target,build,node_modules,.gradle,.build,DerivedData,dist,tmp,.idea,.vscode,__pycache__"
 EXTRA_EXCLUDE="${RO_NATIVE_SCAN_EXTRA_EXCLUDE:-}"
 if [ -n "$EXTRA_EXCLUDE" ]; then
   EXTRA_EXCLUDE="$(printf '%s' "$EXTRA_EXCLUDE" | tr ':' ',')"
-  EXCLUDE_DIRS="$EXCLUDE_DIRS,$EXTRA_EXCLUDE"
 fi
 
 FAILED=0
@@ -75,14 +79,17 @@ TMP_MAGIC="$(mktemp)"
 TMP_EXT="$(mktemp)"
 trap 'rm -f "$TMP_MAGIC" "$TMP_EXT"' EXIT
 
+# ⚠️ **用 `--exclude-*-extra`（追加），不要用 `--exclude-*`（覆盖）**。
+#    覆盖会把 `magic.py` 默认表里**已经有的**项丢掉
+#    （`.venv` / `venv` / `.mypy_cache` / `.pytest_cache` / Unity 的 `Library` …）
+#    —— 那些同样是**构建产物**目录。
+#    → 默认表在 `scripts/lib/magic.py`，**那是唯一真源**。
 set +e
 "$PY" "$RO_LIB_DIR/magic.py" scan --root "$ROOT" \
-  --exclude-dir "$EXCLUDE_DIRS" \
-  --exclude-path "gradle/wrapper" >"$TMP_MAGIC" 2>&1
+  --exclude-dir-extra "$EXTRA_EXCLUDE" >"$TMP_MAGIC" 2>&1
 MAGIC_RC=$?
 "$PY" "$RO_LIB_DIR/magic.py" ext --root "$ROOT" \
-  --exclude-dir "$EXCLUDE_DIRS" \
-  --exclude-path "gradle/wrapper" >"$TMP_EXT" 2>&1
+  --exclude-dir-extra "$EXTRA_EXCLUDE" >"$TMP_EXT" 2>&1
 EXT_RC=$?
 set -e
 

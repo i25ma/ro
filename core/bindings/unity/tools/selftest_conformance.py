@@ -40,6 +40,13 @@ HERE = os.path.abspath(os.path.dirname(__file__))
 PACKAGE_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 CHECKER = os.path.join(HERE, "check_unity_conformance.py")
 
+# CI 测试工程在真实仓库里位于包的 **兄弟** 目录（`core/bindings/unity-ci`）。
+# 自检的临时目录必须 **复刻这个布局** —— 否则 C17 在自检里恒红，
+# 那样**每个用例都会「被抓住」**，自检就失去意义了（等于「什么都能抓」）。
+HARNESS_SOURCE = os.path.join(os.path.dirname(PACKAGE_ROOT), "unity-ci")
+PACKAGE_DIR_NAME = "unity"
+HARNESS_DIR_NAME = "unity-ci"
+
 # 待办标记（拆开写，避免本文件本身被 C9 扫成「留待办」）。
 TODO_MARK = "TO" + "DO"
 
@@ -164,14 +171,50 @@ CASES = (
     ),
 )
 
+# 需要 **新建文件**（而不是替换文本）的用例：(检查项 ID, 相对路径, 文件内容)
+#
+# ⚠️ C17 的注入点是「把一个 Unity 工程塞回包目录里」——
+#    这正是 2026-10-30 本机真跑时踩到的自引用递归。
+CREATE_CASES = (
+    (
+        "C17",
+        "ci/TestProject/Packages/manifest.json",
+        '{\n  "dependencies": {\n    "com.ro.unity": "file:../../"\n  }\n}\n',
+    ),
+)
 
-def copy_package(destination: str) -> None:
-    shutil.copytree(
-        PACKAGE_ROOT,
-        destination,
-        ignore=shutil.ignore_patterns(".git", "build", "obj", "__pycache__", "*.pyc"),
-        dirs_exist_ok=True,
-    )
+
+IGNORED = shutil.ignore_patterns(
+    ".git", "build", "obj", "__pycache__", "*.pyc",
+    # Unity 生成的目录（自检用不到，拷贝很慢）
+    "Library", "Temp", "Logs", "UserSettings",
+)
+
+
+def copy_package(destination: str) -> str:
+    """把 **包** 与 **CI 测试工程** 复制到 destination，返回包的根目录。
+
+    布局必须与真实仓库一致（两者是 **兄弟**）：
+
+        <destination>/unity/          ← 包
+        <destination>/unity-ci/       ← CI 测试工程
+
+    ⚠️ 这一条不是洁癖：C17 会检查「测试工程在包目录之外」且「`file:` 路径
+    解析到包根」。若这里只复制包、不复制测试工程，C17 在自检里就会 **恒红** →
+    **每个用例都会「被抓住」** → 自检变成「什么都能抓」，等于没有。
+    """
+    package_dest = os.path.join(destination, PACKAGE_DIR_NAME)
+    shutil.copytree(PACKAGE_ROOT, package_dest, ignore=IGNORED, dirs_exist_ok=True)
+
+    if os.path.isdir(HARNESS_SOURCE):
+        shutil.copytree(
+            HARNESS_SOURCE,
+            os.path.join(destination, HARNESS_DIR_NAME),
+            ignore=IGNORED,
+            dirs_exist_ok=True,
+        )
+
+    return package_dest
 
 
 def run_checker(root: str):
@@ -186,6 +229,26 @@ def run_checker(root: str):
     return proc.returncode, proc.stdout
 
 
+def judge(check_id: str, label: str, code: int, output: str, verbose: bool) -> bool:
+    """断言：检查器 **抓到了** 这条注入的缺陷，且输出点名了 **正确的检查项**。
+
+    ⚠️ 必须点名具体检查项 —— 只看「退出码非 0」是不够的：
+    那只能证明「有东西坏了」，不能证明「坏的是我注入的那一条」。
+    """
+    caught = code != 0 and re.search(r"^HIT\t%s\t" % check_id, output, re.M) is not None
+    if caught:
+        print("CAUGHT\t%s\t%s" % (check_id, label))
+        if verbose:
+            for line in output.splitlines():
+                if line.startswith("HIT"):
+                    print("        %s" % line)
+    else:
+        print("MISSED\t%s\t%s\t检查器没有抓住这个缺陷" % (check_id, label))
+        if verbose:
+            print(output)
+    return caught
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Unity 绑定检查器的自检")
     parser.add_argument("--verbose", action="store_true", help="打印每个用例的完整输出")
@@ -196,11 +259,13 @@ def main(argv=None) -> int:
         return 2
 
     failures = 0
+
+    # --- 用例一：替换文本 -----------------------------------------------------
     for check_id, rel, old, new in CASES:
         temp_root = tempfile.mkdtemp(prefix="ro-unity-selftest-")
         try:
-            copy_package(temp_root)
-            target = os.path.join(temp_root, rel.replace("/", os.sep))
+            package_root = copy_package(temp_root)
+            target = os.path.join(package_root, rel.replace("/", os.sep))
             with open(target, "r", encoding="utf-8") as fh:
                 text = fh.read()
 
@@ -212,24 +277,29 @@ def main(argv=None) -> int:
             with open(target, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new, 1))
 
-            code, output = run_checker(temp_root)
-            caught = code != 0 and re.search(r"^HIT\t%s\t" % check_id, output, re.M) is not None
-
-            if caught:
-                print("CAUGHT\t%s\t%s" % (check_id, rel))
-                if args.verbose:
-                    for line in output.splitlines():
-                        if line.startswith("HIT"):
-                            print("        " + line)
-            else:
-                print("MISSED\t%s\t%s\t检查器没有抓住这个缺陷" % (check_id, rel))
-                if args.verbose:
-                    print(output)
+            code, output = run_checker(package_root)
+            if not judge(check_id, rel, code, output, args.verbose):
                 failures += 1
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
-    total = len(CASES)
+    # --- 用例二：新建文件 -----------------------------------------------------
+    for check_id, rel, content in CREATE_CASES:
+        temp_root = tempfile.mkdtemp(prefix="ro-unity-selftest-")
+        try:
+            package_root = copy_package(temp_root)
+            target = os.path.join(package_root, rel.replace("/", os.sep))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(content)
+
+            code, output = run_checker(package_root)
+            if not judge(check_id, rel, code, output, args.verbose):
+                failures += 1
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
+
+    total = len(CASES) + len(CREATE_CASES)
     print(
         "SELFTEST\tcases=%d\tcaught=%d\tmissed=%d"
         % (total, total - failures, failures)

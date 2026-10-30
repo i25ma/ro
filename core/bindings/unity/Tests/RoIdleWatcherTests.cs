@@ -50,7 +50,15 @@ namespace RoUnity.Tests
             clock.Advance(1000);
             Assert.IsTrue(watcher.TryFire());
 
-            watcher.NotifyUserActivity();
+            // ⚠️ 这里必须是 `NotifyActivity()`，**不是** `NotifyUserActivity()`：
+            //    `NotifyUserActivity()` 是 **Unity 侧包装**上的方法
+            //    （`RoUnityIdleMonitor` / `RoUnityRuntime`），它内部才转调
+            //    `RoIdleWatcher.NotifyActivity()`。
+            //    这里测的是 `RoIdleWatcher` 本身 → 调 `NotifyActivity()`。
+            //    （此前写成了 `NotifyUserActivity()` → **CS1061「没有该定义」**，
+            //      整个测试程序集编不过 —— 这份测试**从未被任何编译器编译过**，
+            //      2026-10-30 本机真跑 Unity 才第一次暴露。）
+            watcher.NotifyActivity();
             clock.Advance(999);
             Assert.IsFalse(watcher.TryFire(), "活动后必须重新计时");
 

@@ -111,7 +111,7 @@ python tools/selftest_conformance.py
 # EditMode（Mono 后端）
 "$UNITY_EDITOR" \
   -batchmode -nographics -quit \
-  -projectPath core/bindings/unity/ci/TestProject \
+  -projectPath core/bindings/unity-ci/TestProject \
   -runTests -testPlatform EditMode \
   -testResults results/editmode.xml \
   -logFile results/editmode.log
@@ -119,29 +119,107 @@ python tools/selftest_conformance.py
 # PlayMode（IL2CPP 后端）
 "$UNITY_EDITOR" \
   -batchmode -nographics -quit \
-  -projectPath core/bindings/unity/ci/TestProject \
+  -projectPath core/bindings/unity-ci/TestProject \
   -scriptingBackend IL2CPP \
   -runTests -testPlatform PlayMode \
   -testResults results/playmode-il2cpp.xml \
   -logFile results/playmode-il2cpp.log
 ```
 
-> `-batchmode` 下 `WaitForEndOfFrame` **不会触发**，所以首帧触发器在 CI 里退化为
+> ⚠️ **Windows 上 `-projectPath` 必须给相对路径**（相对当前工作目录）。
+> 给绝对路径时 Unity 会把它当成相对路径再拼到 cwd 后面 → 找不到工程
+> （2026-10-30 本机真跑踩到）。
+
+> ⚠️ `-batchmode` 下 `WaitForEndOfFrame` **不会触发**，所以首帧触发器在 CI 里退化为
 > 「第二帧的 `Update`」（见 `Runtime/RoUnityRuntime.cs` 的 `FireFirstFrame`）。
+
+### 4.3 本机已经跑通的那一半（2026-10-30）
+
+本机装了 Unity 6000.6.7f1 + Personal 免费 licence，**EditMode 这一半已经真跑通**：
+
+```
+total=26  passed=26  failed=0
+```
+
+这是 **C# 层第一次被真编译器编译**。此前它只被静态文本检查过，从未被任何编译器看过。
+真跑一共挖出 **6 个只有编译/运行才能发现的缺陷**（`CS0121` 二义性、`CS1061` 方法名不存在、
+`file:` 路径错一层、包内嵌工程导致的自引用递归、`Assets/` 缺失、两个测试自身的期望值写错），
+已全部修复。
+
+**还差的一半**：IL2CPP / PlayMode 后端（本机没装 IL2CPP 模块）与另外两个 Unity 版本 ——
+这两半仍然只能由 Unity CI 闭合。
+
 
 ---
 
 ## 5. 测试工程
 
-`ci/TestProject/` 是一个 **最小 Unity 工程**，只做两件事：
+`TestProject/` 是一个 **最小 Unity 工程**，只做两件事：
 
 | 文件 | 作用 |
 |---|---|
-| `Packages/manifest.json` | 用 `file:../../` 引用本包，并把本包列入 `testables`（这样包里的 `Tests/` 才会被编译） |
+| `Packages/manifest.json` | 用 `file:../../../unity` 引用本包，并把本包列入 `testables`（这样包里的 `Tests/` 才会被编译） |
 | `ProjectSettings/ProjectVersion.txt` | 默认版本（CI 里由 action 按矩阵改写） |
 
 它 **不是** 一个完整的游戏工程——没有场景、没有 `Assets/`。
 本包的测试全部是 **EditMode / PlayMode 的纯逻辑测试**，不需要场景。
+
+> ⚠️ `Assets/` 目录**必须存在**（放一个 `.gitkeep` 就行）：Unity 没有它会**直接拒绝打开**
+> 这个工程（`Couldn't set project path to: …`）。这是 2026-10-30 本机真跑才发现的。
+
+### 5.2 本地跑完 Unity，工作区会脏 —— 两个受版本控制的文件会被改写
+
+Unity Editor 6000 打开这个工程时，会**改写两个受版本控制的文件**：
+
+| 文件 | 它会改成什么 | 为什么不能提交 |
+|---|---|---|
+| `TestProject/Packages/manifest.json` | 补上 7 个 `com.unity.modules.*` + `com.unity.multiplayer.center`，并把 `com.unity.test-framework` 从 `1.1.33` 升到 `1.8.0` | **版本专属**：`com.unity.multiplayer.center` 只有 6000 有 → 提交进去会打断 2021.3 / 2022.3 矩阵 |
+| `TestProject/ProjectSettings/ProjectVersion.txt` | `2022.3.62f1` → `6000.6.7f1` | 本机 Editor 版本；CI 是**按矩阵改写**它的 |
+
+还原办法：
+
+```bash
+git checkout -- core/bindings/unity-ci/TestProject/Packages/manifest.json \
+                core/bindings/unity-ci/TestProject/ProjectSettings/ProjectVersion.txt
+```
+
+> ⚠️ **`git checkout --` 是从「暂存区」还原的**。如果你改了这两个文件但**还没 `git add`**，
+> 这一条命令会把你的修改一起退回去 —— 2026-10-30 本轮就被这个坑过一次
+> （刚写好的 `file:../../../unity` 被还原成了旧的 `file:../../`）。
+> → 正确顺序：**先 `git add`，再跑 Unity，最后 `git checkout --`**。
+
+其余 Unity 产物（`Library/` / `Temp/` / `Logs/` / `UserSettings/` / `*.meta` /
+`packages-lock.json` / `ProjectSettings/*.asset`）都由 `.gitignore` 挡住，不进仓。
+
+### 5.3 为什么测试工程在**包目录之外**
+
+本目录（`core/bindings/unity-ci/`）是本包的**同级目录**，不是包目录的一部分。
+这不是随手摆的，是被 Unity 的实际行为逼出来的（2026-10-30 本机真跑）：
+
+Unity 会把 `file:` 引用的本地包**挂进工程**（`Packages/com.ro.unity` 是个 junction）。
+如果测试工程在包目录里面，就会形成**自引用递归**：
+
+```
+core/bindings/unity/           ← 包
+└── ci/TestProject/            ← 工程（2026-10-30 之前放这里）
+    └── Packages/com.ro.unity  ← junction 指回上面那个包
+```
+
+工程挂载包 → 包里又装着这个工程 → Unity 扫资源时无限下钻，实测报出四类故障：
+
+| 现象 | Unity 的原话 |
+|---|---|
+| 资源树里嵌了 Library | `Detected Library folder embedded in an asset folder` |
+| 同一份 ProjectSettings 出现两次 | `GUID [...] conflicts with:` |
+| API Updater 挑错同名程序集 | `Multiple matches found for assembly name 'UnityEngine.TestRunner'` |
+| 目录监控被递归撑爆 | `Directory monitor buffer overflow for 'Packages/com.ro.unity'` |
+
+**这不是「清一下 `Library/`」能修的** —— 递归的根源在**目录结构**上。
+所以工程搬到了包外面，`manifest.json` 的引用相应改成 `file:../../../unity`
+（`file:` 的相对基准是 **`manifest.json` 所在目录**，也就是 `Packages/`）。
+
+> ⚠️ **别把工程搬回包目录**。要加新的 Unity 工程测试，也放在 `core/bindings/unity-ci/` 下面。
+
 
 ---
 

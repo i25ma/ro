@@ -86,7 +86,7 @@
       "所以「脚本内嵌 + 门禁锁死」—— 这与发布计划用的是同一套纪律：",
       "**静态文件 + 机械双向相等断言**，而不是运行时依赖一个解析器。"
     ],
-    "repo": "ro-runtime/ro",
+    "repo": "i25ma/ro",
     "base_url": "https://github.com",
     "shasums_file": "SHA256SUMS",
     "binary_name": "ro-cli",

@@ -52,7 +52,7 @@ env:
   CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
   CARGO_REGISTRIES_CRATES_IO_INDEX: ${{ vars.CARGO_REGISTRIES_CRATES_IO_INDEX || 'sparse+https://index.crates.io/' }}
   # cosign keyless 校验参数（verify job 使用）
-  COSIGN_CERT_IDENTITY: 'https://github.com/ro-runtime/ro/.github/workflows/release.yml@refs/tags/*'
+  COSIGN_CERT_IDENTITY: 'https://github.com/i25ma/ro/.github/workflows/release.yml@refs/tags/*'
   COSIGN_CERT_OIDC_ISSUER: 'https://token.actions.githubusercontent.com'
 
 jobs:

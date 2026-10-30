@@ -1,0 +1,62 @@
+# Unity 本地跑测试时产生的文件（**不进仓**）
+#
+# 为什么需要这一份：Unity Editor 每跑一次都会重写 `Library/`、`Temp/`、
+# `ProjectSettings/` 下的若干文件、`Logs/`，还会生成 IDE 工程文件。
+# 没有这一份 .gitignore，**任何在本地跑一次 Unity 的人都会把工作区弄脏**，
+# 而 `git status` 里那几百个文件会淹掉真正的改动。
+#
+# 唯一跟踪的是 `TestProject/ProjectSettings/ProjectVersion.txt`（CI 按矩阵改写它）——
+# 其余 ProjectSettings 由 Unity 生成，内容随 Editor 版本漂移，不进仓。
+
+# --- Unity Editor 的缓存与中间产物 ---
+TestProject/[Ll]ibrary/
+TestProject/[Tt]emp/
+TestProject/[Oo]bj/
+TestProject/[Bb]uild/
+TestProject/[Bb]uilds/
+TestProject/[Ll]ogs/
+TestProject/[Uu]ser[Ss]ettings/
+TestProject/[Mm]emoryCaptures/
+TestProject/[Rr]ecordings/
+sysinfo.txt
+crashlytics-build.properties
+
+# --- Unity 生成的 IDE 工程文件（只在测试工程下） ---
+TestProject/*.csproj
+TestProject/*.sln
+TestProject/*.user
+
+# --- Unity 生成的 .meta ---
+# 本包的 asmdef 之间**按名字**互相引用（"RoUnity.Core"），**没有任何按 GUID 的引用**
+# → .meta 里的 GUID 不承载语义，Unity 每次 import 会自己生成。
+#   （⚠️ 将来一旦出现按 GUID 的引用（asmdef 的 "references": ["GUID:xxxx"]），
+#    就必须把 .meta 提交进仓 —— 那时这条规则要撤掉。）
+*.meta
+
+# --- Unity 把本地包挂进工程（Packages/com.ro.unity/） ---
+# 它是**junction**，不是副本 → 包里的内容会整体出现在工程的资源树里。
+#
+# ⚠️ **本工程必须放在包目录之外**（`core/bindings/unity-ci/`，
+#    而**不是** `core/bindings/unity/ci/`）：
+#    包目录里如果装着这个工程 → 工程挂载包 → 包里又出现这个工程 → **自引用递归**：
+#      · "Detected Library folder embedded in an asset folder"
+#      · ProjectSettings 的 GUID 冲突（同一份 .asset 出现两次）
+#      · API Updater 挑错同名程序集（UnityEngine.TestRunner 有多份）
+#      · Directory monitor buffer overflow（目录监控被递归撑爆）
+#    这不是「清一下 Library」能修的，**必须换目录**（2026-10-30 本机真跑才发现）。
+TestProject/Packages/com.ro.unity/
+
+# --- Unity 生成的 Assets 内容（目录本身必须存在，见下） ---
+# `Assets/` **必须存在**：Unity 没有它会直接拒绝打开这个工程
+# （"Couldn't set project path to: …"）—— 这是 2026-10-30 本机真跑才发现的。
+TestProject/Assets/*
+!TestProject/Assets/.gitkeep
+
+# --- packages-lock.json ---
+# 它是**每个 Editor 版本各自生成**的（2021.3 / 2022.3 / 6000 各一份），
+# 提交任何一份都会让另外三个版本的解析结果漂移 → 不进仓。
+TestProject/Packages/packages-lock.json
+
+# --- TestProject 的 ProjectSettings：只跟踪 ProjectVersion.txt ---
+TestProject/ProjectSettings/*
+!TestProject/ProjectSettings/ProjectVersion.txt

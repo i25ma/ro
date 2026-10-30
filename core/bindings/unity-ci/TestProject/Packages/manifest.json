@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "com.ro.unity": "file:../../",
+    "com.ro.unity": "file:../../../unity",
     "com.unity.test-framework": "1.1.33",
     "com.unity.modules.jsonserialize": "1.0.0",
     "com.unity.modules.uielements": "1.0.0"

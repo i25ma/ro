@@ -24,11 +24,32 @@
 - **`RoOrchestrator` 新增一个可选构造参数**（`IRoTelemetryForwarder telemetryForwarder = null`）：
   **源码兼容**（不传 = 行为与以前完全一样）。`IRoTelemetrySink` **一个方法都没加**。
 
+### 修复
+
+- **C# 层第一次被真编译器编译**（2026-10-30，本机 Unity 6000.6.7f1 + Personal licence，
+  EditMode **26/26 全绿**）——此前它只被静态文本检查过，**从未进过任何编译器**。
+  真跑挖出 4 个只有编译 / 运行才能发现的缺陷，已全部修复：
+  - `Runtime/Core/RoOrchestrator.cs`：`new Thread(delegate { … })` 是 **CS0121**
+    （无参匿名方法同时可转 `ThreadStart` 与 `ParameterizedThreadStart` → 二义性），
+    改为 `new Thread(() => { … })`。
+  - `Tests/RoIdleWatcherTests.cs`：调用了不存在的 `NotifyUserActivity()`
+    → **CS1061**。真实契约是 `RoIdleWatcher.NotifyActivity()`（核心 API）；
+    `NotifyUserActivity()` 是 Unity 侧的包装（`RoUnityIdleMonitor` / `RoUnityRuntime`）。
+  - `Tests/RoOrchestratorTests.cs`：两个用例把 `bridge.EvaluateCallCount` 的期望值
+    写成 `1`，但 `Install()` 本身就会补一次求值（`core-abi.md` §5.2）→ 改成比 **增量**。
+  - `Tests/FakeCoreBridge.cs`：`NextActions` 的文档写的是「**下一次** `Evaluate`
+    要产出的动作」，实现却 **每次求值都重放** → 与真实 Core 的幂等语义
+    （`core-abi.md` §5.1 第 b / b2 步）相反，会把「宿主有没有清空掩码」测成假的。
+    改为 **一次性消费**。
+
 ### 新增
 
 - **静态检查**（`tools/check_unity_conformance.py` 的 C3 项重写）：
   iOS 插件目录里 **不得再有 `.swift`**、`.mm` **必须** 包含 `ro_core.h`。
 - **C ABI 四方对账**（`scripts/check-c-abi.sh`）：Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发映射。
+- **静态检查新增 C17**（`tools/check_unity_conformance.py`）：
+  **CI 测试工程必须在包目录之外**，且 `file:` 引用必须解析到包根、`testables` 必须列出本包。
+  配套自检 **1 个用例** + **3 个变异用例**（`file:` 路径写错 / 指向不存在目录 / `testables` 缺项）。
 
 ### 新增（遥测链路 · 主计划 T1.5 欠账②）
 
@@ -64,8 +85,13 @@
 - **C# 侧读不到 plan.bin 动态段**：`priority` 只能报 **0**（它是必填字段），
   `deferred_count` 可能 **偏高**（读不到 `enabled`）。
 - **Unity 侧遥测不落盘**：进程被杀 → 未发事件丢失（由 `partial` 如实标出）。
-- **C# 至今没有经过任何编译器**（本机没有 Unity / .NET / Mono）——
-  遥测链路的 C# 一侧 **未经编译验证**。
+- **C# 侧已编译、已单测，但遥测链路仍未经真机验证**：
+  EditMode 26/26 全绿只证明 **宿主执行层** 的逻辑，
+  **JNI / P/Invoke 的真机通路** 仍需出包验证。
+- **CI 测试工程已移出包目录**（`core/bindings/unity/ci/` → `core/bindings/unity-ci/`）：
+  Unity 会把 `file:` 引用的本地包 **挂进工程**，包目录里若装着这个工程就形成
+  **自引用递归**（`Detected Library folder embedded in an asset folder` + GUID 冲突 +
+  API Updater 挑错同名程序集 + 目录监控溢出）。这不是清缓存能修的，必须换目录。
 
 ---
 

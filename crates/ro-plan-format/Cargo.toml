@@ -15,7 +15,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license = "Apache-2.0"
-repository = "https://github.com/ro-runtime/ro"
+repository = "https://github.com/i25ma/ro"
 
 [dependencies]
 # 同理不继承 workspace：依赖版本写死，跨仓引用时才能解析。

@@ -18,7 +18,20 @@ namespace RoUnity.Tests
     /// </summary>
     internal sealed class FakeCoreBridge : IRoCoreBridge
     {
-        /// <summary>下一次 `Evaluate` 要产出的动作。</summary>
+        /// <summary>
+        /// 下一次 `Evaluate` 要产出的动作。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ **一次性**：<see cref="Evaluate"/> 消费掉它之后会清空它。
+        ///
+        /// 这不是随手定的——真实 Core 是 **幂等** 的（`core-abi.md` §5.1 第 b / b2 步：
+        /// 已执行 / 已跳过的 SDK 不再产出任何动作）。若替身每次求值都**重放**同一串动作，
+        /// 就与 Core 的语义相反，会把「宿主到底有没有清空掩码」这类断言**测成假的**：
+        /// 宿主明明清空了，重新求值时 Core 却又吐了一次 skip → 掩码又被置回 → 断言永远红。
+        ///
+        /// （2026-10-30 第一次真跑 Unity 时，`ConsentGranted_ClearsSkippedMask`
+        /// 就是被这一点测红的——不是实现的锅，是替身与它自己的文档矛盾。）
+        /// </remarks>
         internal List<RoAction> NextActions = new List<RoAction>();
 
         /// <summary>条目表。</summary>
@@ -100,6 +113,9 @@ namespace RoUnity.Tests
                 outActions[i * 3 + 1] = NextActions[i].SdkId;
                 outActions[i * 3 + 2] = NextActions[i].Reason;
             }
+
+            // 一次性消费（见字段说明）：真实 Core 不会在后续求值里重复产出同一动作。
+            NextActions.Clear();
 
             return count;
         }

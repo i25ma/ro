@@ -77,10 +77,10 @@ ro-cli build orchestrator.yaml --out plan.bin
 
 ```bash
 # POSIX（Linux / macOS / Windows 的 Git Bash、WSL）
-curl -fsSL https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/i25ma/ro/<tag>/install.sh | sh
 
 # Windows 原生（PowerShell 5.1+）
-irm https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.ps1 | iex
+irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 ```
 
 安装器做三件事：**判定平台 → 下载该平台的预编译包 → 校验 SHA-256 → 装到

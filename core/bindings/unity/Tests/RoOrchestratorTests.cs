@@ -76,9 +76,15 @@ namespace RoUnity.Tests
         {
             InstallPlan(0);
 
+            // ⚠️ `Install` 本身就会补一次求值（计划是异步读的，装好后必须先求值一次，
+            //    见 `EventBeforeInstall_IsLatched_AndEvaluatedAfterInstall`）→
+            //    这里比的是**增量**，不是绝对次数。
+            //    （2026-10-30 第一次真跑 Unity 时，这条就是被写死成 1 而测红的。）
+            int before = bridge.EvaluateCallCount;
+
             orchestrator.OnFirstFrame();
 
-            Assert.AreEqual(1, bridge.EvaluateCallCount);
+            Assert.AreEqual(before + 1, bridge.EvaluateCallCount, "首帧必须恰好触发一次求值");
             // core-abi.md §5.2：调用 Core **之前**置位。
             Assert.AreEqual(
                 RoAbi.TriggerBit(RoAbi.TriggerFirstFrame),
@@ -147,8 +153,17 @@ namespace RoUnity.Tests
             Assert.IsTrue(orchestrator.Snapshot().IsSkipped(3));
 
             // 再同意 → 门闩回升（core-abi.md §5.2.1）：必须清空整个 skipped_mask。
+            // 同时 Core 现在说「可以初始化了」。
+            bridge.NextActions.Add(new RoAction(RoAbi.ActionInitSdk, 3, RoAbi.ReasonTriggerFirstFrame));
             orchestrator.OnConsentChanged(RoAbi.ConsentStateGranted);
 
+            // ① 宿主的义务是「**调用 Core 之前**清空整个掩码」——
+            //    这一条能被直接观测（`LastSkippedMask` 是传给 Core 的入参快照）。
+            Assert.AreEqual(0UL, bridge.LastSkippedMask, "重新求值时 skipped_mask 必须已清空");
+            // ② 清空之后重新求值 → 该 SDK 这一次真的被初始化了
+            //    （否则「先拒绝 → 后同意」的 SDK 在本会话内永远不会被初始化）。
+            Assert.IsTrue(orchestrator.Snapshot().IsExecuted(3), "同意后该 SDK 必须能被初始化");
+            Assert.IsFalse(orchestrator.Snapshot().IsSkipped(3), "同意后 skipped_mask 不该再有残留");
             Assert.AreEqual(0UL, orchestrator.Snapshot().SkippedMask, "同意后必须清空 skipped_mask");
         }
 
@@ -174,9 +189,12 @@ namespace RoUnity.Tests
         {
             InstallPlan(0);
 
+            // 同上：`Install` 已经求值过一次 → 比增量。
+            int before = bridge.EvaluateCallCount;
+
             orchestrator.OnLoginChanged(RoAbi.LoginStateLoggedIn);
 
-            Assert.AreEqual(1, bridge.EvaluateCallCount);
+            Assert.AreEqual(before + 1, bridge.EvaluateCallCount, "登录态变化必须恰好触发一次求值");
             Assert.AreEqual(RoAbi.LoginStateLoggedIn, bridge.LastLoginState);
         }
 

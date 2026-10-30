@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license = "Apache-2.0"
-repository = "https://github.com/ro-runtime/ro"
+repository = "https://github.com/i25ma/ro"
 
 [workspace.dependencies]
 ro-build = { path = "crates/ro-build" }

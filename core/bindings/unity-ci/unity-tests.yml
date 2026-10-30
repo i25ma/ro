@@ -46,12 +46,14 @@ on:
   pull_request:
     paths:
       - "core/bindings/unity/**"
+      - "core/bindings/unity-ci/**"
       - ".github/workflows/unity-tests.yml"
   push:
     branches:
       - main
     paths:
       - "core/bindings/unity/**"
+      - "core/bindings/unity-ci/**"
 
 permissions:
   contents: read
@@ -100,8 +102,8 @@ jobs:
       - name: 缓存 Library 目录
         uses: actions/cache@v4
         with:
-          path: core/bindings/unity/ci/TestProject/Library
-          key: unity-library-${{ matrix.unityVersion }}-${{ hashFiles('core/bindings/unity/**') }}
+          path: core/bindings/unity-ci/TestProject/Library
+          key: unity-library-${{ matrix.unityVersion }}-${{ hashFiles('core/bindings/unity/**', 'core/bindings/unity-ci/**') }}
           restore-keys: |
             unity-library-${{ matrix.unityVersion }}-
 
@@ -112,7 +114,7 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          projectPath: core/bindings/unity/ci/TestProject
+          projectPath: core/bindings/unity-ci/TestProject
           unityVersion: ${{ matrix.unityVersion }}
           testMode: editmode
           artifactsPath: unity-artifacts-${{ matrix.unityVersion }}
@@ -142,8 +144,8 @@ jobs:
       - name: 缓存 Library 目录
         uses: actions/cache@v4
         with:
-          path: core/bindings/unity/ci/TestProject/Library
-          key: unity-library-il2cpp-${{ matrix.unityVersion }}-${{ hashFiles('core/bindings/unity/**') }}
+          path: core/bindings/unity-ci/TestProject/Library
+          key: unity-library-il2cpp-${{ matrix.unityVersion }}-${{ hashFiles('core/bindings/unity/**', 'core/bindings/unity-ci/**') }}
           restore-keys: |
             unity-library-il2cpp-${{ matrix.unityVersion }}-
 
@@ -154,7 +156,7 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          projectPath: core/bindings/unity/ci/TestProject
+          projectPath: core/bindings/unity-ci/TestProject
           unityVersion: ${{ matrix.unityVersion }}
           testMode: playmode
           customParameters: -scriptingBackend IL2CPP

@@ -1,11 +1,11 @@
-﻿# =============================================================================
+﻿﻿# =============================================================================
 # ro-cli 在线安装器 —— Windows 原生入口（PowerShell 5.1+）
 #
 # 用法（一步式）：
-#     irm https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.ps1 | iex
+#     irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 #
 # 用法（推荐：先下载、看清再执行）：
-#     irm https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.ps1 -OutFile install.ps1
+#     irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 -OutFile install.ps1
 #     notepad install.ps1
 #     .\install.ps1
 #
@@ -41,12 +41,12 @@
 
 # ---- 部署事实 —— 与 release-targets.json 的 install 段同源 -------------------
 # scripts/check-install-script.sh 会逐项双向核对。
-$Repo = 'ro-runtime/ro'
+$Repo = 'i25ma/ro'
 $BaseUrl = 'https://github.com'
 $ShasumsFile = 'SHA256SUMS'
 $BinaryName = 'ro-cli'
 $DefaultBinDir = Join-Path $HOME '.local\bin'
-$CosignCertIdentity = 'https://github.com/ro-runtime/ro/.github/workflows/release.yml@refs/tags/*'
+$CosignCertIdentity = 'https://github.com/i25ma/ro/.github/workflows/release.yml@refs/tags/*'
 $CosignCertOidcIssuer = 'https://token.actions.githubusercontent.com'
 
 $PlatformTableText = @'

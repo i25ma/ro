@@ -13,7 +13,8 @@
 
 ### 用 Test Runner
 
-1. 用 Unity 打开 `core/bindings/unity/ci/TestProject`（最小测试工程）；
+1. 用 Unity 打开 `core/bindings/unity-ci/TestProject`（最小测试工程；
+   ⚠️ 它在**包目录之外**，理由见 `core/bindings/unity-ci/README.md` §5.3）；
 2. `Window ▸ General ▸ Test Runner`；
 3. 选 `EditMode`，点 `Run All`。
 
@@ -22,7 +23,7 @@
 ```bash
 "$UNITY_EDITOR" \
   -batchmode -nographics -quit \
-  -projectPath core/bindings/unity/ci/TestProject \
+  -projectPath core/bindings/unity-ci/TestProject \
   -runTests -testPlatform EditMode \
   -testResults results/editmode.xml \
   -logFile results/editmode.log

@@ -1,0 +1,18 @@
+# Unity 包目录（`com.ro.unity`）的忽略规则
+#
+# ⚠️ **这个目录是一个 UPM 包**（`package.json`），发布出去的内容就是这里的全部。
+#    2026-10-30 之前，CI 测试工程被放在包目录里面（`core/bindings/unity/ci/`），
+#    结果 Unity 把包挂进工程后形成**自引用递归**（包里有工程、工程又挂载包）。
+#    → 测试工程已移到 `core/bindings/unity-ci/`，**不要再往这个目录里放 Unity 工程**。
+#    详见 `core/bindings/unity-ci/.gitignore` 里的说明。
+
+# --- Unity 生成的 .meta ---
+# 本包的 asmdef 之间**按名字**互相引用（"RoUnity.Core"），**没有任何按 GUID 的引用**
+# → .meta 里的 GUID 不承载语义，Unity 每次 import 会自己生成。
+#   （⚠️ 将来一旦出现按 GUID 的引用（asmdef 的 "references": ["GUID:xxxx"]），
+#    就必须把 .meta 提交进仓 —— 那时这条规则要撤掉。）
+*.meta
+
+# --- dotnet test 的产物（Tests/Standalone 走这条路时才有） ---
+Tests/Standalone/bin/
+Tests/Standalone/obj/

@@ -3,10 +3,10 @@
 # ro-cli 在线安装器 —— POSIX 入口（Linux / macOS / Windows 的 Git Bash、WSL）
 #
 # 用法（一步式）：
-#     curl -fsSL https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.sh | sh
+#     curl -fsSL https://raw.githubusercontent.com/i25ma/ro/<tag>/install.sh | sh
 #
 # 用法（推荐：先下载、看清再执行）：
-#     curl -fsSL https://raw.githubusercontent.com/ro-runtime/ro/<tag>/install.sh -o install.sh
+#     curl -fsSL https://raw.githubusercontent.com/i25ma/ro/<tag>/install.sh -o install.sh
 #     less install.sh
 #     sh install.sh
 #
@@ -45,12 +45,12 @@ set -eu
 # 部署事实 —— 与 `release-targets.json` 的 `install` 段同源。
 # `scripts/check-install-script.sh` 会逐项双向核对，改这里必须同步改那边。
 # -----------------------------------------------------------------------------
-REPO="ro-runtime/ro"
+REPO="i25ma/ro"
 BASE_URL="https://github.com"
 SHASUMS_FILE="SHA256SUMS"
 BINARY_NAME="ro-cli"
 DEFAULT_BIN_DIR="$HOME/.local/bin"
-COSIGN_CERT_IDENTITY="https://github.com/ro-runtime/ro/.github/workflows/release.yml@refs/tags/*"
+COSIGN_CERT_IDENTITY="https://github.com/i25ma/ro/.github/workflows/release.yml@refs/tags/*"
 COSIGN_CERT_OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
 # >>> PLATFORM_TABLE BEGIN
