@@ -97,6 +97,15 @@
      —— base64 的第一个字符不是 `<`）。
      workflow 里那个「准备 licence」步骤会**解码 + 逐行遮蔽 + 用真 XML 解析校验**
      （静态守卫 **C21** 守住它）。
+     ⚠️ **`.ulf` 原文结尾没有换行符**（本机实测 2541 字节，以 `</root>` 收尾）→
+       写进 `GITHUB_ENV` 时如果直接 `cat`，heredoc 的**结束分隔符会粘在 `</root>`
+       后面** → runner 报
+       `Invalid value. Matching delimiter not found 'RO_LIC_EOF'`
+       （**而且是在这一步结束之后才报** → 报错位置离原因很远）。
+       workflow 里因此在内容后**补了一个换行**，并加了自检「结束分隔符必须**恰好**
+       独占一行」（静态守卫 **C22** 守住它）。
+       同一份文件还因此修好了一处：**末行不会被遮蔽**（`read` 读到最后一行时
+       返回非 0）。
    - `UNITY_EMAIL` / `UNITY_PASSWORD` = Unity 账号
    —— **2026-10-30 已配好**。
 4. ✅ **把那份 YAML 放进 `.github/workflows/`**。

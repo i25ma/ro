@@ -313,7 +313,10 @@ PREP_STEP_TEXT = """      # ----------------------------------------------------
             exit 1
           fi
           # 先遮蔽，再校验 —— 免得报错的时候把 licence 内容打进日志
-          while IFS= read -r line; do
+          # ⚠️ `.ulf` 原文**结尾没有换行符**（本机实测：2541 字节，以 `</root>` 收尾）
+          #    → `read` 读到最后一行时返回非 0 → 不加 `|| [ -n "$line" ]` 的话
+          #    **最后一行不会被登记成 mask**（可能随报错打进日志）。
+          while IFS= read -r line || [ -n "$line" ]; do
             if [ -n "$line" ]; then echo "::add-mask::$line"; fi
           done < "$src"
           # 校验：必须是**合法 XML**（Unity 报的就是这个错，只是它报得太晚）
@@ -323,11 +326,28 @@ PREP_STEP_TEXT = """      # ----------------------------------------------------
           fi
           # 交给后面的步骤（Unity action）—— 必须走 GITHUB_ENV，
           # 因为 action 步骤自己的 env 会**覆盖**这里的值。
+          # ⚠️ GITHUB_ENV 的多行值用 heredoc 写法：结束分隔符**必须独占一行**。
+          #    而 `.ulf` 原文**结尾没有换行符** → 直接 `cat` 的话，
+          #    `RO_LIC_EOF` 会**粘在 `</root>` 后面** →
+          #      Error: Invalid value. Matching delimiter not found 'RO_LIC_EOF'
+          #    → runner 是在步骤**结束之后**解析环境文件时才报这个错
+          #    → 报错位置离原因很远（上一轮就是这么白查了一轮）。
+          #    → 所以这里必须先把内容补一个换行符。
           {
             echo "UNITY_LICENSE<<RO_LIC_EOF"
             cat "$src"
+            printf '\\n'
             echo "RO_LIC_EOF"
           } >> "$GITHUB_ENV"
+          # 自检：结束分隔符必须**恰好**在独立的一行上。
+          #   0 行 = 没写进去；2 行 = licence 内容里混进了同名行
+          #        → runner 在第一处同名行就截断 → 值被**截短** → Unity 加载不了。
+          # 这一条把「runner 在步骤之后才报的错」变成「这一步当场报红」。
+          lic_eof_count=$(grep -cx 'RO_LIC_EOF' "$GITHUB_ENV" || true)
+          if [ "$lic_eof_count" != "1" ]; then
+            echo "::error::GITHUB_ENV 里的 heredoc 结束分隔符不在独立行上（找到 $lic_eof_count 行）"
+            exit 1
+          fi
 """
 
 LICENCE_DECODE_LINE = (
@@ -434,6 +454,48 @@ WORKFLOW_CASES = (
         LICENCE_DECODE_LINE,
         ("准备 licence",),
         "            if false; then\n",
+    ),
+    # --- C22：GITHUB_ENV 的结束分隔符必须独占一行 ----------------------------
+    # ⚠️ 下面三条的注入片段**必须与 workflow 原文逐字节一致** ——
+    #    片段对不上时 `_edit_in_job` 会返回 None → 用例被标成 BROKEN →
+    #    自检「全绿」但那条保护**从没被验证过**。
+    # ⚠️ 片段里的 `\n` 必须写成 `\\n` —— 否则 Python 会把它当成**真换行**，
+    #    片段就与原文对不上了（第一版就是这么 BROKEN 的）。
+    (
+        "C22",
+        "unity-editmode 写 GITHUB_ENV 时没补换行（结束分隔符粘在 </root> 后面）",
+        "unity-editmode",
+        """            cat "$src"
+            printf '\\n'
+            echo "RO_LIC_EOF"
+""",
+        ("换行", "RO_LIC_EOF"),
+        """            cat "$src"
+            echo "RO_LIC_EOF"
+""",
+    ),
+    (
+        "C22",
+        "unity-il2cpp 没有自检 GITHUB_ENV 里的结束分隔符是否独占一行",
+        "unity-il2cpp",
+        """          lic_eof_count=$(grep -cx 'RO_LIC_EOF' "$GITHUB_ENV" || true)
+          if [ "$lic_eof_count" != "1" ]; then
+            echo "::error::GITHUB_ENV 里的 heredoc 结束分隔符不在独立行上（找到 $lic_eof_count 行）"
+            exit 1
+          fi
+""",
+        ("自检", "GITHUB_ENV"),
+        None,
+    ),
+    (
+        "C22",
+        "unity-editmode 遮蔽 licence 时没处理最后一行（.ulf 结尾没有换行符）",
+        "unity-editmode",
+        """          while IFS= read -r line || [ -n "$line" ]; do
+""",
+        ("最后一行",),
+        """          while IFS= read -r line; do
+""",
     ),
     (
         "C21",

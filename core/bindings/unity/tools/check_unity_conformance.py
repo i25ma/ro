@@ -1929,6 +1929,165 @@ def check_c21_unity_ci_licence_payload(root: str, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# C22：GITHUB_ENV 的 heredoc 结束分隔符必须**独占一行**
+# ---------------------------------------------------------------------------
+# 2026-10-30 第三次首跑（licence 已经解码对了）终于轮到**下一个**问题：
+#
+#     Run set -euo pipefail
+#     Notice: licence 是 base64 —— 先解码（GameCI FAQ 的做法）
+#     Error: Unable to process file command 'env' successfully.
+#     Error: Invalid value. Matching delimiter not found 'RO_LIC_EOF'
+#
+# 根因：GITHUB_ENV 的多行值用 heredoc 写法，runner 读的时候要遇到一行
+# **恰好**等于结束分隔符的行才算数。而 `.ulf` 原文**结尾没有换行符**
+# （本机实测 2541 字节，以 `</root>` 收尾）→ `cat "$src"` 之后直接
+# `echo "RO_LIC_EOF"` → 分隔符**粘在 `</root>` 后面** → runner 找不到。
+#
+# 为什么这个错特别贵：runner 是在步骤**结束之后**才解析环境文件的
+# → 报错出现在这一步的**末尾**，而真正的原因是**几行之前**的一次 `cat`
+# → 报错位置离原因很远（上一轮就是这么白查了一轮）。
+#
+# 这里守**三条**，少一条都会让修复**静默失效**：
+#   ① 写 GITHUB_ENV 时，内容与结束分隔符之间必须有一个**补换行**的命令；
+#   ② 必须有**自检**：结束分隔符在 GITHUB_ENV 里必须**恰好** 1 行
+#      （0 行 = 没写进去；2 行 = licence 内容里混进同名行 → runner 提前截断
+#        → 值被**截短** → Unity 加载不了）；
+#   ③ 遮蔽 licence 的循环必须处理**最后一行没有结尾换行**的情况
+#      （`.ulf` 正好就是这种文件 → 不处理的话最后一行不会登记成 mask）。
+UNITY_CI_ENV_DELIMITER = "RO_LIC_EOF"
+UNITY_CI_MASK_LASTLINE_MARK = '|| [ -n "$line" ]'
+
+
+def _is_quoted_literal(line: str, want: str) -> bool:
+    """这一行被引号包起来的字面量里，是否**恰好**有一个等于 `want`。"""
+    for m in re.finditer(r"'([^']*)'|\"([^\"]*)\"", line):
+        got = m.group(1) if m.group(1) is not None else m.group(2)
+        if got == want:
+            return True
+    return False
+
+
+def _is_newline_emitter(line: str) -> bool:
+    """这一行是不是「输出一个换行符」的命令。"""
+    s = line.strip()
+    if not s or s.startswith("#"):
+        return False
+    if s in ("echo", 'echo ""', "echo ''"):
+        return True
+    if s.startswith("printf"):
+        return "\\n" in s
+    return False
+
+
+def _code_lines(run: str):
+    """只返回**代码行**（去掉 bash 注释行）。
+
+    ⚠️ 必须去掉注释 —— 否则「注释里提到了某个标记」会被当成「代码里有那个标记」，
+    守卫就永远绿着。变异自检里真的踩到了：workflow 的注释写着
+    `|| [ -n "$line" ]`，于是把**代码里**那一行删掉，守卫照样绿
+    （自检报 MISSED —— 「检查器没有抓住这个缺陷」）。
+    """
+    return [ln for ln in run.splitlines() if not ln.strip().startswith("#")]
+
+
+def _heredoc_delimiter_isolated(lines) -> bool:
+    """内容与**结束**分隔符之间是否有一个补换行的命令。
+
+    找**结束**分隔符的写出行（引号里的字面量恰好等于分隔符）；
+    注意 `NAME<<DELIM` 那行**不是**结束分隔符（它引号里的字面量是
+    `NAME<<DELIM`，不等于 `DELIM`）—— 这两个搞混就会判错。
+
+    然后从它往前**跳过空行与注释行**，看**最近**的那一行是不是补换行的命令。
+    """
+    delim_idx = None
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        if s.startswith("#"):
+            continue
+        if not (s.startswith("echo") or s.startswith("printf")):
+            continue
+        if _is_quoted_literal(s, UNITY_CI_ENV_DELIMITER):
+            delim_idx = i
+    if delim_idx is None:
+        return False
+    for i in range(delim_idx - 1, -1, -1):
+        s = lines[i].strip()
+        if not s or s.startswith("#"):
+            continue
+        return _is_newline_emitter(s)
+    return False
+
+
+def check_c22_unity_ci_env_heredoc(root: str, report: Report) -> None:
+    """GITHUB_ENV 的结束分隔符必须独占一行；licence 最后一行也要被遮蔽。"""
+    wf_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_WORKFLOW))
+    wf_rel = os.path.relpath(wf_path, root).replace(os.sep, "/")
+    if not os.path.isfile(wf_path):
+        report.fail("C22", wf_rel, "找不到 Unity CI 的 workflow —— C22 无从判定")
+        return
+    report.ok()
+
+    text = read_text(wf_path)
+    steps_by_job = _parse_unity_ci_steps(text)
+
+    for job_id in UNITY_CI_LICENCE_JOBS:
+        steps = steps_by_job.get(job_id) or []
+        if not steps:
+            report.fail("C22", wf_rel, "作业 `%s` 里一个步骤都没有 —— C22 无从判定" % job_id)
+            continue
+
+        prep = None
+        for st in steps:
+            run = st.get("run") or ""
+            if (UNITY_CI_LICENCE_DECODE_MARK in run
+                    and UNITY_CI_XML_CHECK_MARK in run):
+                prep = st
+                break
+        if prep is None:
+            report.fail("C22", wf_rel,
+                        "作业 `%s` 里没有「准备 licence」步骤 —— C22 无从判定" % job_id)
+            continue
+
+        run = prep.get("run") or ""
+        lines = run.splitlines()
+
+        # --- 规则一：内容与结束分隔符之间必须补一个换行 ----------------------
+        if _heredoc_delimiter_isolated(lines):
+            report.ok()
+        else:
+            report.fail(
+                "C22", wf_rel,
+                "作业 `%s` 的「准备 licence」步骤里，写 GITHUB_ENV 时内容与结束分隔符 "
+                "`%s` 之间**没有补换行的命令** —— `.ulf` 原文结尾没有换行符 → "
+                "分隔符会粘在 `</root>` 后面 → runner 报 "
+                "`Invalid value. Matching delimiter not found '%s'`"
+                % (job_id, UNITY_CI_ENV_DELIMITER, UNITY_CI_ENV_DELIMITER))
+
+        # --- 规则二：必须有自检（分隔符必须恰好独占一行）---------------------
+        code = "\n".join(_code_lines(run))
+        if re.search(r"grep[^\n]*" + re.escape(UNITY_CI_ENV_DELIMITER)
+                     + r"[^\n]*GITHUB_ENV", code):
+            report.ok()
+        else:
+            report.fail(
+                "C22", wf_rel,
+                "作业 `%s` 的「准备 licence」步骤里**没有自检** GITHUB_ENV 里的结束分隔符 "
+                "`%s` 是否独占一行（要用 `grep -c` 数行数，且必须是**恰好 1**）—— "
+                "没有自检的话这类错只会在 runner 解析环境文件时才炸，报错位置离原因很远"
+                % (job_id, UNITY_CI_ENV_DELIMITER))
+
+        # --- 规则三：遮蔽循环必须处理「最后一行没有结尾换行」 ------------------
+        if any(UNITY_CI_MASK_LASTLINE_MARK in ln for ln in _code_lines(run)):
+            report.ok()
+        else:
+            report.fail(
+                "C22", wf_rel,
+                "作业 `%s` 的「准备 licence」步骤里，遮蔽 licence 的循环**没有处理最后一行**"
+                "（`.ulf` 原文结尾没有换行符 → `read` 返回非 0 → 最后一行不会被登记成 mask）"
+                % job_id)
+
+
+# ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
 
@@ -1958,6 +2117,8 @@ CHECKS = (
      check_c20_unity_ci_check_permission),
     ("C21 Unity CI 的 licence 必须先解码成 .ulf 原文并校验",
      check_c21_unity_ci_licence_payload),
+    ("C22 Unity CI 写 GITHUB_ENV 时结束分隔符必须独占一行",
+     check_c22_unity_ci_env_heredoc),
 )
 
 
