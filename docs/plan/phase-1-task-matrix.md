@@ -41,7 +41,7 @@
 | T0.6 | 采集现状基线表（2 款试点游戏的逐 SDK 归因） | M0 | T0.4,T0.5 | 产物为《基线归因表 v1》，**含客户信息，不入公开仓** | **受阻（需真机或客户）** |
 | T0.7 | 冻结 `orchestrator.yaml` schema v1（含 `requires: login` 与 `dependsOn`） | M0 | T0.1 | `spec/orchestrator.schema.json`（`requires` 值域 `consent`/`login`；`dependsOn` 与 `requires` 正交；自依赖/重复 → `E005`、成环 → `E006`） | **已实现** |
 | T0.8 | 冻结 `ro-cli build` 可执行级规范（映射表 / 继承 / 12 错误码 / 物理编码 / 变体测试 V1–V8） | M0 | T0.7 | `spec/plan-format.md`、`spec/plan-layout.md`、`crates/ro-build/`、`golden/build/`（E001–E012 每码 ≥1 向量，E006 含依赖环 + 继承环两种）；确定性回归 + V1–V8 + 拓扑序确定性测试全绿 | **已实现·待 CI 验证**（三平台同 sha256 需 CI 矩阵） |
-| T0.9 | `ro-cli` 骨架 + 9 个子命令（三平台产物） | M0 | T0.8,T0.11 | `crates/ro-cli/src/`（`init`/`validate`/`build`/`diff`/`apply`/`bypass-scan`/`upload`/`perf-gate`/`plan`）、`crates/ro-scan/src/`、`fixtures/source/`；`release.yml` 用 `cargo build --release -p ro-cli --target <triple>` 直接构建（**不再用 cargo-dist**），三平台统一 `tar -czf` 归档 | **已实现·待 CI 验证**（**cosign keyless 签名 + SLSA provenance 已接好** —— 签名 / provenance / verify 三段都在，verify 失败会让整条流水线失败；**私有期由仓库可见性驱动**：私有仓 provenance 整个作业不跑、cosign 关掉 tlog 上传（不向任何公共透明日志写入），公开期**自动恢复**；剩下的是 CI secret（Sigstore OIDC）与第一次打 tag —— 拿不到就**签名校验就绪前不得发布产物**，ADR-007 硬规则 3） |
+| T0.9 | `ro-cli` 骨架 + 9 个子命令（三平台产物） | M0 | T0.8,T0.11 | `crates/ro-cli/src/`（`init`/`validate`/`build`/`diff`/`apply`/`bypass-scan`/`upload`/`perf-gate`/`plan`）、`crates/ro-scan/src/`、`fixtures/source/`；`release.yml` 用 `cargo build --release -p ro-cli --target <triple>` 直接构建（**不再用 cargo-dist**），三平台统一 `tar -czf` 归档 | **已实现·待 CI 验证**（**cosign keyless 签名 + SLSA provenance 已接好** —— 签名 / provenance / verify 三段都在，verify 失败会让整条流水线失败；**私有期由仓库可见性驱动**：私有仓 provenance 整个作业不跑、改用**仓库自有密钥**签名且不写 Rekor（**零公开透明日志暴露**），公开期**自动恢复**keyless + tlog + provenance；剩下的是 CI secret（Sigstore OIDC）与第一次打 tag —— 拿不到就**签名校验就绪前不得发布产物**，ADR-007 硬规则 3） |
 | T0.10 | 风险与依赖确认：2 家试点客户书面确认参与 | M0 | T0.1 | 内部记录，**不入公开仓** | **受阻（需真机或客户）** |
 | T0.11 | SDK / adapter 枚举表 v1（＝指纹库 v1） | M0 | T0.7 | `spec/sdk-enum.json`、`spec/adapter-enum.json`；4 个 managed SDK + advisory；编号只增不复用；`sdk_id ∈ [0,31]`；只放结构事实（CI `forbidden-keys` 校验） | **已实现** |
 
@@ -159,8 +159,12 @@
 > 仓库还私有时，provenance 作业**整个不跑**、cosign **不写 Rekor** ——
 > 因为 Rekor 条目里带着 Fulcio 证书，证书里有仓库 URI，写进去就是**永久公开**。
 > 仓库开放后完整供应链证明**自动恢复**，不依赖任何人记得把开关改回来。
-> ⚠️ 代价有两处，都已记进闭源仓的 H14：keyless 证书仍会进公开的**证书**透明日志；
-> 以及没有 tlog 条目做时间锚时，签名只在 Fulcio 证书有效期内可验。
+> 私有期用**仓库自有密钥**而不是 keyless，是因为 keyless 有两个不可接受的后果：
+> ① keyless 证书带公开 CT 日志的 SCT → 证书里的仓库 URI 会进公开的**证书**透明日志
+> （crt.sh 之类可检索）→ **关掉 Rekor 关不掉这一条**；
+> ② 没有 tlog 条目就没有时间锚 → 证书过期后签名就验不过（**不是永久可验**）。
+> 自有密钥**同时解决两条**：不产生证书 → 不进任何公开日志；没有证书 → 没有过期。
+> 信任锚是仓内的 `release/cosign.pub`（可审阅）；私钥只在 GitHub Secret 里，不落仓。
 
 ---
 

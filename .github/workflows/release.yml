@@ -85,6 +85,15 @@ env:
   #   改成由可见性驱动之后，**改仓库可见性这一个动作**就够了。
   # ------------------------------------------------------------------
   REPO_IS_PUBLIC: ${{ github.event.repository.visibility == 'public' }}
+  # ------------------------------------------------------------------
+  # 私有期发布签名**公钥**（仓库相对路径）
+  #
+  # 它是验签的**信任锚**：私有期的产物用仓库自有密钥签名，
+  # 验证方拿这把公钥验 —— 所以它必须**在仓里、必须能被审阅**
+  # （放在 Release 附件里是不行的：能同时换掉附件和签名等于没签）。
+  # 公开期起改用 keyless（OIDC）签名，本文件仅用于验证私有期那批产物。
+  # ------------------------------------------------------------------
+  RELEASE_SIGNING_PUBKEY: release/cosign.pub
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -150,7 +159,17 @@ jobs:
           ls -l
       - name: 安装 cosign
         uses: sigstore/cosign-installer@v3
-      - name: cosign keyless 签名
+      - name: 准备私有期签名密钥（仅私有期）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # 私钥只存在于 GitHub Secret 里，**不落仓**。
+          # 这里落成临时文件是因为 cosign 的 `--key` 只接受路径。
+          printf '%s' "$COSIGN_PRIVATE_KEY" > cosign.key
+      - name: cosign 签名（公开仓：keyless + 透明日志）
+        if: env.REPO_IS_PUBLIC == 'true'
         run: |
           cd dist
           # 显式签 `${{ matrix.archive }}`，不用 glob —— glob 会把「目录里恰好
@@ -158,8 +177,26 @@ jobs:
           #
           # `--tlog-upload` 由仓库可见性驱动：
           #   公开仓 → true  → 照常写 Rekor（透明日志是供应链证明的一部分）
-          #   私有仓 → false → **不向公开透明日志写入任何东西**
           cosign sign-blob --yes --bundle \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
+      - name: cosign 签名（私有仓：仓库自有密钥 + 不写透明日志）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          cd dist
+          # ⚠️ 私有期**不用 keyless**：keyless 要向 Fulcio 申请证书，
+          #    而该证书带公开 CT 日志的 SCT → 证书里的仓库 URI 会进公开的
+          #    **证书**透明日志（crt.sh 之类可检索）→ 关掉 Rekor 关不掉这一条。
+          #    仓库自有密钥**不产生任何证书**，因此不产生任何公开日志写入。
+          #    代价：没有 Fulcio 证书就没有证书身份绑定 —— 身份由「谁持有私钥」
+          #    决定（私钥只存在于 GitHub Secret 里）。
+          #
+          # 好处：没有证书就**没有证书过期** → 签名**永久可验**
+          #（没有 tlog 条目做时间锚时，keyless 签名过了证书有效期就验不过）。
+          cosign sign-blob --yes --bundle \
+            --key ../cosign.key \
             --tlog-upload="$REPO_IS_PUBLIC" \
             "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
       - name: 上传产物
@@ -212,12 +249,32 @@ jobs:
           ls -l
       - name: 安装 cosign
         uses: sigstore/cosign-installer@v3
-      - name: cosign keyless 签名
+      - name: 准备私有期签名密钥（仅私有期）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$COSIGN_PRIVATE_KEY" > cosign.key
+      - name: cosign 签名（公开仓：keyless + 透明日志）
+        if: env.REPO_IS_PUBLIC == 'true'
         run: |
           cd dist
           # 与通用渠道**逐字一致**的签名参数 —— 差别只在 `--tlog-upload` 的
           # 值由可见性驱动（公开仓 true / 私有仓 false）。
           cosign sign-blob --yes --bundle \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            RoCoreC.xcframework.zip.sigstore.json RoCoreC.xcframework.zip
+      - name: cosign 签名（私有仓：仓库自有密钥 + 不写透明日志）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          cd dist
+          # 与通用渠道**逐字一致**的私有期参数：同样是 `--key ../cosign.key`
+          # + `--tlog-upload` 由可见性驱动。
+          cosign sign-blob --yes --bundle \
+            --key ../cosign.key \
             --tlog-upload="$REPO_IS_PUBLIC" \
             RoCoreC.xcframework.zip.sigstore.json RoCoreC.xcframework.zip
       - name: 上传产物
@@ -344,12 +401,30 @@ jobs:
           pattern: release-*
           merge-multiple: true
       - uses: sigstore/cosign-installer@v3
-      - name: 签名 SHA256SUMS
+      - name: 准备私有期签名密钥（仅私有期）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$COSIGN_PRIVATE_KEY" > cosign.key
+      - name: 签名 SHA256SUMS（公开仓：keyless + 透明日志）
+        if: env.REPO_IS_PUBLIC == 'true'
         run: |
           cd dist
           # 与产物归档**同一个** tlog 开关 —— 签名与验签的口径必须一致，
           # 否则「签的时候没写 tlog，验的时候却去 tlog 里找」必然失败。
           cosign sign-blob --yes --bundle \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            SHA256SUMS.sigstore.json SHA256SUMS
+      - name: 签名 SHA256SUMS（私有仓：仓库自有密钥 + 不写透明日志）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          cd dist
+          cosign sign-blob --yes --bundle \
+            --key ../cosign.key \
             --tlog-upload="$REPO_IS_PUBLIC" \
             SHA256SUMS.sigstore.json SHA256SUMS
       - name: 创建或更新 Release
@@ -420,7 +495,8 @@ jobs:
         run: |
           gh release view "${{ github.ref_name }}" --json assets --jq '.assets[].name' > assets.txt
           cat assets.txt
-      - name: 下载并验签
+      - name: 下载并验签（公开仓：keyless 身份 + 透明日志）
+        if: env.REPO_IS_PUBLIC == 'true'
         env:
           COSIGN_CERT_IDENTITY: ${{ env.COSIGN_CERT_IDENTITY }}
           COSIGN_CERT_OIDC_ISSUER: ${{ env.COSIGN_CERT_OIDC_ISSUER }}
@@ -447,13 +523,43 @@ jobs:
           # 对 CLI 和 XCFramework 同理，所以这里只有**一条**验签路径。
           #
           # `--insecure-ignore-tlog` 由仓库可见性驱动，**必须与签名侧同源**：
-          #   私有仓签名时没写 Rekor（bundle 里没有条目），验签时若还去 Rekor
-          #   查条目，必然以 `signature not found in transparency log` 失败 ——
-          #   这一点本机用 cosign v2.4.1 受控实测过（见闭源仓计划文档的记录）。
           #   公开仓两边都查条目 → 保持透明日志校验（即当前行为）。
           cosign verify-blob \
             --bundle '${{ matrix.archive }}.sigstore.json' \
             --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \
             --certificate-oidc-issuer "$COSIGN_CERT_OIDC_ISSUER" \
+            --insecure-ignore-tlog="$REPO_IS_PUBLIC" \
+            '${{ matrix.archive }}'
+      - name: 下载并验签（私有仓：仓库自有公钥）
+        if: env.REPO_IS_PUBLIC != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p verify
+          if ! grep -qxF '${{ matrix.archive }}' assets.txt; then
+            if [ '${{ matrix.required }}' = 'true' ]; then
+              echo "::error::必发产物 ${{ matrix.archive }} 不在 Release 资产里 —— 验签无从进行"
+              exit 1
+            fi
+            echo "可缺席产物 ${{ matrix.archive }} 本次未发布，跳过验签"
+            exit 0
+          fi
+          gh release download "${{ github.ref_name }}" --dir verify \
+            --pattern '${{ matrix.archive }}*'
+          ls -l verify
+          cd verify
+          # 私有期用**仓库自有公钥**验签：公钥在仓里（`release/cosign.pub`），
+          # 是可审阅的信任锚 —— 放在 Release 附件里是不行的
+          # （能同时换掉附件和签名等于没签）。
+          #
+          # 这里**没有** `--certificate-identity-regexp`：私有期不产生证书，
+          # 也就没有证书身份可校验（身份由「谁持有私钥」决定）。
+          # **没有证书就没有证书过期** → 签名**永久可验**。
+          #
+          # `--insecure-ignore-tlog` 仍然要给：私有仓签名时没写 Rekor
+          # （bundle 里没有条目），验签时若还去 Rekor 查条目必然失败 ——
+          # 本机用 cosign v2.4.1 受控实测过。
+          cosign verify-blob \
+            --bundle '${{ matrix.archive }}.sigstore.json' \
+            --key "$GITHUB_WORKSPACE/$RELEASE_SIGNING_PUBKEY" \
             --insecure-ignore-tlog="$REPO_IS_PUBLIC" \
             '${{ matrix.archive }}'

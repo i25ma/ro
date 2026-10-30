@@ -80,6 +80,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 # Windows 控制台默认走本地代码页（GBK），中文输出会抛 UnicodeEncodeError ——
@@ -186,6 +187,11 @@ def logical_commands(text: str) -> list[str]:
     cur: list[str] = []
     for raw in text.splitlines():
         line = raw.rstrip()
+        # 注释不是逻辑 —— 门禁要扫的是**行为**，不是散文。
+        # 我们自己的注释里会写「早先这里按 `runner.os` 分叉」「这里**没有**
+        # `--certificate-identity-regexp`」这类句子，把它们当命令会**误判**。
+        if line.strip().startswith("#"):
+            continue
         if not line.strip():
             if cur:
                 cmds.append(" ".join(cur))
@@ -200,6 +206,78 @@ def logical_commands(text: str) -> list[str]:
     if cur:
         cmds.append(" ".join(cur))
     return cmds
+
+
+class Step:
+    """一个 workflow 步骤。
+
+    为什么需要它：断言 13 / 14 要区分「公开期分支」与「私有期分支」，
+    而这两者的区别落在**步骤级的 `if:`** 上 —— 只看 job 级的 `if:` 分不出来。
+    """
+
+    def __init__(self) -> None:
+        self.name: str = ""
+        self.uses: str = ""
+        self.id: str = ""
+        self.if_expr: str | None = None
+        self.run_text: str = ""
+        self.raw: list[str] = []
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Step {self.name!r} if={self.if_expr!r}>"
+
+
+STEP_HEAD_RE = re.compile(r"^      - (.*)$")
+STEP_KEY_RE = re.compile(r"^        ([A-Za-z0-9_.-]+):\s*(.*)$")
+
+
+def parse_steps(lines: list[str]) -> list["Step"]:
+    """把一个 job 的步骤解析出来。
+
+    只解析本仓库需要的那一小片结构：步骤名、步骤级 `if:`、`run:` 块体。
+    不用 PyYAML 的理由与 `parse_jobs` 相同 —— 门禁不能因为环境差异改变判定。
+    """
+    steps: list[Step] = []
+    cur: Step | None = None
+    i = 0
+    n = len(lines)
+    while i < n:
+        ln = lines[i]
+        m = STEP_HEAD_RE.match(ln)
+        if m:
+            cur = Step()
+            steps.append(cur)
+            cur.raw.append(ln)
+            head = m.group(1)
+            mh = re.match(r"^(name|uses|id):\s*(.*)$", head)
+            if mh:
+                setattr(cur, mh.group(1), _strip_quotes(mh.group(2)))
+            i += 1
+            continue
+        if cur is None:
+            i += 1
+            continue
+        cur.raw.append(ln)
+        m2 = STEP_KEY_RE.match(ln)
+        if m2:
+            key, value = m2.group(1), m2.group(2)
+            if key == "if":
+                cur.if_expr = value.strip()
+            elif key in ("name", "uses", "id"):
+                setattr(cur, key, _strip_quotes(value))
+            elif key == "run" and value.strip() in ("|", ">", "|-", ">-", "|+", ">+"):
+                j = i + 1
+                body: list[str] = []
+                while j < n:
+                    body_line = lines[j]
+                    if body_line.strip() and (len(body_line) - len(body_line.lstrip())) <= 8:
+                        break
+                    body.append(body_line)
+                    j += 1
+                cur.run_text = "\n".join(body)
+                i = j - 1
+        i += 1
+    return steps
 
 
 def _strip_quotes(value: str) -> str:
@@ -1014,6 +1092,210 @@ def main(argv: list[str]) -> int:
             f"命令是 {cmd!r} —— 缺少 `--insecure-ignore-tlog` 且取自 REPO_IS_PUBLIC，"
             "私有期签名侧没写 tlog、验签侧却去查条目，必然失败",
         )
+
+    # =====================================================================
+    # 断言 14：两期的签名模型不许混
+    #
+    # 私有期用**仓库自有密钥**，公开期用 **keyless** —— 两者性质完全不同，
+    # 混起来会**静默**丢掉最关键的那部分保证：
+    #   · 私有期若用 keyless → 证书带公开 CT 日志的 SCT → 证书里的仓库 URI
+    #     进公开的**证书**透明日志（crt.sh 之类可检索）→
+    #     **关掉 Rekor 并不能关掉这一条**；
+    #   · 公开期若改用自有密钥 → 丢掉「产物确实由本仓 CI 从本仓源码构建」的
+    #     keyless 身份绑定（ADR-007 硬规则 3 的核心）；
+    #   · 私有期若仍带证书 → 没有 tlog 条目做时间锚，证书过期后签名验不过
+    #     （**签名不是永久可验的**）。
+    #
+    # 这一组把「哪一期用哪把钥匙」钉死，并要求私钥**只**来自 GitHub Secret、
+    # 公钥**只**来自仓内那把可审阅的信任锚。
+    # =====================================================================
+    all_steps: list[Step] = []
+    for job in jobs.values():
+        all_steps.extend(parse_steps(job.lines))
+
+    private_steps = [
+        s for s in all_steps if s.if_expr and "REPO_IS_PUBLIC !=" in s.if_expr
+    ]
+    public_steps = [
+        s for s in all_steps if s.if_expr and "REPO_IS_PUBLIC ==" in s.if_expr
+    ]
+
+    check(
+        bool(private_steps),
+        "workflow 里有「私有期」分支",
+        "没有任何步骤按 `REPO_IS_PUBLIC != 'true'` 分流 —— "
+        "私有期与公开期走同一条签名路径，两种模型必然混起来",
+    )
+    check(
+        bool(public_steps),
+        "workflow 里有「公开期」分支",
+        "没有任何步骤按 `REPO_IS_PUBLIC == 'true'` 分流",
+    )
+
+    def step_cmds(step: Step) -> list[str]:
+        return logical_commands(step.run_text)
+
+    def step_text(step: Step) -> str:
+        return "\n".join(step_cmds(step))
+
+    def step_raw(step: Step) -> str:
+        return "\n".join(step.raw)
+
+    private_sign = [s for s in private_steps if "cosign sign-blob" in step_text(s)]
+    private_verify = [s for s in private_steps if "cosign verify-blob" in step_text(s)]
+    public_sign = [s for s in public_steps if "cosign sign-blob" in step_text(s)]
+    public_verify = [s for s in public_steps if "cosign verify-blob" in step_text(s)]
+
+    check(
+        bool(private_sign),
+        "私有期有独立的签名步骤",
+        "私有期分支里没有 `cosign sign-blob`",
+    )
+    check(
+        bool(private_verify),
+        "私有期有独立的验签步骤",
+        "私有期分支里没有 `cosign verify-blob`",
+    )
+    check(
+        bool(public_sign),
+        "公开期有独立的签名步骤",
+        "公开期分支里没有 `cosign sign-blob`",
+    )
+    check(
+        bool(public_verify),
+        "公开期有独立的验签步骤",
+        "公开期分支里没有 `cosign verify-blob`",
+    )
+
+    for step in private_sign:
+        text = step_text(step)
+        check(
+            "--key" in text,
+            f"私有期签名步骤「{step.name}」用仓库自有密钥",
+            f"命令是 {text!r} —— 缺少 `--key`，私有期会退回 keyless，"
+            "仓库 URI 就进公开 CT 日志了",
+        )
+        check(
+            "--certificate-identity" not in text and "--certificate-oidc-issuer" not in text,
+            f"私有期签名步骤「{step.name}」不用 keyless",
+            f"命令是 {text!r} —— 私有期不允许出现任何证书身份参数",
+        )
+        check(
+            "secrets.COSIGN_PASSWORD" in step_raw(step),
+            f"私有期签名步骤「{step.name}」从 GitHub Secret 取私钥口令",
+            "步骤里没有 `secrets.COSIGN_PASSWORD` —— 私钥的口令会走交互提示，"
+            "在 CI 里会直接挂住",
+        )
+
+    for step in private_verify:
+        text = step_text(step)
+        check(
+            "--key" in text,
+            f"私有期验签步骤「{step.name}」用仓库自有公钥",
+            f"命令是 {text!r} —— 缺少 `--key`",
+        )
+        check(
+            "$RELEASE_SIGNING_PUBKEY" in text,
+            f"私有期验签步骤「{step.name}」用仓内那把可审阅的公钥",
+            f"命令是 {text!r} —— 验签用的公钥必须来自仓库（信任锚），"
+            "不能来自 Release 附件（能同时换掉附件和签名等于没签）",
+        )
+        check(
+            "--certificate-identity" not in text and "--certificate-oidc-issuer" not in text,
+            f"私有期验签步骤「{step.name}」不校验证书身份",
+            f"命令是 {text!r} —— 私有期不产生证书，证书身份参数没有意义",
+        )
+
+    for step in public_sign + public_verify:
+        text = step_text(step)
+        check(
+            "--key" not in text,
+            f"公开期步骤「{step.name}」不用仓库自有密钥",
+            f"命令是 {text!r} —— 公开期必须走 keyless（OIDC 身份绑定）",
+        )
+
+    for step in public_verify:
+        text = step_text(step)
+        check(
+            "--certificate-identity-regexp" in text and "--certificate-oidc-issuer" in text,
+            f"公开期验签步骤「{step.name}」保留 keyless 身份绑定",
+            f"命令是 {text!r} —— 公开期必须核对证书身份，否则验签只剩「签名对」"
+            "而没有「谁签的」",
+        )
+
+    key_prep = [s for s in private_steps if "secrets.COSIGN_PRIVATE_KEY" in step_raw(s)]
+    check(
+        bool(key_prep),
+        "私钥只从 GitHub Secret 取",
+        "没有任何步骤引用 `secrets.COSIGN_PRIVATE_KEY` —— 私钥从哪来？",
+    )
+    for step in key_prep:
+        run = step.run_text
+        check(
+            "cat cosign.key" not in run and 'echo "$COSIGN_PRIVATE_KEY"' not in run,
+            f"准备密钥的步骤「{step.name}」不把私钥打印出来",
+            "步骤里有打印私钥的命令 —— CI 日志是公开的",
+        )
+
+    pubkey_m = re.search(r"^\s*RELEASE_SIGNING_PUBKEY:\s*(\S+)\s*$", workflow, re.M)
+    if check(
+        pubkey_m is not None,
+        "workflow 声明了私有期签名公钥的仓库相对路径",
+        "release.yml 里没有 `RELEASE_SIGNING_PUBKEY` —— "
+        "私有期验签时公钥从哪来？",
+    ):
+        pubrel = pubkey_m.group(1).strip().strip("'\"")
+        pubabs = os.path.join(root, pubrel.replace("/", os.sep))
+        check(
+            os.path.isfile(pubabs),
+            f"私有期签名公钥 {pubrel} 在仓库里真实存在",
+            f"文件不存在：{pubabs} —— 私有期的 verify 步骤会找不到它",
+        )
+        # 「是否被版本控制」这条只在**当前目录确实是 git 工作树**时才有意义。
+        # 门禁的自检把文件暂存到临时目录，那里不是工作树 —— 那时这条判不了，
+        # 必须**明说判不了**，而不是报一个假的失败。
+        in_work_tree: bool | None = None
+        tracked: bool | None = None
+        try:
+            proc = subprocess.run(
+                ["git", "rev-parse", "--is-inside-work-tree"],
+                cwd=root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            in_work_tree = proc.returncode == 0 and proc.stdout.strip() == "true"
+            if in_work_tree:
+                proc2 = subprocess.run(
+                    ["git", "ls-files", "--error-unmatch", "--", pubrel],
+                    cwd=root,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                tracked = proc2.returncode == 0
+        except (OSError, ValueError):
+            in_work_tree = None
+        if in_work_tree is None:
+            print(
+                f"[INFO] 无法确认 {pubrel} 是否被版本控制（git 不可用）—— "
+                "CI 的 checkout 里若缺它，私有期验签会失败"
+            )
+        elif not in_work_tree:
+            print(
+                f"[INFO] {pubrel} 是否被版本控制**判不了**"
+                f"（{root} 不是 git 工作树）—— CI 的 checkout 里若缺它，私有期验签会失败"
+            )
+        else:
+            check(
+                bool(tracked),
+                f"私有期签名公钥 {pubrel} 被版本控制",
+                "它没被 git 跟踪 → CI 的 checkout 里没有它 → 私有期验签必失败",
+            )
 
     print()
     if failures:

@@ -114,7 +114,87 @@ MUTATIONS: list[tuple[str, tuple[tuple[str, str], ...], str]] = [
         ),
         "公开透明日志开关由仓库可见性驱动",
     ),
+    (
+        "M7 私有期签名不用仓库自有密钥（退回 keyless）",
+        (
+            (
+                "            --key ../cosign.key \\\n",
+                "",
+            ),
+        ),
+        "用仓库自有密钥",
+    ),
+    (
+        "M8 私有期签名混入证书身份参数（退回 keyless）",
+        (
+            (
+                "            --key ../cosign.key \\\n",
+                "            --key ../cosign.key "
+                "--certificate-identity-regexp \"$COSIGN_CERT_IDENTITY\" \\\n",
+            ),
+        ),
+        "不用 keyless",
+    ),
+    (
+        "M9 私有期验签不用仓库公钥",
+        (
+            (
+                '            --key "$GITHUB_WORKSPACE/$RELEASE_SIGNING_PUBKEY" \\\n',
+                "",
+            ),
+        ),
+        "用仓库自有公钥",
+    ),
+    (
+        "M10 私有期验签改用仓外的公钥（信任锚不可审阅）",
+        (
+            (
+                '            --key "$GITHUB_WORKSPACE/$RELEASE_SIGNING_PUBKEY" \\\n',
+                '            --key "$GITHUB_WORKSPACE/dist/cosign.pub" \\\n',
+            ),
+        ),
+        "用仓内那把可审阅的公钥",
+    ),
+    (
+        "M11 公开期验签去掉 keyless 身份绑定",
+        (
+            (
+                '            --certificate-identity-regexp "$COSIGN_CERT_IDENTITY" \\\n',
+                "",
+            ),
+        ),
+        "保留 keyless 身份绑定",
+    ),
+    (
+        "M12 公开期签名混入仓库自有密钥",
+        (
+            (
+                "          cosign sign-blob --yes --bundle \\\n"
+                '            --tlog-upload="$REPO_IS_PUBLIC" \\\n'
+                '            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"\n',
+                "          cosign sign-blob --yes --bundle \\\n"
+                '            --key ../cosign.key \\\n'
+                '            --tlog-upload="$REPO_IS_PUBLIC" \\\n'
+                '            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"\n',
+            ),
+        ),
+        "不用仓库自有密钥",
+    ),
 ]
+
+# 需要额外动 staging 的变异（删掉公钥文件）
+STAGE_DROP_PUBKEY = "M13 私有期验签的信任锚（公钥文件）不在仓里"
+
+
+# M13 不改 workflow 文本，而是动**暂存出来的文件**（公钥不在仓里）——
+# 它的失败点在「信任锚不存在」这条断言上。
+MUTATIONS.append(
+    (
+        STAGE_DROP_PUBKEY,
+        (),
+        "在仓库里真实存在",
+    )
+)
 
 
 def run_gate(root: str, py: str) -> tuple[int, str]:
@@ -128,6 +208,9 @@ def run_gate(root: str, py: str) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+PUBKEY_REL = os.path.join("release", "cosign.pub")
+
+
 def _stage(repo: str, tmp: str, workflow_text: str) -> None:
     os.makedirs(os.path.join(tmp, ".github", "workflows"), exist_ok=True)
     os.makedirs(os.path.join(tmp, "tools"), exist_ok=True)
@@ -137,6 +220,13 @@ def _stage(repo: str, tmp: str, workflow_text: str) -> None:
     shutil.copy2(
         os.path.join(repo, GUARD_REL), os.path.join(tmp, GUARD_REL)
     )
+    # 私有期验签的信任锚 —— staging 必须带上它，否则基线就不绿，
+    # 而「基线不绿」会让每个变异都「被抓住」，自检就失去意义了。
+    pub_src = os.path.join(repo, PUBKEY_REL)
+    if os.path.isfile(pub_src):
+        pub_dst = os.path.join(tmp, PUBKEY_REL)
+        os.makedirs(os.path.dirname(pub_dst), exist_ok=True)
+        shutil.copy2(pub_src, pub_dst)
     with open(
         os.path.join(tmp, WORKFLOW_REL), "w", encoding="utf-8", newline="\n"
     ) as fh:
@@ -189,6 +279,10 @@ def main(argv: list[str]) -> int:
         tmp = tempfile.mkdtemp(prefix="ro-release-privacy-")
         try:
             _stage(repo, tmp, text)
+            if name == STAGE_DROP_PUBKEY:
+                pub = os.path.join(tmp, PUBKEY_REL)
+                if os.path.isfile(pub):
+                    os.remove(pub)
             code, out = run_gate(tmp, py)
             if code == 0:
                 failures.append(f"{name}：门禁**仍然全绿** —— 这条断言是假的")
