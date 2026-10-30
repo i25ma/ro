@@ -1622,20 +1622,28 @@ def _parse_unity_ci_steps(text: str) -> dict:
 def check_c19_unity_ci_disk_headroom(root: str, report: Report) -> None:
     """每个 Unity licence 作业都必须「拉镜像前先腾磁盘」+「失败时打印 daemon 日志」。
 
-    **为什么需要这一项**（2026-10-26 首跑实测）：
+    **为什么需要这一项**（2026-10-26 起，2026-10-30 第二次首跑后订正）：
 
     首跑报的是
     `Unable to find image 'unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3' locally`。
     这一行**不说明原因** —— docker 对任何「本地没有、现去拉」的镜像都会先打印它。
 
+    ⚠️⚠️ **2026-10-30 订正**：这一行**根本不是错误**。第二次首跑的 docker
+    daemon 日志里明确写着
+    `msg="image pulled" digest="sha256:c86f1ca3…" remote="docker.io/unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3"`，
+    而那个 digest 正是我们从 registry **独立验到**的 index digest（两者一致），
+    容器随后还跑了 5 分钟 → **镜像拉得好好的**，真错在 **Unity 那一步**。
+    （第一次把它当成「拉镜像失败的第一行」是**误判** —— 教训：docker 的这行是
+    **必现的提示**，不是错误码。）
+
     已实测的事实把「镜像不存在 / 拉不动」这一族排除掉了：Docker Hub 上这个
     标签的 manifest、amd64 子 manifest、config blob **全部 HTTP 200**，
     `tag_status=active`，压缩体积 4.82 GB / 28 层。
-    → 失败发生在 **runner 环境**里。
 
-    GameCI 官方 FAQ 把这一类失败单列为「Docker image sizes and "no space left
-    on device"」：free runner 的余量约 **14 GB**，而 linux-il2cpp 镜像压缩就
-    4.82 GB、**展开后更大** → 拉镜像时把磁盘写满，报出来的第一行正是上面那句。
+    但余量仍然很紧：GameCI 官方 FAQ 把这一类失败单列为「Docker image sizes and
+    "no space left on device"」—— free runner 的余量约 **14 GB**，而
+    linux-il2cpp 镜像压缩就 4.82 GB、**展开后更大**，IL2CPP 构建还要再吃掉
+    几个 GB。
 
     于是两件事必须**机械成立**（不能靠「记得写」）：
       ① **拉镜像之前**先量磁盘、先回收空间 —— 顺序错了等于没做；
@@ -1687,8 +1695,8 @@ def check_c19_unity_ci_disk_headroom(root: str, report: Report) -> None:
                 "作业 `%s` 没有「拉镜像前先量磁盘并回收空间」的步骤"
                 "（run 里要同时出现 `%s` 与 `%s`）—— GameCI 官方 FAQ 写着 "
                 "free runner 的余量约 14 GB，而 linux-il2cpp 镜像压缩就 4.82 GB、"
-                "展开后更大；拉镜像时写满磁盘，报出来的第一行就是"
-                "「Unable to find image … locally」"
+                "展开后更大，IL2CPP 构建还要再吃掉几个 GB；余量不够时 docker 会在"
+                "**注册层**那一步就失败"
                 % (job_id, UNITY_CI_DISK_PROBE_MARK, UNITY_CI_DISK_RECLAIM_MARK))
         elif disk_idx > action_idx:
             report.fail(
@@ -1720,6 +1728,87 @@ def check_c19_unity_ci_disk_headroom(root: str, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# C20：Unity CI 的 `permissions` 必须给 `checks: write`
+# ---------------------------------------------------------------------------
+# GameCI 的 `unity-test-runner` v4 **默认** `githubToken: ${{ github.token }}`
+# （见它的 `action.yml`），测试跑完它会去建一个叫「Test Results」的 check run。
+#
+# ⚠️ **没有 `checks: write` 的话那个 API 调用直接 403** →
+#    `ResultsCheck.createCheck(...)` 抛异常 → 被 action 最外层的 catch 变成
+#    `core.setFailed(error.message)` →
+#    **测试其实过了，作业却红了**（而且红的原因与测试毫无关系）。
+#
+# 这就是「权限声明漏了一项 → 结果**假红**」的典型：报错指向 check run，
+# 指向的人却会去查测试。
+#
+# ⚠️ 只认 **顶层** 的 `permissions:` 块，且键必须是它的**直接子键**
+#    （缩进 2 空格）—— 否则作业里随便一个叫 `checks` 的键就能冒充。
+UNITY_CI_CHECKS_PERMISSION = "checks: write"
+
+
+def _workflow_permissions(text: str) -> dict:
+    """取顶层 `permissions:` 块里的键值（`{键: 值}`）。"""
+    out = {}
+    m = re.search(r"^permissions:\s*$", text, re.M)
+    if not m:
+        return out
+    for ln in text[m.end():].splitlines():
+        if not ln.strip():
+            continue
+        if not ln[0].isspace():
+            break
+        g = re.match(r"^  ([A-Za-z0-9_-]+):\s*(\S+)\s*$", ln)
+        if g:
+            out[g.group(1)] = g.group(2)
+    return out
+
+
+def check_c20_unity_ci_check_permission(root: str, report: Report) -> None:
+    """Unity CI 的 workflow 必须给 `checks: write` —— 否则 GameCI 建 check run 会 403。
+
+    **为什么需要这一项**（2026-10-30 查 GameCI v4 源码时发现）：
+
+    `game-ci/unity-test-runner@v4` 的 `action.yml` 里，`githubToken` 的**默认值
+    就是 `${{ github.token }}`**；而它的 `src/index.ts` 在测试跑完之后会调
+    `ResultsCheck.createCheck(artifactsPath, githubToken, checkName)` 去建一个
+    叫「Test Results」的 check run。
+
+    GitHub 的 `GITHUB_TOKEN` 按 workflow 的 `permissions:` 逐项授权 —— 只写
+    `contents: read` 的话，`checks` 这一项就是**没有** → 那个 API 调用
+    **403** → action 抛异常 → 被最外层的 catch 变成 `core.setFailed(...)`。
+
+    → **测试可能全绿，作业却是红的**，而且红的原因（check run 建不出来）
+    与测试毫无关系 —— 报错把人指向 check run，人却会去查测试。
+    """
+    wf_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_WORKFLOW))
+    wf_rel = os.path.relpath(wf_path, root).replace(os.sep, "/")
+    if not os.path.isfile(wf_path):
+        report.fail("C20", wf_rel, "找不到 Unity CI 的 workflow —— C20 无从判定")
+        return
+    report.ok()
+
+    text = read_text(wf_path)
+    perms = _workflow_permissions(text)
+    if not perms:
+        report.fail(
+            "C20", wf_rel,
+            "workflow 没有顶层 `permissions:` 块 —— `GITHUB_TOKEN` 会拿到默认权限，"
+            "但依赖「显式声明」才稳；GameCI 建 check run 需要 `checks: write`")
+        return
+
+    if perms.get("checks") == "write":
+        report.ok()
+    else:
+        report.fail(
+            "C20", wf_rel,
+            "workflow 的权限里没有 `%s`（实际 %r）—— GameCI 的 action **默认** "
+            "`githubToken: ${{ github.token }}`，测试跑完它会去建「Test Results」"
+            "check run；没有这个权限，那个 API 调用直接 **403** → action 抛异常 → "
+            "**测试其实过了，作业却红了**（而且红的原因与测试无关）"
+            % (UNITY_CI_CHECKS_PERMISSION, perms.get("checks")))
+
+
+# ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
 
@@ -1745,6 +1834,8 @@ CHECKS = (
      check_c18_unity_ci_workflow),
     ("C19 Unity CI 拉镜像前腾磁盘 + 失败时打印 daemon 日志",
      check_c19_unity_ci_disk_headroom),
+    ("C20 Unity CI 的 permissions 必须给 checks: write",
+     check_c20_unity_ci_check_permission),
 )
 
 

@@ -232,20 +232,30 @@ DISK_STEP_TEXT = """      - name: 腾磁盘 + 记录水位（GameCI 官方 build
           df -i /
 """
 
-DIAG_STEP_TEXT = """      - name: 诊断（只在失败时跑）：打印 docker daemon 的真实错误
+DIAG_STEP_TEXT = """      - name: 诊断（只在失败时跑）：把真正的原因打出来
         if: failure()
         run: |
           set +e
-          echo "::group::磁盘水位"
+          echo "===== 1. 磁盘水位 ====="
           df -h /
           df -i /
-          echo "::endgroup::"
-          echo "::group::docker 占用"
-          docker system df || true
-          echo "::endgroup::"
-          echo "::group::docker daemon 日志 —— 拉镜像失败的真正原因在这一段"
-          sudo journalctl -u docker --no-pager -n 150 || true
-          echo "::endgroup::"
+          echo "===== 2. docker 占用 ====="
+          docker system df
+          echo "===== 3. 本地镜像 ====="
+          docker images
+          echo "===== 4. GameCI 产物目录 ====="
+          for d in $(find . -maxdepth 4 -type d -name "unity-artifacts*"); do
+            echo "----- $d -----"
+            ls -la "$d"
+            find "$d" -type f | head -30
+          done
+          echo "===== 5. 产物里的测试结果 / 日志 ====="
+          for f in $(find . -maxdepth 6 -type f \\( -name "*.xml" -o -name "*.log" \\) -not -path "./.git/*" -not -path "*/Library/*" -not -path "*/Temp/*" | head -20); do
+            echo "----- $f -----"
+            tail -60 "$f"
+          done
+          echo "===== 6. docker daemon 日志 ====="
+          sudo journalctl -u docker --no-pager -n 150
 """
 
 IL2CPP_ACTION_TEXT = """      - name: 跑 PlayMode 测试（IL2CPP 后端）
@@ -340,8 +350,17 @@ WORKFLOW_CASES = (
         "C19",
         "unity-editmode 的诊断步骤不再打印 docker daemon 日志",
         "unity-editmode",
-        "          sudo journalctl -u docker --no-pager -n 150 || true\n",
+        "          sudo journalctl -u docker --no-pager -n 150\n",
         ("unity-editmode", "daemon"),
+        None,
+    ),
+    # --- C20：check run 权限 ---------------------------------------------------
+    (
+        "C20",
+        "workflow 的 checks: write 权限被删掉（GameCI 建 check run 会 403）",
+        None,
+        "  checks: write\n",
+        ("checks", "403"),
         None,
     ),
 )

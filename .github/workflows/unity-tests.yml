@@ -92,6 +92,12 @@ concurrency:
 
 permissions:
   contents: read
+  # ⚠️ GameCI 的 action **默认** `githubToken: ${{ github.token }}` → 测试跑完后它会去
+  #    建一个叫「Test Results」的 check run。**没有 `checks: write` 的话那个 API 调用
+  #    直接 403** → action 抛异常 → **测试其实过了，作业却红了**。
+  #    （依据：game-ci/unity-test-runner v4 的 `src/index.ts` ——
+  #    `ResultsCheck.createCheck(...)` 失败会被外层 catch 变成 `core.setFailed(...)`。）
+  checks: write
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -126,26 +132,27 @@ jobs:
             unity-library-${{ matrix.unityVersion }}-
 
       # ------------------------------------------------------------------
-      # ⚠️ 拉 Unity 镜像**之前**必须先把磁盘腾出来（2026-10-26 首跑实测）
+      # ⚠️ 拉 Unity 镜像**之前**必须先把磁盘腾出来（GameCI 官方 build 模板的做法）
       # ------------------------------------------------------------------
-      # 首跑报错形态：
-      #   Error: Unable to find image 'unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3' locally
-      # 这一行**不含任何诊断信息** —— docker 对任何「本地没有、现去拉」的镜像
-      # 都会先打印它，真正的原因在**下一行**。
+      # ⚠️⚠️ **「Unable to find image … locally」不是错误**（2026-10-30 第二次首跑实测更正）：
+      #   docker 对任何「本地没有、现去拉」的镜像都会先打印这一行，它是**必现的提示**。
+      #   第二次首跑的 daemon 日志里明确写着：
+      #     msg="image pulled" digest="sha256:c86f1ca3…"
+      #          remote="docker.io/unityci/editor:ubuntu-2022.3.62f1-linux-il2cpp-3"
+      #   —— 那个 digest 正是我们从 registry **独立验到**的 index digest（两者一致），
+      #   容器随后还跑了 5 分钟 → **镜像拉得好好的**，真错在 **Unity 那一步**。
+      #   → 别再盯着这一行；真正的错误在「跑 EditMode / PlayMode 测试」那一步。
       #
-      # 已实测的事实（2026-10-26）：
-      #   · 镜像**确实存在**：Docker Hub 上 `ubuntu-2022.3.62f1-linux-il2cpp-3`
-      #     的 manifest / amd64 子 manifest / config blob 全部 HTTP 200，
+      # 腾磁盘本身**仍然保留**：GameCI 官方 FAQ 单列一节「Docker image sizes and
+      # no space left on device」—— free runner 的余量约 **14 GB**，而 linux-il2cpp
+      # 镜像压缩就 4.82 GB、**展开后更大**，IL2CPP 构建还要再吃掉几个 GB。
+      # 这次不是它出的问题，但它离出事很近，且是官方推荐的做法。
+      #
+      # 已实测的事实（2026-10-26，registry 侧）：
+      #   · 镜像**确实存在**：manifest / amd64 子 manifest / config blob 全部 HTTP 200，
       #     tag_status=active，压缩体积 **4.82 GB / 28 层**；
       #   · `mirror.gcr.io` 的 pull-through 缓存里**只有** `-base-3`，
-      #     `-linux-il2cpp-3` 是 404 → 「换个镜像源绕过去」这条路**不成立**；
-      #   · GameCI 官方 FAQ 单列一节「Docker image sizes and "no space left on
-      #     device"」：free runner 的余量约 **14 GB**，而 linux-il2cpp 镜像压缩
-      #     就 4.82 GB、**展开后更大** → 拉镜像时把磁盘写满，报出来的第一行
-      #     正是上面那句。
-      #
-      # → 拉之前先把 runner 上这个作业用不到的预装工具链删掉，
-      #   并且**把磁盘水位打出来**（下次红了不用再猜）。
+      #     `-linux-il2cpp-3` 是 404 → 「换个镜像源绕过去」这条路**不成立**。
       - name: 腾磁盘 + 记录水位（GameCI 官方 build 模板的做法）
         run: |
           set -euo pipefail
@@ -173,26 +180,38 @@ jobs:
           artifactsPath: unity-artifacts-${{ matrix.unityVersion }}
 
       # ------------------------------------------------------------------
-      # ⚠️ 失败时必须把 **真正的原因** 打出来（2026-10-26 首跑实测）
+      # ⚠️ 失败时必须把 **真正的原因** 打出来（2026-10-30 第二次首跑后加强）
       # ------------------------------------------------------------------
-      # 「Unable to find image … locally」这一行**永远**会出现在失败日志里，
-      # 但它本身**不说明任何原因** —— 磁盘满、Docker Hub 限流、网络超时
-      # 全都是这一行。真正的原因在 **docker daemon 的日志**里。
-      # 这个步骤把那段日志打出来 → 不用再靠猜。
-      - name: 诊断（只在失败时跑）：打印 docker daemon 的真实错误
+      # ⚠️ **不要用 `::group::`** —— GitHub 网页端会把分组**折叠**，
+      #    复制日志时整段内容会**丢掉**（第二次实测就丢了「磁盘水位」那段，
+      #    只剩下标题行）。这里一律直接打印，不折叠。
+      #
+      # 这里把「机器上看得到的东西」一次性全打出来：磁盘、docker 占用与镜像、
+      # GameCI 的产物目录（测试结果 XML / Unity 日志）、以及 daemon 日志。
+      - name: 诊断（只在失败时跑）：把真正的原因打出来
         if: failure()
         run: |
           set +e
-          echo "::group::磁盘水位"
+          echo "===== 1. 磁盘水位 ====="
           df -h /
           df -i /
-          echo "::endgroup::"
-          echo "::group::docker 占用"
-          docker system df || true
-          echo "::endgroup::"
-          echo "::group::docker daemon 日志 —— 拉镜像失败的真正原因在这一段"
-          sudo journalctl -u docker --no-pager -n 150 || true
-          echo "::endgroup::"
+          echo "===== 2. docker 占用 ====="
+          docker system df
+          echo "===== 3. 本地镜像 ====="
+          docker images
+          echo "===== 4. GameCI 产物目录 ====="
+          for d in $(find . -maxdepth 4 -type d -name "unity-artifacts*"); do
+            echo "----- $d -----"
+            ls -la "$d"
+            find "$d" -type f | head -30
+          done
+          echo "===== 5. 产物里的测试结果 / 日志 ====="
+          for f in $(find . -maxdepth 6 -type f \( -name "*.xml" -o -name "*.log" \) -not -path "./.git/*" -not -path "*/Library/*" -not -path "*/Temp/*" | head -20); do
+            echo "----- $f -----"
+            tail -60 "$f"
+          done
+          echo "===== 6. docker daemon 日志 ====="
+          sudo journalctl -u docker --no-pager -n 150
 
   # ---------------------------------------------------------------------------
   # 2. IL2CPP 后端
@@ -230,11 +249,14 @@ jobs:
             unity-library-il2cpp-${{ matrix.unityVersion }}-
 
       # ------------------------------------------------------------------
-      # ⚠️ 拉 Unity 镜像**之前**必须先把磁盘腾出来（2026-10-26 首跑实测）
+      # ⚠️ 拉 Unity 镜像**之前**必须先把磁盘腾出来（GameCI 官方 build 模板的做法）
       # ------------------------------------------------------------------
-      # 理由与上面 `unity-editmode` 的同名步骤完全一样（GameCI 官方 FAQ：
-      # 「Docker image sizes and "no space left on device"」——free runner 的
-      # 余量约 14 GB，而 linux-il2cpp 镜像压缩就 4.82 GB、展开后更大）。
+      # 理由与上面 `unity-editmode` 的同名步骤完全一样：
+      # ⚠️ **「Unable to find image … locally」不是错误**（2026-10-30 第二次首跑实测更正）
+      # —— 第二次首跑镜像**拉成功了**（daemon 日志 `image pulled` + digest 与
+      # registry 独立验到的 index digest 一致），真错在 Unity 那一步。
+      # 腾磁盘仍保留：free runner 余量约 14 GB，linux-il2cpp 镜像展开后更大，
+      # IL2CPP 构建还要再吃掉几个 GB（GameCI 官方 FAQ 同名小节）。
       # **两个作业是各自的 runner**（磁盘不共享），所以**两个都要腾**。
       - name: 腾磁盘 + 记录水位（GameCI 官方 build 模板的做法）
         run: |
@@ -264,21 +286,31 @@ jobs:
           artifactsPath: unity-artifacts-il2cpp-${{ matrix.unityVersion }}
 
       # ------------------------------------------------------------------
-      # ⚠️ 失败时必须把 **真正的原因** 打出来（2026-10-26 首跑实测）
+      # ⚠️ 失败时必须把 **真正的原因** 打出来（2026-10-30 第二次首跑后加强）
       # ------------------------------------------------------------------
-      # 同 `unity-editmode` 的诊断步骤：docker 的「Unable to find image …
-      # locally」不说明原因，原因在 daemon 日志里。
-      - name: 诊断（只在失败时跑）：打印 docker daemon 的真实错误
+      # 同 `unity-editmode` 的诊断步骤：**不折叠**（`::group::` 的内容在网页端
+      # 复制不出来），并把磁盘 / docker / 产物 / daemon 日志一次全打出来。
+      - name: 诊断（只在失败时跑）：把真正的原因打出来
         if: failure()
         run: |
           set +e
-          echo "::group::磁盘水位"
+          echo "===== 1. 磁盘水位 ====="
           df -h /
           df -i /
-          echo "::endgroup::"
-          echo "::group::docker 占用"
-          docker system df || true
-          echo "::endgroup::"
-          echo "::group::docker daemon 日志 —— 拉镜像失败的真正原因在这一段"
-          sudo journalctl -u docker --no-pager -n 150 || true
-          echo "::endgroup::"
+          echo "===== 2. docker 占用 ====="
+          docker system df
+          echo "===== 3. 本地镜像 ====="
+          docker images
+          echo "===== 4. GameCI 产物目录 ====="
+          for d in $(find . -maxdepth 4 -type d -name "unity-artifacts*"); do
+            echo "----- $d -----"
+            ls -la "$d"
+            find "$d" -type f | head -30
+          done
+          echo "===== 5. 产物里的测试结果 / 日志 ====="
+          for f in $(find . -maxdepth 6 -type f \( -name "*.xml" -o -name "*.log" \) -not -path "./.git/*" -not -path "*/Library/*" -not -path "*/Temp/*" | head -20); do
+            echo "----- $f -----"
+            tail -60 "$f"
+          done
+          echo "===== 6. docker daemon 日志 ====="
+          sudo journalctl -u docker --no-pager -n 150
