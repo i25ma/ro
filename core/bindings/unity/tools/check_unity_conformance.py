@@ -1557,19 +1557,22 @@ def _unity_ci_job_blocks(text: str):
 def _parse_unity_ci_steps(text: str) -> dict:
     """解析出每个作业的步骤序列。
 
-    返回 `{作业 id: [{"name":…, "uses":…, "if":…, "run":…}, …]}`。
+    返回 `{作业 id: [{"name":…, "uses":…, "if":…, "run":…, "env": {…}}, …]}`。
 
-    ⚠️ 手写 YAML 解析的三处坑（都踩过就会判错）：
+    ⚠️ 手写 YAML 解析的四处坑（都踩过就会判错）：
       ① 步骤是 `      - `（**6** 空格），作业头是 `  `（**2** 空格），
-         步骤的**键**是 **8** 空格 —— 三个缩进层级不能混；
+         步骤的**键**是 **8** 空格，`env:` 的**子键**是 **10** 空格 ——
+         四个缩进层级不能混；
       ② `run: |` 的内容行缩进 **> 8**，必须靠缩进归属，否则会把下一个步骤
          的键吃进 run 里（于是「这个步骤里有没有 journalctl」会判错）；
-      ③ 作业级的键（`    runs-on:` 等，4 空格）**不属于任何步骤**。
+      ③ 作业级的键（`    runs-on:` 等，4 空格）**不属于任何步骤**；
+      ④ `env:` 的子键必须归属到**它上面那个步骤** —— 不归属的话
+         「哪个步骤又从 secret 直取了 UNITY_LICENSE」根本判不出来。
     """
     steps_by_job = {}
     for job_id, block in _unity_ci_job_blocks(text).items():
         steps = []
-        state = {"step": None, "in_run": False, "run_lines": []}
+        state = {"step": None, "in_run": False, "run_lines": [], "in_env": False}
 
         def close_run():
             if state["in_run"] and state["step"] is not None:
@@ -1586,13 +1589,14 @@ def _parse_unity_ci_steps(text: str) -> dict:
             if state["step"] is not None:
                 steps.append(state["step"])
             state["step"] = None
+            state["in_env"] = False
 
         for ln in block:
             ms = re.match(r"^      -\s?(.*)$", ln)
             if ms:
                 close_step()
                 state["step"] = {
-                    "name": None, "uses": None, "if": None, "run": None,
+                    "name": None, "uses": None, "if": None, "run": None, "env": {},
                 }
                 inline = ms.group(1).strip()
                 if inline:
@@ -1607,13 +1611,21 @@ def _parse_unity_ci_steps(text: str) -> dict:
                 close_run()
                 key = mk.group(1)
                 val = mk.group(2).strip()
-                if key in state["step"]:
+                state["in_env"] = (key == "env")
+                if key == "env":
+                    state["step"]["env"] = {}
+                elif key in state["step"]:
                     state["step"][key] = val
                     if key == "run" and val[:1] in ("|", ">"):
                         state["in_run"] = True
                 continue
             if state["in_run"]:
                 state["run_lines"].append(ln)
+                continue
+            me = re.match(r"^          ([A-Za-z0-9_]+):\s*(.*)$", ln)
+            if me and state["in_env"]:
+                state["step"]["env"][me.group(1)] = me.group(2).strip()
+                continue
         close_step()
         steps_by_job[job_id] = steps
     return steps_by_job
@@ -1809,6 +1821,114 @@ def check_c20_unity_ci_check_permission(root: str, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# C21：Unity CI 的 licence 必须在 action 之前被解码成 .ulf 原文
+# ---------------------------------------------------------------------------
+# 2026-10-30 拿到 Unity 的 licensing 日志，真因浮出来了：
+#
+#   [Licensing::Module] Loading manual activation license file UnityLicenseFile.ulf.
+#   [Licensing::Client] Error: Code 400 while processing request
+#       (status: Cannot load ULF license: Data at the root level is invalid.
+#        Line 1, position 1.)
+#
+# 「Data at the root level is invalid. Line 1, position 1」= **那个文件根本不是 XML**
+# —— XML 解析器在第 1 个字符就放弃了。原因：GameCI 的 CLI 会把 `$UNITY_LICENSE`
+# 的内容**原样**写成 `UnityLicenseFile.ulf` 再让 Unity 加载它，而 secret 里存的是
+# **base64**（base64 第一个字符是 `P`，不是 `<`）。
+#
+# GameCI 官方 FAQ 对同一类问题的处置就是「CI 里存 base64，**流水线里先解码**」。
+#
+# ⚠️ 这里守**两条**，少一条都会让修复**静默失效**：
+#   ① 有一个「准备 licence」步骤，在 Unity action **之前**，它从
+#      `secrets.UNITY_LICENSE` 取值、解码、**并校验是合法 XML**；
+#   ② **Unity action 步骤自己的 `env` 里不得再写 `UNITY_LICENSE`** ——
+#      步骤级 env 会**覆盖** GITHUB_ENV 里解码后的值 → 那个 secret 又变回 base64
+#      → 修复看着在、实际没生效（而且没有任何报错会提示这一点）。
+UNITY_CI_LICENCE_DECODE_MARK = "base64 -d"
+UNITY_CI_XML_CHECK_MARK = "xml.etree.ElementTree"
+
+
+def check_c21_unity_ci_licence_payload(root: str, report: Report) -> None:
+    """licence 必须先被解码成 .ulf 原文并校验；Unity action 不得再从 secret 直取。
+
+    **为什么需要这一项**（2026-10-30 实测）：
+
+    第一次首跑报的是
+    `Unable to find image 'unityci/editor:...' locally` —— 那**不是错误**
+    （docker 对任何「本地没有、现去拉」的镜像都会先打印它）。
+    第二次首跑终于露出了真因：Unity 的 licensing 客户端
+    `Cannot load ULF license: Data at the root level is invalid. Line 1, position 1.`
+
+    根因是**契约对不上**：GameCI 的 CLI 把 `$UNITY_LICENSE` 的内容**原样**写成
+    `UnityLicenseFile.ulf` 再让 Unity 加载 → 那个内容**必须是 `.ulf` 的 XML 原文**；
+    而 secret 里按 GameCI FAQ 的建议存的是 **base64**。
+    → 必须在流水线里**先解码**，并在解码后**立刻校验是不是合法 XML**
+    （不合法就当场报红，而不是让 Unity 跑 5 分钟后才吐一句 licensing 错误）。
+    """
+    wf_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_WORKFLOW))
+    wf_rel = os.path.relpath(wf_path, root).replace(os.sep, "/")
+    if not os.path.isfile(wf_path):
+        report.fail("C21", wf_rel, "找不到 Unity CI 的 workflow —— C21 无从判定")
+        return
+    report.ok()
+
+    text = read_text(wf_path)
+    steps_by_job = _parse_unity_ci_steps(text)
+
+    for job_id in UNITY_CI_LICENCE_JOBS:
+        steps = steps_by_job.get(job_id) or []
+        if not steps:
+            report.fail("C21", wf_rel, "作业 `%s` 里一个步骤都没有 —— C21 无从判定" % job_id)
+            continue
+
+        action_idx = None
+        for i, st in enumerate(steps):
+            if UNITY_CI_ACTION_MARK in (st.get("uses") or ""):
+                action_idx = i
+                break
+        if action_idx is None:
+            report.fail("C21", wf_rel,
+                        "作业 `%s` 里没有 `%s` —— C21 无从判定"
+                        % (job_id, UNITY_CI_ACTION_MARK))
+            continue
+
+        # --- 规则一：action 之前必须有「准备 licence」步骤 ----------------------
+        prep_idx = None
+        for i, st in enumerate(steps[:action_idx]):
+            run = st.get("run") or ""
+            env = st.get("env") or {}
+            lic = env.get("UNITY_LICENSE") or ""
+            if (UNITY_CI_LICENCE_DECODE_MARK in run
+                    and UNITY_CI_XML_CHECK_MARK in run
+                    and "secrets.UNITY_LICENSE" in lic):
+                prep_idx = i
+                break
+        if prep_idx is None:
+            report.fail(
+                "C21", wf_rel,
+                "作业 `%s` 在 Unity action **之前**没有「准备 licence」步骤"
+                "（run 里要同时出现 `%s` 与 `%s`，env 里要从 `secrets.UNITY_LICENSE` "
+                "取值）—— GameCI 的 CLI 会把 `$UNITY_LICENSE` 的内容**原样**写成 "
+                "`UnityLicenseFile.ulf`；secret 里存 base64 时 Unity 只会报 "
+                "`Cannot load ULF license: Data at the root level is invalid. "
+                "Line 1, position 1.`"
+                % (job_id, UNITY_CI_LICENCE_DECODE_MARK, UNITY_CI_XML_CHECK_MARK))
+        else:
+            report.ok()
+
+        # --- 规则二：action 步骤不得再从 secret 直取 licence --------------------
+        action_env = steps[action_idx].get("env") or {}
+        if "UNITY_LICENSE" in action_env:
+            report.fail(
+                "C21", wf_rel,
+                "作业 `%s` 的 Unity action 步骤的 `env` 里又写回了 `UNITY_LICENSE` —— "
+                "步骤级 env 会**覆盖**「准备 licence」步骤解码后写进 GITHUB_ENV 的值 → "
+                "那个 secret 又变回 base64 → 修复**静默失效**，而且没有任何报错会提示"
+                % job_id)
+        else:
+            report.ok()
+
+
+# ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
 
@@ -1836,6 +1956,8 @@ CHECKS = (
      check_c19_unity_ci_disk_headroom),
     ("C20 Unity CI 的 permissions 必须给 checks: write",
      check_c20_unity_ci_check_permission),
+    ("C21 Unity CI 的 licence 必须先解码成 .ulf 原文并校验",
+     check_c21_unity_ci_licence_payload),
 )
 
 

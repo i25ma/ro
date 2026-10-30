@@ -261,7 +261,6 @@ DIAG_STEP_TEXT = """      - name: 诊断（只在失败时跑）：把真正的�
 IL2CPP_ACTION_TEXT = """      - name: 跑 PlayMode 测试（IL2CPP 后端）
         uses: game-ci/unity-test-runner@v4
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
@@ -271,6 +270,70 @@ IL2CPP_ACTION_TEXT = """      - name: 跑 PlayMode 测试（IL2CPP 后端）
           customParameters: -scriptingBackend IL2CPP
           artifactsPath: unity-artifacts-il2cpp-${{ matrix.unityVersion }}
 """
+
+# C21 的注入点：licence 还没被解码（run 里没有 base64 -d）。
+#
+# ⚠️ 用**整行**做注入点：`_edit_in_job` 是按「整行相等」替换的，
+#    半行替换会静默失配（用例看着在跑，其实注入的是别的东西）。
+PREP_STEP_TEXT = """      # ------------------------------------------------------------------
+      # ⚠️ 准备 licence：**secret 里的内容必须变成 .ulf 的 XML 原文**
+      # ------------------------------------------------------------------
+      # 2026-10-30 实测的真因：GameCI 的 CLI 会把 `$UNITY_LICENSE` 的内容
+      # **原样**写成 `UnityLicenseFile.ulf` 再让 Unity 去加载它。而 secret 里存的是
+      # **base64** → Unity 的 XML 解析器在第 1 个字符就失败：
+      #   [Licensing::Client] Error: Code 400 ... (status: Cannot load ULF license:
+      #       Data at the root level is invalid. Line 1, position 1.)
+      # （base64 文本的第一个字符是 `P`，不是 `<` → 「root level 无效」）
+      #
+      # GameCI 官方 FAQ 对同一类问题的处置就是「CI 里存 base64，**流水线里先解码**」。
+      # → 这里两种都兼容：raw XML 直接用；base64 先解码。
+      #    并且**先校验是不是合法 XML** —— 不合法就在这里**立刻**报红，
+      #    而不是让 Unity 跑 5 分钟后才吐一句谁都看不懂的 licensing 错误。
+      #
+      # ⚠️ 解码后的内容**不是** secret 的字面值 → GitHub 不会自动遮蔽它
+      #    → 所以先把每一行登记成 runtime mask。
+      - name: 准备 licence（base64 → .ulf 原文，并校验是合法 XML）
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/Unity_lic.ulf"
+          if [ "${UNITY_LICENSE:0:1}" = "<" ]; then
+            echo "::notice::licence 已是 .ulf 原文（XML），原样使用"
+            printf '%s' "$UNITY_LICENSE" > "$src"
+          else
+            echo "::notice::licence 是 base64 —— 先解码（GameCI FAQ 的做法）"
+            if ! printf '%s' "$UNITY_LICENSE" | tr -d '\\r\\n ' | base64 -d > "$src"; then
+              echo "::error::UNITY_LICENSE 既不是 XML、也不是合法 base64 —— 请确认 secret 的内容"
+              exit 1
+            fi
+          fi
+          if [ ! -s "$src" ]; then
+            echo "::error::licence 内容为空（secret 没配好？）"
+            exit 1
+          fi
+          # 先遮蔽，再校验 —— 免得报错的时候把 licence 内容打进日志
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then echo "::add-mask::$line"; fi
+          done < "$src"
+          # 校验：必须是**合法 XML**（Unity 报的就是这个错，只是它报得太晚）
+          if ! python3 -c "import sys,xml.etree.ElementTree as ET; ET.parse(sys.argv[1])" "$src"; then
+            echo "::error::licence 不是合法 XML"
+            exit 1
+          fi
+          # 交给后面的步骤（Unity action）—— 必须走 GITHUB_ENV，
+          # 因为 action 步骤自己的 env 会**覆盖**这里的值。
+          {
+            echo "UNITY_LICENSE<<RO_LIC_EOF"
+            cat "$src"
+            echo "RO_LIC_EOF"
+          } >> "$GITHUB_ENV"
+"""
+
+LICENCE_DECODE_LINE = (
+    "            if ! printf '%s' \"$UNITY_LICENSE\" | tr -d '\\r\\n ' "
+    "| base64 -d > \"$src\"; then\n"
+)
 
 WORKFLOW_CASES = (
     (
@@ -334,9 +397,9 @@ WORKFLOW_CASES = (
         "C19",
         "unity-il2cpp 的腾磁盘步骤被挪到 Unity action 之后（顺序错了）",
         "unity-il2cpp",
-        DISK_STEP_TEXT + "\n" + IL2CPP_ACTION_TEXT,
+        DISK_STEP_TEXT + "\n" + PREP_STEP_TEXT + "\n" + IL2CPP_ACTION_TEXT,
         ("unity-il2cpp", "之后"),
-        IL2CPP_ACTION_TEXT + "\n" + DISK_STEP_TEXT,
+        PREP_STEP_TEXT + "\n" + IL2CPP_ACTION_TEXT + "\n" + DISK_STEP_TEXT,
     ),
     (
         "C19",
@@ -362,6 +425,25 @@ WORKFLOW_CASES = (
         "  checks: write\n",
         ("checks", "403"),
         None,
+    ),
+    # --- C21：licence 必须先解码成 .ulf 原文 ----------------------------------
+    (
+        "C21",
+        "unity-editmode 的 licence 没有被解码（secret 里是 base64 → Unity 加载不了）",
+        "unity-editmode",
+        LICENCE_DECODE_LINE,
+        ("准备 licence",),
+        "            if false; then\n",
+    ),
+    (
+        "C21",
+        "unity-il2cpp 的 Unity action 又从 secret 直取 licence（会覆盖解码后的值）",
+        "unity-il2cpp",
+        "        env:\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n",
+        ("覆盖",),
+        "        env:\n"
+        "          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n"
+        "          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n",
     ),
 )
 
