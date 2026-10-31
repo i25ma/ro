@@ -235,6 +235,33 @@ if ! grep -qE '\("id", *"destination", *"platform", *"label"\)' "$BUILD_SCRIPT";
 fi
 ro_pass "构建脚本按显式键名读契约的 slice 字段"
 
+# ---- 5c. 失败必须**看得见**：错误行 + 日志可下载 -----------------------------
+#
+# 2026-10-31 第二次真跑：xcframework 作业红了，而屏幕上只有一串
+# `Intermediates.noindex/.../Objects-normal/arm64/xxx.o` 路径 ——
+# **一行都没说为什么**（真正的 `error:` 在日志的上面几十行）。
+#
+# 「报错离原因很远」在这里有**两层**，两层都得堵：
+#   ① **诊断信息本身**要含错误行 —— 脚本先捞 `error:` 行，再给日志尾部；
+#   ② **完整日志**要能被下载 —— workflow 把它作为 artifact 上传。
+#      「在手机上翻日志」不现实，而这是排障的第一手材料。
+#
+# ⚠️ 判的是**每一处**构建调用都配一次错误行输出（计数比较），
+#    不是「存在一处就行」—— 只改坏其中一处它照样绿。
+ERROR_GREPS="$(grep -cE "grep -nE 'error:" "$BUILD_SCRIPT" || true)"
+XCODEBUILD_CALLS="$(grep -vE '^[[:space:]]*#' "$BUILD_SCRIPT" | grep -cE 'xcodebuild (build|archive)' || true)"
+if [ "$ERROR_GREPS" -lt "$XCODEBUILD_CALLS" ]; then
+  fail "构建脚本有 ${XCODEBUILD_CALLS} 处构建调用，但只有 ${ERROR_GREPS} 处在失败时输出**错误行** —— xcodebuild 的日志尾部只有「The following build commands failed:」加一串路径，**一行都没说为什么**（2026-10-31 第二次真跑就是这样：屏幕上只看到一串 Intermediates 路径）"
+  exit 1
+fi
+ro_pass "构建脚本每一处构建调用失败时都先输出错误行（${ERROR_GREPS} 处 / ${XCODEBUILD_CALLS} 处）"
+
+if ! grep -q 'xcframework-build-logs' "$RELEASE_YML"; then
+  fail "release.yml 没有把 xcframework 的构建日志作为 artifact 上传 —— 失败时**拿不到完整日志**，只能翻页面上的尾部（2026-10-31 第二次真跑就是这样）"
+  exit 1
+fi
+ro_pass "release.yml 把构建日志作为 artifact 上传（失败时可下载）"
+
 # ---- 6. CI 必须真的接上 ------------------------------------------------------
 if [ ! -f "$RELEASE_YML" ]; then
   fail "找不到 release.yml"

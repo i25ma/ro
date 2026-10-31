@@ -305,6 +305,28 @@ MUTATIONS.extend(
         "恰好有一个位置参数",
         (),
     ),
+    # M19 复现 2026-10-31 第二次真跑的事故形态：
+    # release 作业**第一次真正执行**到「创建或更新 Release」→ gh 报
+    #     gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN
+    #         environment variable.
+    #     Error: Process completed with exit code 4.
+    # 机制：gh 只认 GH_TOKEN / GITHUB_TOKEN **环境变量**，而 Actions 不会把
+    # github.token 自动放进环境变量 → 不显式给，发布作业就红、产物发不出去。
+    #
+    # ⚠️ 这条用例的存在理由：这个作业在第一次真跑里**从没执行到那一步**
+    #    （4 个 CLI 作业先红了 → collect 不成立 → release 被跳过）——
+    #    「**从没跑过的代码路径**」里藏着只有真跑才能发现的缺陷。
+    (
+        "M19 release 作业没有给 gh 的 GH_TOKEN（2026-10-31 第二次真跑事故形态）",
+        (
+            (
+                "    env:\n      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
+                "",
+            ),
+        ),
+        "gh **不会**自动使用 github.token",
+        (),
+    ),
     ]
 )
 

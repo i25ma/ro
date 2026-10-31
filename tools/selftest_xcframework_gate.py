@@ -49,6 +49,8 @@ NEEDED = (
 )
 BUILD_REL = os.path.join("scripts", "build-xcframework.sh")
 GATE_REL = os.path.join("scripts", "check-xcframework.sh")
+# workflow 也是被测对象之一：日志上传那条保护落在它身上。
+WORKFLOW_REL = os.path.join(".github", "workflows", "release.yml")
 
 
 def bash_exe() -> str:
@@ -144,6 +146,29 @@ MUTATIONS = (
         'if [ "${RO_XCF_SELFTEST:-1}" = "1" ]; then',
         "if true; then",
         "找不到门禁自检脚本",
+    ),
+    (
+        "⑥ 构建失败时不再先输出错误行（只剩一串路径，看不出为什么）",
+        BUILD_REL,
+        "        grep -nE 'error:|fatal error|BUILD FAILED|"
+        "The following build commands failed' \\\n"
+        '          "$BUILD_DIR/$sid.log" | tail -n 40 >&2 || true\n',
+        "",
+        "失败时输出**错误行**",
+    ),
+    (
+        "⑦ 构建日志不再作为 artifact 上传（失败时拿不到完整日志）",
+        WORKFLOW_REL,
+        "      - name: 上传构建日志（失败时也能拿到真正的原因）\n"
+        "        if: always()\n"
+        "        uses: actions/upload-artifact@v4\n"
+        "        with:\n"
+        "          name: xcframework-build-logs\n"
+        "          path: dist/xcframework-build/*.log\n"
+        "          retention-days: 7\n"
+        "          if-no-files-found: ignore\n",
+        "",
+        "作为 artifact 上传",
     ),
 )
 

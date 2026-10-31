@@ -197,7 +197,47 @@ xcframework 作业没出产物 → 上面那个 glob 才炸。
 Mach-O 符号的前导下划线 / 契约 slice 的键序），详见仓根 `README.md`。
 
 它由 `scripts/check-xcframework.sh` 的 5b 段机械钉住 +
-`tools/selftest_xcframework_gate.py` 做变异验证（5 条）。
+`tools/selftest_xcframework_gate.py` 做变异验证（7 条）。
+
+### 2026-10-31 第三次真跑：`gh` 栽在「没有 GH_TOKEN」
+
+tag 重打到修好 collect 的提交再跑 → **collect 过了**（4 个 CLI 产物齐全）→
+**release 作业第一次真正执行**到「创建或更新 Release」，然后：
+
+```
+gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.
+Error: Process completed with exit code 4.
+```
+
+**Release 仍然没建、仍然一个产物都没发出去。**
+
+#### 机制：`gh` 不会自动用 `github.token`
+
+`gh` 的认证来源只有三个：`GH_TOKEN` 环境变量、`GITHUB_TOKEN` 环境变量、
+`~/.config/gh/hosts.yml`。而 **GitHub Actions 不会把 `github.token` 自动放进环境变量**
+→ 不显式给，`gh` 就以**退出码 4** 失败。
+
+#### 为什么前两轮没暴露
+
+这个作业在第一次真跑里**从没执行到那一步**：4 个 CLI 作业先红了 → collect 不成立 →
+release 被跳过。**「从没跑过的代码路径」里藏着只有真跑才能发现的缺陷。**
+而门禁判的是 `if:` 表达式与产物处理逻辑，**从来不判 gh 的认证**。
+
+#### 修法与守卫
+
+`release` 与 `verify` 两个作业各加**作业级** `env: GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
+（作业级给一次就够；步骤级再给一遍是第二份真源）。
+
+**断言 19** 判三件事：① workflow 里**确实有** `gh release` 调用（否则这条断言空转）；
+② 凡是跑 `gh release` 的步骤，token 必须在**该步骤**或**所属作业**的 `env:` 里；
+③ token 的值必须来自 secret / 内置 token（**不许**写字面量 —— 那等于把 token 写进仓里）。
+
+变异 **M19** 把 `release` 作业的 `env:` 删掉 → 门禁必须当场报红并点名理由。
+
+> 顺带修掉了一个**门禁自己**的假红：解析步骤级 `env:` 时把 env 体「消费」掉了
+> 却没留在 `step.raw` 里 → 既有断言（私钥口令必须来自 Secret）扫不到
+> `secrets.COSIGN_PASSWORD` → **门禁立刻报红**。这正是门禁该做的事：
+> 它把自己的破坏**当场抓住**，而不是等到下次有人读日志才发现。
 
 ## 版本与 tag 的约定
 

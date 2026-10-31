@@ -156,7 +156,7 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 
 > 这几条不变量由 `scripts/check-release-plan.sh` 机械守着 ——
 > 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
-> 门禁共 **183** 项断言，其中 **18 组关键保护**都做过**变异验证**：
+> 门禁共 **192** 项断言，其中 **19 组关键保护**都做过**变异验证**：
 > 把每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
 >
 > 另有**一条行为级**的守护（`tools/selftest_collect_shasums.py`）：
@@ -245,6 +245,46 @@ Error: Process completed with exit code 1
 > 翻译成 `\r\n`，而命令替换只剥**尾部**换行 → 清单里每个文件名都带一个 `\r`
 > → 每个**必发**产物都被误报缺失 → collect 红。
 > GitHub 上有 `windows-latest` runner → 那会**真的**卡住发布。修法：`| tr -d '\r'`。
+
+### 第三次真跑流水线（2026-10-31）：collect 过了，`gh` 栽在没拿到 token
+
+tag `v0.1.0` 重打到修好 collect 的提交再跑 —— **collect 过了**（4 个 CLI 产物齐全），
+**release 作业第一次真正执行**到「创建或更新 Release」，然后：
+
+```
+gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.
+Error: Process completed with exit code 4.
+```
+
+于是 **Release 仍然没建、仍然一个产物都没发出去**。
+
+| 事故 | 根因 | 现在谁在盯着 |
+|---|---|---|
+| `gh` 以退出码 4 失败 | `gh` 只认 `GH_TOKEN` / `GITHUB_TOKEN` **环境变量**（或 `~/.config/gh/hosts.yml`），而 GitHub Actions **不会**把 `github.token` 自动放进环境变量 → 不显式给，`gh` 就不认证 | 断言 **19**（凡是跑 `gh release` 的步骤，token 必须在该步骤或所属作业的 `env:` 里，且值必须来自 secret）+ 变异 **M19** |
+| xcframework 作业红 | 见下节；**首因仍未确定**（缺 macOS 日志） | `scripts/check-xcframework.sh` 5b / 5c 段 + 7 条变异 |
+
+> **为什么这个缺陷前两轮没暴露**：这个作业在第一次真跑里**从没执行到那一步**
+> （4 个 CLI 作业先红了 → collect 不成立 → release 被跳过）。
+> → **「从没跑过的代码路径」里藏着只有真跑才能发现的缺陷。**
+> 而门禁判的是 `if:` 表达式与产物处理逻辑，**从来不判 gh 的认证**。
+
+### 第四次真跑要盯的：xcframework 的日志必须**看得见**
+
+「报错离原因很远」在这个作业上有**两层**，这次两层都堵了：
+
+1. **诊断信息本身**要含错误行 —— 脚本失败时先 `grep` 出 `error:` 行，再给日志尾部。
+   之前只给尾部，而 xcodebuild 的尾部是
+   「The following build commands failed:」加一串 `Intermediates.noindex/.../xxx.o` 路径，
+   **一行都没说为什么**（真正的 `error:` 在它上面几十行）。
+2. **完整日志**要能被下载 —— workflow 把每个 slice 的构建日志作为 artifact 上传，
+   「在手机上翻日志」不现实。
+
+这两条由 `scripts/check-xcframework.sh` 的 **5c 段**机械钉住（判**每一处**构建调用
+都配一次错误行输出），配 2 条新变异。
+
+> ⚠️ **仍未闭合**：本次修复只覆盖**读代码即可确定**的缺陷。
+> **哪一处是 macOS 上的首因，仍需要「构建 iOS XCFramework」作业的日志才能确定**
+> —— 本机没有 Xcode，那条路**只有 CI 能验**。
 
 ### XCFramework 打包链路：四处**读代码就能确定**的缺陷
 

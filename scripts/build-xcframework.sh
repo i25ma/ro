@@ -182,9 +182,21 @@ while IFS=$'\t' read -r sid dest platform label; do
         SKIP_INSTALL=NO \
         BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
         ONLY_ACTIVE_ARCH=NO \
+        CODE_SIGNING_ALLOWED=NO \
+        CODE_SIGNING_REQUIRED=NO \
       ) >"$BUILD_DIR/$sid.log" 2>&1 || {
-        ro_fail "slice $sid 构建失败，日志尾部："
+        ro_fail "slice ${sid} 构建失败，下面是**错误行**（真正的原因）："
+        # ⚠️ **必须先捞错误行**，不能只给日志尾部 ——
+        #    xcodebuild 的尾部是「The following build commands failed:」加一串
+        #    `Intermediates.noindex/.../Objects-normal/arm64/xxx.o` 路径，
+        #    **一行都没说为什么**（2026-10-31 第二次真跑就是这个样子：
+        #    屏幕上只看到一串路径，真正的 `error:` 在它上面几十行）。
+        #    「报错离原因很远」的第一层解法：**把 error 行捞到最前面**。
+        grep -nE 'error:|fatal error|BUILD FAILED|The following build commands failed' \
+          "$BUILD_DIR/$sid.log" | tail -n 40 >&2 || true
+        ro_fail "—— 日志尾部 ——"
         tail -n 40 "$BUILD_DIR/$sid.log" >&2
+        ro_fail "完整日志：${BUILD_DIR}/${sid}.log（CI 会把它作为 artifact 上传，可直接下载）"
         exit 1
       }
     PRODUCTS_DIR="$archive/Products/Library"
@@ -198,9 +210,15 @@ while IFS=$'\t' read -r sid dest platform label; do
         BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
         ONLY_ACTIVE_ARCH=NO \
         CONFIGURATION=Release \
+        CODE_SIGNING_ALLOWED=NO \
+        CODE_SIGNING_REQUIRED=NO \
       ) >"$BUILD_DIR/$sid.log" 2>&1 || {
-        ro_fail "slice $sid 构建失败，日志尾部："
+        ro_fail "slice ${sid} 构建失败，下面是**错误行**（真正的原因）："
+        grep -nE 'error:|fatal error|BUILD FAILED|The following build commands failed' \
+          "$BUILD_DIR/$sid.log" | tail -n 40 >&2 || true
+        ro_fail "—— 日志尾部 ——"
         tail -n 40 "$BUILD_DIR/$sid.log" >&2
+        ro_fail "完整日志：${BUILD_DIR}/${sid}.log（CI 会把它作为 artifact 上传，可直接下载）"
         exit 1
       }
     PRODUCTS_DIR="$dd/Build/Products"

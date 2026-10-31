@@ -136,6 +136,13 @@ class Job:
         self.upload_names: list[str] = []
         self.matrix: list[dict] = []
         self.lines: list[str] = []
+        # 作业级 `env:` 的键（值另存，见 env_values）。
+        #
+        # 为什么需要它：断言 19 判「调用 `gh release` 的步骤能不能拿到
+        # GH_TOKEN」—— 而那个 token 既可能给在**步骤级** env，也可能给在
+        # **作业级** env。两个位置都得认。
+        self.env_keys: set[str] = set()
+        self.env_values: dict[str, str] = {}
         # 每个 `run:` 块的正 —— 用来判断「这个 job 里有没有按平台分叉」
         self.run_blocks: list[str] = []
 
@@ -238,6 +245,9 @@ class Step:
         self.if_expr: str | None = None
         self.run_text: str = ""
         self.raw: list[str] = []
+        # 步骤级 `env:` 的键与值（断言 19 要用）。
+        self.env_keys: set[str] = set()
+        self.env_values: dict[str, str] = {}
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Step {self.name!r} if={self.if_expr!r}>"
@@ -291,6 +301,22 @@ def parse_steps(lines: list[str]) -> list["Step"]:
                     body.append(body_line)
                     j += 1
                 cur.run_text = "\n".join(body)
+                i = j - 1
+            elif key == "env":
+                # 步骤级 env：键在 10 空格缩进。
+                #
+                # ⚠️ **必须把 env 体留在 `raw` 里** —— 既有断言（私钥口令必须
+                #    来自 Secret）扫的是 `step.raw`。把体「消费」掉却没留下，
+                #    那条断言就会**看不见** `secrets.COSIGN_PASSWORD` → 假红。
+                j = i + 1
+                while j < n:
+                    em = re.match(r"^          ([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", lines[j])
+                    if not em:
+                        break
+                    cur.raw.append(lines[j])
+                    cur.env_keys.add(em.group(1))
+                    cur.env_values[em.group(1)] = em.group(2).strip()
+                    j += 1
                 i = j - 1
         i += 1
     return steps
@@ -361,6 +387,17 @@ def _parse_job(job: Job) -> None:
             job.if_expr = value.strip()
         elif key == "runs-on":
             job.runs_on = _strip_quotes(value)
+        elif key == "env":
+            # 作业级 env：键在 6 空格缩进。
+            j = i + 1
+            while j < n:
+                em = re.match(r"^      ([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", lines[j])
+                if not em:
+                    break
+                job.env_keys.add(em.group(1))
+                job.env_values[em.group(1)] = em.group(2).strip()
+                j += 1
+            i = j - 1
         i += 1
 
     # matrix.include 的每一项：{os, target, asset, ext}
@@ -1614,6 +1651,75 @@ def main(argv: list[str]) -> int:
                 f"第 {idx} 处 cosign 签名的 bundle 名与签名对象逐字对应",
                 f"bundle 写的是 {bundle!r}，签名对象是 {positionals[0]!r} —— "
                 "两者必须逐字对应，否则验签侧在 Release 上找不到 bundle",
+            )
+
+    # =====================================================================
+    # 断言 19：调用 `gh release` 的步骤必须能拿到 GH_TOKEN
+    # =====================================================================
+    #
+    # 2026-10-31 第二次真跑：release 作业**第一次真正执行**到「创建或更新 Release」，
+    # gh 直接报：
+    #
+    #     gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN
+    #         environment variable.
+    #     Error: Process completed with exit code 4.
+    #
+    # 机制：`gh` 只认 `GH_TOKEN` / `GITHUB_TOKEN` **环境变量**
+    # （或 ~/.config/gh/hosts.yml），而 GitHub Actions **不会**把 `github.token`
+    # 自动放进环境变量 → 不显式给，`gh` 就以退出码 4 失败 →
+    # **发布作业红，产物一个都发不出去**。
+    #
+    # 为什么第一次真跑没暴露：这个作业**从没执行到那一步**
+    # （4 个 CLI 作业先红了 → collect 不成立 → release 被跳过）。
+    # → 「**从没跑过的代码路径**」里藏着只有真跑才能发现的缺陷 ——
+    #   而门禁判的是 `if:` 表达式与产物处理逻辑，**不判 gh 的认证**。
+    #
+    # 判据：凡是 `run:` 里出现 `gh release` 的步骤，
+    #      该步骤的 `env:` 或**所属作业的** `env:` 里必须有 token，
+    #      且它的值必须来自 secret / 内置 token（**不许**写字面量）。
+    gh_steps: list[tuple[str, Step]] = []
+    for job in jobs.values():
+        for step in parse_steps(job.lines):
+            if re.search(r"\bgh\s+release\b", step.run_text):
+                gh_steps.append((job.id, step))
+
+    check(
+        bool(gh_steps),
+        "workflow 里确实有 gh release 调用（否则这条断言是空转）",
+        "一条 `gh release` 都没找到 —— 这条断言会永远绿，"
+        "而它看起来像在守着 gh 的认证",
+    )
+
+    TOKEN_ENV_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
+    for job_id, step in gh_steps:
+        owner = jobs[job_id]
+        token_name: str | None = None
+        token_value = ""
+        for name in TOKEN_ENV_NAMES:
+            if name in step.env_keys:
+                token_name = name
+                token_value = step.env_values.get(name, "")
+                break
+            if name in owner.env_keys:
+                token_name = name
+                token_value = owner.env_values.get(name, "")
+                break
+        check(
+            token_name is not None,
+            f"{job_id} 作业里调用 gh release 的步骤能拿到 GH_TOKEN",
+            f"步骤「{step.name}」跑了 `gh release`，但 GH_TOKEN 既不在该步骤的 env 里，"
+            f"也不在 {job_id} 作业的 env 里 —— gh **不会**自动使用 github.token，"
+            f"它只认 GH_TOKEN / GITHUB_TOKEN 环境变量；"
+            f"而 Actions **不会**把 github.token 放进环境变量 → "
+            f"gh 以退出码 4 失败（发布作业红，产物发不出去）",
+        )
+        if token_name is not None:
+            check(
+                "secrets." in token_value or "github.token" in token_value,
+                f"{job_id} 作业里 {token_name} 的值来自 secret / 内置 token",
+                f"值写的是 {token_value!r} —— 它必须是 "
+                "${{ secrets.GITHUB_TOKEN }} 或 ${{ github.token }}；"
+                "写字面量等于把 token 写进仓里",
             )
 
     print()
