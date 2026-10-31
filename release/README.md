@@ -341,13 +341,38 @@ Ld .../Build/Products/Release-iphoneos/RoAdapter.o normal
 
 守卫：`scripts/check-xcframework.sh` 的 **5f 段**（只看代码行）+ **5g 段**
 （不许「双引号包反引号」—— 反引号在双引号里是**命令替换**）+ **闭包交叉对账**
-（门禁独立算一遍闭包，与构建脚本用的实现对账），配变异 **⑪–⑰**，
-自检 **11 → 17**（17/17 全中）。
+（门禁独立算一遍闭包，与构建脚本用的实现对账），配变异 **⑪–⑱**，
+自检 **11 → 18**（18/18 全中）。
 
 另加**运行时自检** `tools/selftest_assemble_static_lib.py`：造**假产物树** +
 **假 `lipo`/`libtool`/`ar`**，把组装脚本真跑一遍（5 个用例，负向用例必须点名理由），
 由门禁第 9 步接上。⚠️ 假工具只模拟命令行契约 → 「真实工具是不是这么用」
 仍只能由 **macOS CI 的真跑**闭合。
+
+### 2026-10-31 第六次真跑：`Permission denied` —— `.sh` 一律经 `bash` 调用
+
+第六次真跑没走多远：组装脚本**根本没跑起来**。
+
+```
+scripts/build-xcframework.sh: line 422:
+  /Users/runner/work/ro/ro/scripts/assemble-static-lib.sh: Permission denied
+```
+
+根因：新增的 `scripts/assemble-static-lib.sh` 在 git 里是 **100644** ——
+**没有可执行位**。仓里的 `.sh` **一律**是 100644（从 Windows 提交的新脚本默认
+就是 644，`git add` 不会补 `+x`），本仓的约定一直是**经 `bash` 调用**。
+本机看不出来是因为 Windows / Git Bash 上文件权限是**假的**（MSYS 报告一切皆可执行）。
+
+处置：构建脚本改成 `bash "$SCRIPT_DIR/assemble-static-lib.sh"` ——
+把抓手放在**调用方式**上，而不是文件模式上（权限位在不同平台的 checkout 上
+并不一致：Windows 提交 / tar 归档 / 制品同步都可能丢 `+x`）。
+
+守卫：`tools/check_shell_portability.py` 新增一条**全仓**检查（扫 `.sh` 与 workflow 的
+`run:` 块：命令位置上出现 `.sh` 路径 → 报红；`bash` / `sh` / `source` 放行），
+配自检 **M12**（直接执行必须报红）/ **M13**（经 `bash` 必须放行），自检 **11 → 13**；
+另在 `check-xcframework.sh` 加 **5h 段**钉住本链路的关键调用点 + 变异 **⑱**，
+xcframework 自检 **11 → 18**（18/18 全中）。
+
 
 ## 版本与 tag 的约定
 

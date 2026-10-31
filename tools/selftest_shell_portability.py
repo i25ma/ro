@@ -223,6 +223,23 @@ MUTATIONS = [
         False,
         [],
     ),
+    (
+        "M12 直接执行 `.sh`（2026-10-31 第六次真跑的事故形态：Permission denied）",
+        # ⚠️ 仓里的 `.sh` 一律是 **100644**（没有可执行位）——
+        #    直接执行在 macOS / Linux runner 上就是一句 `Permission denied`。
+        ("replace", {"path": SHELL_TARGET,
+                     "old": 'bash "$SCRIPT_DIR/assemble-static-lib.sh"',
+                     "new": '"$SCRIPT_DIR/assemble-static-lib.sh"'}),
+        True,
+        [SHELL_TARGET.replace(os.sep, "/"), "assemble-static-lib.sh"],
+    ),
+    (
+        "M13 对照：经 `bash` 调用 `.sh` 必须放行",
+        ("append", {"path": SHELL_TARGET,
+                    "block": 'bash "$SCRIPT_DIR/assemble-static-lib.sh" --probe'}),
+        False,
+        [],
+    ),
 ]
 
 

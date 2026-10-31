@@ -414,7 +414,12 @@ while IFS=$'\t' read -r sid dest platform label sdk; do
   #    「先删旧产物」会把**前一个 slice 的库删掉**，
   #    最后 `-create-xcframework` 拿到的是**同一个路径两次**。
   SLICE_OUT="$BUILD_DIR/lib-$sid"
-  STATIC_LIB="$("$SCRIPT_DIR/assemble-static-lib.sh" \
+  # ⚠️ **必须经 `bash` 调用** —— 仓里的 `.sh` 一律是 **100644**（没有可执行位）：
+  #    从 Windows 提交的新脚本默认就是 644（`git add` 不会补 +x），
+  #    而 macOS / Linux runner 上**直接执行**它就是一句
+  #    `Permission denied`（2026-10-31 第六次真跑就是这么红的）。
+  #    → 仓的约定：**一律 `bash <脚本>`**，不依赖文件权限位。
+  STATIC_LIB="$(bash "$SCRIPT_DIR/assemble-static-lib.sh" \
       --products "$PRODUCTS_DIR" \
       --log "$BUILD_DIR/$sid.log" \
       --out "$SLICE_OUT" \

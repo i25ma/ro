@@ -221,8 +221,12 @@ def run_assemble(
     ]
     if drop:
         lines.append('export FAKE_LIBTOOL_DROP="%s"' % drop)
+    # ⚠️ **必须经 `bash` 调用被测脚本** ——
+    #    仓里的 `.sh` 一律是 100644（**没有可执行位**）：从 Windows 提交的新脚本
+    #    默认就是 644，而 macOS / Linux runner 上直接执行它会报 `Permission denied`。
+    #    → 本自检**不依赖文件权限位**（它验的是脚本的**逻辑**，不是它的权限）。
     lines.append(
-        'exec "%s" --products "%s" --log "%s" --out "%s" --name "%s" --modules "%s"'
+        'exec bash "%s" --products "%s" --log "%s" --out "%s" --name "%s" --modules "%s"'
         % (
             posix(os.path.join(repo, ASSEMBLE_REL)),
             posix(products),

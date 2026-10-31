@@ -624,6 +624,28 @@ if [ "$BACKTICK_HITS" -ne 0 ]; then
 fi
 ro_pass "脚本里没有「双引号包反引号」的写法（那会被当成命令替换执行）"
 
+# ---- 5h. `.sh` 一律经 `bash` 调用（不许依赖文件权限位）----------------------
+#
+# 2026-10-31 第六次真跑：组装脚本是**新增**的 `.sh`，而仓里的 `.sh` 一律是
+# **100644**（**没有可执行位**）—— 从 Windows 提交的新脚本默认就是 644
+# （`git add` 不会补 +x），macOS / Linux runner 上**直接执行**它就是一句：
+#
+#     /Users/runner/work/ro/ro/scripts/assemble-static-lib.sh: Permission denied
+#
+# → 仓的约定：**一律 `bash <脚本>`**。
+# → 约定落在**调用方式**上而不是**文件模式**上：权限位在不同平台的 checkout 上
+#   并不一致（Windows 提交 / tar 归档 / 制品同步都可能丢 +x），
+#   只有调用方式是稳定的那个。
+#
+# ⚠️ 全仓那条同名检查在 `tools/check_shell_portability.py`（它扫所有 `.sh`
+#    与 workflow 的 `run:` 块）；这里是**针对本链路关键调用点**的钉子 ——
+#    即使只跑这一个门禁，也不该放过它。
+if ! printf '%s\n' "$BUILD_CODE_LINES" | grep -qE 'bash +"?\$[A-Za-z_][A-Za-z0-9_]*/assemble-static-lib\.sh'; then
+  fail "构建脚本没有用 bash 调用组装脚本 —— 仓里的 .sh 一律是 100644（没有可执行位，从 Windows 提交的新脚本默认就是 644），直接执行在 macOS / Linux runner 上会报 Permission denied（2026-10-31 第六次真跑）"
+  exit 1
+fi
+ro_pass "组装脚本经 bash 调用（不依赖文件权限位）"
+
 # ---- 6. CI 必须真的接上 ------------------------------------------------------
 if [ ! -f "$RELEASE_YML" ]; then
   fail "找不到 release.yml"

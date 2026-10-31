@@ -81,6 +81,123 @@ HEREDOC_RE = re.compile(
     r"<<(?P<dash>-?)\s*(?P<q>['\"]?)(?P<word>[A-Za-z_][A-Za-z0-9_]*)(?P=q)"
 )
 
+# ---- 「直接执行 `.sh`」 -------------------------------------------------------
+#
+# 2026-10-31 第六次真跑：新增的组装脚本被**直接执行**，
+# 而仓里的 `.sh` 一律是 **100644**（**没有可执行位**）——
+# 从 Windows 提交的新脚本默认就是 644（`git add` 不会补 +x），
+# macOS / Linux runner 上直接执行它就是一句：
+#
+#     /Users/runner/work/ro/ro/scripts/assemble-static-lib.sh: Permission denied
+#
+# → 约定落在**调用方式**上（一律 `bash <脚本>`），而不是文件模式上：
+#    权限位在**不同平台的 checkout 上并不一致**（Windows 提交 / tar 归档 /
+#    制品同步都可能丢 +x），只有调用方式是稳定的。
+#
+# 判据：每个**命令位置**上的命令词（去掉引号后）若以 `.sh` 结尾 → 报红。
+#   · `bash foo.sh` / `sh foo.sh` → 命令词是 `bash` / `sh` → 放行；
+#   · `. foo.sh`（source）→ 命令词是 `.` → 放行；
+#   · `"$DIR/foo.sh"`（直接执行）→ 命令词就是那个路径 → 报红。
+CMD_SEP_RE = re.compile(
+    r"(?:^|[;&|(){}]|\b(?:then|do|else|elif|if|while|until)\b)"
+)
+TOKEN_RE = re.compile(r"(\"[^\"]*\"|'[^']*'|\S+)")
+ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# 命令位置上的**前缀词** —— 它们自己不是命令，真正被跑的是后面的那个词。
+PREFIX_WORDS = (
+    "then", "do", "else", "elif", "if", "while", "until", "!", "exec",
+    "command", "env", "nohup", "sudo", "time",
+)
+
+
+def _split_commands(line: str) -> list[str]:
+    """按命令分隔符切分一行，**引号内**的分隔符不算。
+
+    ⚠️ shell 的引号规则不是「引号里什么都不算」：
+      · **单引号**里什么都不算（连 `$(` 都是字面量）；
+      · **双引号**里 `;` `|` `&` 是字面量，但 **`$(` 仍然开启命令替换**。
+    → 漏掉后一条，`"$("` 里的 `(` 就切不开 → 命令替换里的直接执行会**漏报**。
+    """
+    parts: list[str] = []
+    cur: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "'":
+            j = line.find("'", i + 1)
+            if j < 0:
+                cur.append(line[i:])
+                i = n
+                break
+            cur.append(line[i:j + 1])
+            i = j + 1
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == '"':
+                    break
+                if line.startswith("$(", j):
+                    break
+                j += 1
+            if j < n and line[j] == '"':
+                cur.append(line[i:j + 1])
+                i = j + 1
+                continue
+            if j < n and line.startswith("$(", j):
+                cur.append(line[i:j])
+                i = j
+                continue
+            cur.append(line[i:])
+            i = n
+            break
+        if ch in ";&|(){}":
+            parts.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
+
+def direct_exec_commands(line: str) -> list[str]:
+    """返回该行里「被直接执行」的 `.sh` 命令词。"""
+    hits: list[str] = []
+    for part in _split_commands(line):
+        s = part.strip()
+        # 剥掉命令位置上的前缀词（`then` / `exec` / `env` …）
+        while True:
+            m = re.match(r"^(%s)\b\s*" % "|".join(re.escape(w) for w in PREFIX_WORDS), s)
+            if not m:
+                break
+            s = s[m.end():].lstrip()
+        # 剥掉前置的环境变量赋值（`FOO=1 cmd`）
+        while True:
+            m = ASSIGN_RE.match(s)
+            if not m:
+                break
+            vm = re.match(r"=(\"[^\"]*\"|'[^']*'|\S*)", s[m.end() - 1:])
+            if not vm:
+                break
+            s = s[m.end() - 1 + vm.end():].lstrip()
+        if not s:
+            continue
+        wm = TOKEN_RE.match(s)
+        if not wm:
+            continue
+        word = wm.group(1)
+        if word.strip("\"'").endswith(".sh"):
+            hits.append(word)
+    return hits
+
+
+
 # workflow 里 `run:` 块的起始行（`| ` / `>` / `|-` / `>-` …）
 RUN_BLOCK_RE = re.compile(r"^(\s*)run:\s*[|>][-+]?\s*$")
 RUN_INLINE_RE = re.compile(r"^\s*run:\s*(.+?)\s*$")
@@ -188,8 +305,13 @@ def scan_line(line: str, where: str, lineno: int) -> list[tuple[str, int, str, s
     return hits
 
 
-def collect(root: str) -> list[tuple[str, int, str, str]]:
-    hits: list[tuple[str, int, str, str]] = []
+def iter_code_lines(root: str):
+    """遍历全仓「会被 shell 展开」的代码行，产出 (位置, 行号, 行文本)。
+
+    ⚠️ **判定范围只在这里定义一次** —— 两条检查（`$VAR` + 多字节字符、
+    直接执行 `.sh`）必须扫**完全相同**的行集；两处各写一套 →
+    迟早漂移 → 漂移的方向就是「以为都守住了，其实有一条没扫到」。
+    """
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fn in sorted(filenames):
@@ -202,7 +324,7 @@ def collect(root: str) -> list[tuple[str, int, str, str]]:
                 except (OSError, UnicodeDecodeError):
                     continue
                 for lineno, line in shell_code_lines(text):
-                    hits.extend(scan_line(line, rel, lineno))
+                    yield rel, lineno, line
             elif rel.startswith(".github/workflows/") and fn.endswith((".yml", ".yaml")):
                 try:
                     with open(fp, "r", encoding="utf-8") as fh:
@@ -210,7 +332,22 @@ def collect(root: str) -> list[tuple[str, int, str, str]]:
                 except (OSError, UnicodeDecodeError):
                     continue
                 for lineno, line in shell_code_lines_in_workflow(text):
-                    hits.extend(scan_line(line, f"{rel} (run 块)", lineno))
+                    yield f"{rel} (run 块)", lineno, line
+
+
+def collect(root: str) -> list[tuple[str, int, str, str]]:
+    hits: list[tuple[str, int, str, str]] = []
+    for where, lineno, line in iter_code_lines(root):
+        hits.extend(scan_line(line, where, lineno))
+    return hits
+
+
+def collect_direct_exec(root: str) -> list[tuple[str, int, str, str]]:
+    """「直接执行 `.sh`」的命中点。"""
+    hits: list[tuple[str, int, str, str]] = []
+    for where, lineno, line in iter_code_lines(root):
+        for word in direct_exec_commands(line):
+            hits.append((where, lineno, word, line.strip()))
     return hits
 
 
@@ -223,6 +360,7 @@ def main(argv: list[str]) -> int:
 
     root = os.path.abspath(args.root)
     hits = collect(root)
+    exec_hits = collect_direct_exec(root)
 
     print(f"[INFO] 扫描仓库：{root}")
     if not hits:
@@ -231,20 +369,43 @@ def main(argv: list[str]) -> int:
         print("       · 症状：macOS runner 上 `set -u` 报「unbound variable」，本机却全绿")
         print("       · 唯一稳的写法是 `${VAR}`")
         print("       · 注释不参与判定；无引号的 heredoc 体参与判定（它会被展开）")
-        return 0
+    else:
+        print(f"[FAIL] 发现 {len(hits)} 处「$VAR 紧跟多字节字符」的写法：", file=sys.stderr)
+        for where, lineno, frag, line in hits:
+            print(f"       - {where}:{lineno}", file=sys.stderr)
+            print(f"         命中 {frag!r}", file=sys.stderr)
+            print(f"         {line}", file=sys.stderr)
+        print(
+            "[FAIL] 这些写法在本机（Git Bash）不炸，但在 macOS runner 上会炸"
+            "（bash 会把多字节字符吃进变量名 → set -u 报 unbound variable）。"
+            "改成 `${VAR}` 即可。",
+            file=sys.stderr,
+        )
 
-    print(f"[FAIL] 发现 {len(hits)} 处「$VAR 紧跟多字节字符」的写法：", file=sys.stderr)
-    for where, lineno, frag, line in hits:
-        print(f"       - {where}:{lineno}", file=sys.stderr)
-        print(f"         命中 {frag!r}", file=sys.stderr)
-        print(f"         {line}", file=sys.stderr)
-    print(
-        "[FAIL] 这些写法在本机（Git Bash）不炸，但在 macOS runner 上会炸"
-        "（bash 会把多字节字符吃进变量名 → set -u 报 unbound variable）。"
-        "改成 `${VAR}` 即可。",
-        file=sys.stderr,
-    )
-    return 1
+    if not exec_hits:
+        print("[PASS] Shell 代码里没有「直接执行 .sh」的写法")
+        print("       · 仓里的 `.sh` 一律是 100644（**没有可执行位**）")
+        print("       · 直接执行在 macOS / Linux runner 上会报 `Permission denied`")
+        print("       · 一律用 `bash <脚本>` 调用（调用方式才是稳定的那个）")
+    else:
+        print(
+            f"[FAIL] 发现 {len(exec_hits)} 处「直接执行 .sh」的写法：",
+            file=sys.stderr,
+        )
+        for where, lineno, frag, line in exec_hits:
+            print(f"       - {where}:{lineno}", file=sys.stderr)
+            print(f"         命中 {frag!r}", file=sys.stderr)
+            print(f"         {line}", file=sys.stderr)
+        print(
+            "[FAIL] 这些写法在本机（Git Bash / Windows）看不出来 —— "
+            "仓里的 `.sh` 一律是 100644（没有可执行位，从 Windows 提交的新脚本"
+            "默认就是 644），而 macOS / Linux runner 上**直接执行**它会报 "
+            "`Permission denied`（2026-10-31 第六次真跑）。"
+            "改成 `bash <脚本>` 即可。",
+            file=sys.stderr,
+        )
+
+    return 1 if (hits or exec_hits) else 0
 
 
 if __name__ == "__main__":

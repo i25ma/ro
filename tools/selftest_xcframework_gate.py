@@ -290,6 +290,14 @@ MUTATIONS = (
         "",
         "没有列出 derived data 里的 target 目录",
     ),
+    (
+        "⑱ 组装脚本被**直接执行**（仓里的 .sh 一律是 100644，没有可执行位）"
+        "→ macOS / Linux runner 上直接执行就是一句 Permission denied",
+        BUILD_REL,
+        'bash "$SCRIPT_DIR/assemble-static-lib.sh"',
+        '"$SCRIPT_DIR/assemble-static-lib.sh"',
+        "没有用 bash 调用组装脚本",
+    ),
 )
 
 
