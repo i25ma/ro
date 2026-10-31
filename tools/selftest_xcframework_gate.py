@@ -9,16 +9,19 @@
 # 后来两次真跑又各挖出一处（诊断链、首因）。
 #
 # ⚠️ **两套编号不要混**：
-#   · **缺陷编号 ①–⑤**（见 `build-xcframework.sh` 文件头）= 打包链路本身的坑；
-#   · **变异编号 ①–⑧**（本文件的 `MUTATIONS`）= 自检把被测文件改坏的形态。
+#   · **缺陷编号 ①–⑥**（见 `build-xcframework.sh` 文件头）= 打包链路本身的坑；
+#   · **变异编号 ①–⑪**（本文件的 `MUTATIONS`）= 自检把被测文件改坏的形态。
 #   两个 ⑤ 指的是**不同的事**（缺陷⑤ = 静态库不许开 library evolution；
 #   变异⑤ = 把门禁的递归哨兵摘掉）。
 #
 # ## 变异表覆盖的东西
 # --------------------
-#   · 打包链路的形态（缺陷 ①–⑤）：跑错目录 / 静态库不可归档 / Mach-O 下划线 /
-#     契约键序 / **静态库不许开 library evolution**；
+#   · 打包链路的形态（缺陷 ①–⑥）：跑错目录 / 静态库不可归档 / Mach-O 下划线 /
+#     契约键序 / **静态库不许开 library evolution** /
+#     **product 必须显式声明 `type:`**；
 #   · 失败**看得见**（诊断链）：失败时先输出 `error:` 行、构建日志作为 artifact 上传；
+#   · **三方对账**（契约 ↔ Package.swift ↔ 构建脚本）：product 的 `type:` /
+#     slice 的 `sdk` / 产物定位不许只搜 `Build/Products`；
 #   · 门禁**自己**：递归哨兵。
 #
 # 这些坑的失败形态都是「报错离原因很远」，所以必须被**机械**钉住。
@@ -58,6 +61,10 @@ NEEDED = (
 )
 BUILD_REL = os.path.join("scripts", "build-xcframework.sh")
 GATE_REL = os.path.join("scripts", "check-xcframework.sh")
+# Package.swift 与打包契约也是被测对象：契约 ↔ Package.swift ↔ 构建脚本的
+# **三方对账**落在它们身上（product 的 type、slice 的 sdk）。
+PKG_REL = os.path.join("core", "swift", "Package.swift")
+CONTRACT_REL = os.path.join("core", "swift", "xcframework-contract.json")
 # workflow 也是被测对象之一：日志上传那条保护落在它身上。
 WORKFLOW_REL = os.path.join(".github", "workflows", "release.yml")
 
@@ -157,7 +164,7 @@ MUTATIONS = (
     (
         "④ 契约的 slice 字段改回按 dict 插入顺序读",
         BUILD_REL,
-        '("id", "destination", "platform", "label")',
+        '("id", "destination", "platform", "label", "sdk")',
         "item",
         "没有显式按键名",
     ),
@@ -195,10 +202,34 @@ MUTATIONS = (
         "⑧ 静态分支又把 BUILD_LIBRARY_FOR_DISTRIBUTION 塞回去了"
         "（静态库开了会生成 .swiftinterface，模块名与顶层类型名同名 → 编译失败）",
         BUILD_REL,
-        "        CONFIGURATION=Release \\\n",
-        "        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \\\n"
-        "        CONFIGURATION=Release \\\n",
+        '        -sdk "$sdk" \\\n        -derivedDataPath "$dd" \\\n',
+        '        -sdk "$sdk" \\\n'
+        '        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \\\n'
+        '        -derivedDataPath "$dd" \\\n',
         "BUILD_LIBRARY_FOR_DISTRIBUTION",
+    ),
+    (
+        "⑨ product 的 type 被改成 .dynamic（契约写的是 static）"
+        "（xcodebuild 对 automatic 的 product 不产出静态库 → 构建成功却没有产物）",
+        PKG_REL,
+        '.library(name: "RoCoreC", type: .static, targets: ["RoCoreC"])',
+        '.library(name: "RoCoreC", type: .dynamic, targets: ["RoCoreC"])',
+        "type 是 .dynamic",
+    ),
+    (
+        "⑩ 契约里 slice 的 sdk 被写错（platform=iOS 却写 macosx）",
+        CONTRACT_REL,
+        '"sdk": "iphoneos"',
+        '"sdk": "macosx"',
+        "sdk 与 platform 不一致",
+    ),
+    (
+        "⑪ 产物定位退回只搜 Build/Products"
+        "（「产物落在别处」与「产物根本没生成」被报成同一句）",
+        BUILD_REL,
+        'SEARCH_ROOT="$dd"',
+        'SEARCH_ROOT="$PRODUCTS_DIR"',
+        "derived data 全树",
     ),
 )
 

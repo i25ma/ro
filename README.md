@@ -286,11 +286,12 @@ Error: Process completed with exit code 4.
 > 静态库不许开 library evolution —— 见下一节。
 > 第四次真跑要盯的就只剩**这一条**：它绿了，iOS 产物才会第一次真的发出去。
 
-### XCFramework 打包链路：五处**读代码就能确定**的缺陷
+### XCFramework 打包链路：六处**读代码就能确定**的缺陷
 
 这条链路**从来没在 macOS CI 上跑通过**（第一次真跑就炸）。头四处
 **不需要 macOS 就能确定**；第五处是**第三次真跑**的首因（靠 CI 日志定位，
-但机制本身读源码即可核实）—— 它们各自的失败形态都是「报错离原因很远」：
+但机制本身读源码即可核实）；第六处是**第四次真跑**才暴露的 —— 它的形态
+最怪：**构建成功了，却没有产物**：
 
 | # | 缺陷 | 不修的话会看到什么 |
 |---|---|---|
@@ -299,6 +300,7 @@ Error: Process completed with exit code 4.
 | ③ | Mach-O 的 C 符号带**一个前导下划线**（`nm` 打印 `_ro_core_init`），头文件里是 `ro_core_init` | 符号检查**永远**判「缺失」（ELF 没这个下划线 → **只在 macOS 上出现**） |
 | ④ | 契约的 slice 字段靠 **dict 插入顺序**读 | 契约里换个键序 → `destination` 与 `label` 互换 → xcodebuild 拿到不存在的 destination |
 | ⑤ | 静态库不许开 library evolution（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**概念） | `.swiftinterface` 生成后重解析失败：`'RoTrigger' is not a member type of enum 'RoCore.RoCore'` |
+| ⑥ | `Package.swift` 里那个 product **没写 `type:`** —— SwiftPM 的 `.library` 不写就是 `automatic`，而 **xcodebuild 对 `automatic` 的 product 不产出静态库** | 构建**成功**，但 `Products/<cfg>-<sdk>/` 里**只有 `.swiftmodule`、没有 `lib*.a`** → 打包脚本报「既没有 framework 也没有静态库」 |
 
 打包因此改成**契约驱动**：静态库走 `xcodebuild build`（产物从 `<derivedData>/Build/Products`
 里找出来），动态库走 `archive`；失败时打印产物目录树 + 日志尾部，便于下次定位。
@@ -342,6 +344,45 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 > → 将来真要开 library evolution，改名是**两处**一起改，且牵连 Kotlin 镜像、
 > 冻结向量与三方对账 —— 那是一次**合同变更**，按「改合同 = 改三端 + 冻结向量 + 三方对账」
 > 走，**不在打包脚本里偷偷做**。本轮以「禁用 library evolution」规避。
+
+### 第四次真跑：构建**成功了**，却没有产物
+
+第三次修掉首因后，构建**第一次真正编过了**（不再有 interface 重解析错误），
+但打包脚本报：
+
+```
+[FAIL] slice ios-device 的构建产物里既没有 framework 也没有静态库
+[FAIL] 在下面这些目录里都没找到 RoCoreC.framework / libRoCoreC.a：
+…/dd-ios-device/Build/Products
+…/dd-ios-device/Build/Products/Release-iphoneos
+…/dd-ios-device/Build/Products/Release-iphoneos/RoCoreC.swiftmodule
+```
+
+**目录里只有 `.swiftmodule`，没有 `.a`** —— 而构建是**成功**的。
+
+| 环节 | 事实 |
+|---|---|
+| 根因 | `Package.swift` 里写的是 `.library(name: "RoCoreC", targets: ["RoCoreC"])` —— **没写 `type:`**。SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而 **xcodebuild 对 `automatic` 的 product 不产出静态库**：它只编出模块与目标文件 |
+| 对称的事实 | 要产出 **framework** 也必须显式写 `type: .dynamic`（否则同样只出模块）—— 这是 SwiftPM → XCFramework 配方的**硬前提** |
+| 为什么之前没发现 | 契约写的是 `library_type: static`，`Package.swift` **什么都没写** —— 两份真源可以漂移，而且漂移的那份**没人读** |
+
+处置：`Package.swift` 改成 `type: .static`，**与契约对齐**；同时把契约补上
+`configuration` 与每个 slice 的 `sdk`，构建脚本**从契约读**，不再自己写死
+`-sdk iphoneos`。
+
+> **顺带修掉一个「报错误导」的问题**：旧脚本只搜 `Build/Products` 一个目录，
+> 于是「产物落在别处」和「产物根本没生成」被报成**同一句话** ——
+> 而这两件事的处置完全不同。现在**产物定位分三层**：
+> ① **构建日志**（xcodebuild 把自己写的输出路径记在日志里：`Touch` / `Libtool`）
+> —— 最权威；② 标准路径 `Products/<config>-<sdk>/`；③ **整个 derived data 树**。
+> 失败时的诊断也跟着加深：产物相关的日志行 + Products 目录树（深度 6）+
+> `Intermediates.noindex` 下的 target 目录。
+
+由 `scripts/check-xcframework.sh` 的 **5e 段**机械钉住（契约 ↔ `Package.swift` ↔ 构建脚本
+**三方对账**）：product 的 `type:` 必须显式且与契约的 `library_type` 一致；
+每个 slice 的 `sdk` 必须与 `platform` 对得上；构建脚本不许写死 sdk；
+产物定位必须覆盖 derived data 全树。配 **3 条新变异**（⑨⑩⑪），
+自检 **8 → 11**（11/11 全中）。
 
 ## 许可
 

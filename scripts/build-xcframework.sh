@@ -99,6 +99,34 @@
 #      （它判的是**代码行**里这个 flag 出现 0 次 —— 注释里必须留着原因，
 #      否则后人会以为它是可以随手删掉的历史包袱）。
 #
+# ⚠️ 2026-10-31 第四次真跑（iOS）又挖出**第六处** ——
+#    这一次构建**成功**了，却**没有产物**：
+#
+#   ⑥ **product 必须显式声明 `type:`**。
+#      `Package.swift` 里原本写的是
+#          .library(name: "RoCoreC", targets: ["RoCoreC"])      ← 没写 type
+#      SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而
+#      **xcodebuild 对 `automatic` 的 product 不产出「静态库」** ——
+#      它只编出模块与目标文件：
+#
+#          Build/Products/Release-iphoneos/RoCoreC.swiftmodule   ← 只有这个
+#          Build/Products/Release-iphoneos/libRoCoreC.a          ← 没有
+#
+#      构建**成功**（`** BUILD SUCCEEDED **`）却没有产物可打包 →
+#      打包脚本只能报「既没有 framework 也没有静态库」。
+#      对称的事实：**要产出 framework 也必须显式写 `type: .dynamic`**
+#      （否则同样只出模块）—— 这条是 SwiftPM → XCFramework 配方的硬前提。
+#
+#      处置：`Package.swift` 改成 `type: .static`，
+#      **与契约的 `library_type: static` 对齐** ——
+#      之前是「契约写了 static、Package.swift 什么都没写」= 两份真源可能漂移。
+#      **契约 ↔ Package.swift ↔ 构建脚本的三方对账**由
+#      `scripts/check-xcframework.sh` 的 **5e 段**机械守着。
+#
+#      **顺带把产物定位改成三层**（日志 → 标准路径 → 全树搜索）：
+#      只搜一个固定目录，等于把「产物落在别处」与「产物根本没生成」
+#      这两件**完全不同**的事报成同一句话 —— 而这两件事的处置完全不同。
+#
 # 退出码：0 = 成功（或非 macOS 的 SKIP）；1 = 失败。
 # =============================================================================
 set -euo pipefail
@@ -139,8 +167,10 @@ if isinstance(value, list):
         # ⚠️ **键名显式写出**，不靠 dict 的插入顺序 ——
         #    契约文件里换个键序，`destination` 与 `label` 就会互换 →
         #    xcodebuild 拿到一个不存在的 destination → 报错离原因很远。
+        #    `sdk` 也在里面：构建用哪个 SDK 由**契约**说了算，
+        #    不许在脚本里写死 `iphoneos`（写死的那份必然和契约漂移）。
         print("\t".join(
-            str(item[k]) for k in ("id", "destination", "platform", "label")
+            str(item[k]) for k in ("id", "destination", "platform", "label", "sdk")
         ))
 else:
     print(value)
@@ -154,6 +184,8 @@ LIB_TYPE="$(read_contract library_type)"
 PKG_DIR="$(read_contract package_dir)"
 DIST_DIR="$(read_contract dist_dir)"
 ABI_VERSION="$(read_contract abi_version)"
+# ⚠️ **构建配置来自契约**，不许写死 —— 写死的那份必然和契约漂移。
+CONFIGURATION="$(read_contract configuration)"
 
 HEADER_SRC="$ROOT/$PKG_DIR/include/$HEADER_NAME"
 if [ ! -f "$HEADER_SRC" ]; then
@@ -223,17 +255,23 @@ mkdir -p "$BUILD_DIR"
 echo "[INFO] 开始构建 XCFramework（product=${PRODUCT}，类型=${LIB_TYPE}）"
 
 SLICE_ARGS=()
-while IFS=$'\t' read -r sid dest platform label; do
+while IFS=$'\t' read -r sid dest platform label sdk; do
   [ -z "${sid:-}" ] && continue
   archive="$BUILD_DIR/$sid.xcarchive"
   dd="$BUILD_DIR/dd-$sid"
-  ro_note "构建 slice：${label}（${dest}）"
+  ro_note "构建 slice：${label}（${dest}，sdk=${sdk}，config=${CONFIGURATION}）"
 
   # ⚠️ **在包目录里跑 xcodebuild**（见文件头 ①）；用子 shell，免得改掉外层 cwd。
+  #
+  # ⚠️ **`-sdk` 由契约给出**（每个 slice 一个）——
+  #    少了它，xcodebuild 只认 `-destination` 推导出来的 SDK；
+  #    而所有能跑通的 SwiftPM → XCFramework 配方都**显式**给 `-sdk`。
   if [ "$BUILD_ACTION" = "archive" ]; then
     ( cd "$PKG_PATH" && xcodebuild archive \
         -scheme "$PRODUCT" \
+        -configuration "$CONFIGURATION" \
         -destination "$dest" \
+        -sdk "$sdk" \
         -archivePath "$archive" \
         -derivedDataPath "$dd" \
         -skipPackagePluginValidation \
@@ -257,15 +295,17 @@ while IFS=$'\t' read -r sid dest platform label; do
         exit 1
       }
     PRODUCTS_DIR="$archive/Products/Library"
+    SEARCH_ROOT="$archive"
   else
     ( cd "$PKG_PATH" && xcodebuild build \
         -scheme "$PRODUCT" \
+        -configuration "$CONFIGURATION" \
         -destination "$dest" \
+        -sdk "$sdk" \
         -derivedDataPath "$dd" \
         -skipPackagePluginValidation \
         SKIP_INSTALL=NO \
         ONLY_ACTIVE_ARCH=NO \
-        CONFIGURATION=Release \
         CODE_SIGNING_ALLOWED=NO \
         CODE_SIGNING_REQUIRED=NO \
       ) >"$BUILD_DIR/$sid.log" 2>&1 || {
@@ -278,17 +318,44 @@ while IFS=$'\t' read -r sid dest platform label; do
         exit 1
       }
     PRODUCTS_DIR="$dd/Build/Products"
+    SEARCH_ROOT="$dd"
   fi
 
-  # 产物有两种可能形态：动态 framework（…/Frameworks/X.framework）
-  # 或静态库（…/libX.a）。**两种都要能处理** ——
-  # SwiftPM 的 .library 默认是 automatic，最终形态取决于链接结果。
+  # ---- 产物定位：日志驱动 + 标准路径 + **全树搜索** --------------------------
+  #
+  # ⚠️ 2026-10-31 第四次真跑：构建**成功**了，可 `Products/Release-iphoneos/`
+  #    里**只有一个 `RoCoreC.swiftmodule`，没有 `libRoCoreC.a`**。
+  #    → 只搜一个固定目录，等于把「产物落在别处」与「产物根本没生成」
+  #    这两件**完全不同**的事报成同一句话。
+  #    → 三个层次依次找：① **构建日志**（xcodebuild 把自己写的输出路径
+  #      记在日志里：`Touch .../libRoCoreC.a` / `Libtool ... libRoCoreC.a`）——
+  #      那是**最权威**的来源；② 标准路径 `Products/<config>-<sdk>/`；
+  #      ③ **整个 derived data 树**。
   FRAMEWORK=""
   STATIC_LIB=""
-  FRAMEWORK="$(find "$PRODUCTS_DIR" -maxdepth 3 -type d -name "$PRODUCT.framework" 2>/dev/null | head -n 1 || true)"
-  if [ -z "$FRAMEWORK" ]; then
-    STATIC_LIB="$(find "$PRODUCTS_DIR" -maxdepth 3 -type f \
+  LOG_STATIC="$(grep -oE "[^ ]*lib${PRODUCT}\.a" "$BUILD_DIR/$sid.log" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$LOG_STATIC" ] && [ -f "$LOG_STATIC" ]; then
+    STATIC_LIB="$LOG_STATIC"
+    ro_note "静态库位置来自构建日志：$STATIC_LIB"
+  fi
+  if [ -z "$STATIC_LIB" ]; then
+    for cand in "$PRODUCTS_DIR/$CONFIGURATION-$sdk/lib$PRODUCT.a" \
+                "$PRODUCTS_DIR/$CONFIGURATION-$sdk/$PRODUCT.a"; do
+      if [ -f "$cand" ]; then
+        STATIC_LIB="$cand"
+        break
+      fi
+    done
+  fi
+  if [ -z "$STATIC_LIB" ]; then
+    STATIC_LIB="$(find "$SEARCH_ROOT" -type f \
       \( -name "lib$PRODUCT.a" -o -name "$PRODUCT.a" \) 2>/dev/null | head -n 1 || true)"
+    if [ -n "$STATIC_LIB" ]; then
+      ro_note "静态库位置来自 derived data 全树搜索：$STATIC_LIB"
+    fi
+  fi
+  if [ -z "$STATIC_LIB" ]; then
+    FRAMEWORK="$(find "$SEARCH_ROOT" -type d -name "$PRODUCT.framework" 2>/dev/null | head -n 1 || true)"
   fi
 
   if [ -n "$FRAMEWORK" ]; then
@@ -300,9 +367,14 @@ while IFS=$'\t' read -r sid dest platform label; do
     SLICE_ARGS+=(-library "$STATIC_LIB" -headers "$HEADERS_DIR")
   else
     ro_fail "slice $sid 的构建产物里既没有 framework 也没有静态库"
-    ro_fail "在下面这些目录里都没找到 ${PRODUCT}.framework / lib${PRODUCT}.a："
-    find "$PRODUCTS_DIR" -maxdepth 3 2>/dev/null | head -n 40 >&2
-    ro_fail "xcodebuild 日志尾部："
+    ro_fail "—— 构建日志里与产物有关的行（Touch / Libtool / Ld / BUILD）——"
+    grep -nE 'Touch |Libtool |Ld |CreateStaticLibrary|BUILD SUCCEEDED|BUILD FAILED|\.a\(|\.framework\(' \
+      "$BUILD_DIR/$sid.log" | tail -n 40 >&2 || true
+    ro_fail "—— Products 目录树（深度 6）——"
+    find "$PRODUCTS_DIR" -maxdepth 6 2>/dev/null | head -n 60 >&2 || true
+    ro_fail "—— derived data 里的 target 目录（Intermediates.noindex）——"
+    find "$SEARCH_ROOT/Build/Intermediates.noindex" -maxdepth 1 -type d 2>/dev/null | head -n 40 >&2 || true
+    ro_fail "—— xcodebuild 日志尾部 ——"
     tail -n 40 "$BUILD_DIR/$sid.log" >&2
     exit 1
   fi

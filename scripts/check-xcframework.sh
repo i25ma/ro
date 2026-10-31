@@ -56,7 +56,7 @@ if not doc["slices"]:
     print("NO_SLICES")
     sys.exit(0)
 for s in doc["slices"]:
-    for k in ("id", "destination", "platform", "label"):
+    for k in ("id", "destination", "platform", "label", "sdk"):
         if k not in s:
             print("SLICE_MISSING " + s.get("id", "?") + ":" + k)
             sys.exit(0)
@@ -68,7 +68,7 @@ print(doc["package_dir"])
 print(doc["abi_version"])
 print(doc["min_ios_version"])
 for s in doc["slices"]:
-    print(s["id"] + "\t" + s["destination"])
+    print(s["id"] + "\t" + s["destination"] + "\t" + s["platform"] + "\t" + s["sdk"])
 PY
 )"
 
@@ -95,8 +95,8 @@ if [ ! -f "$PKG_MANIFEST" ]; then
   exit 1
 fi
 
-if ! grep -qE "\.library\(name: *\"$PRODUCT\" *, *targets: *\[\"$PRODUCT\" *\]\)" "$PKG_MANIFEST"; then
-  fail "Package.swift 里没有声明 .library(name: \"$PRODUCT\", targets: [\"$PRODUCT\"])"
+if ! grep -qE "\.library\(name: *\"$PRODUCT\" *(, *type: *\.[a-zA-Z]+ *)?, *targets: *\[\"$PRODUCT\" *\]\)" "$PKG_MANIFEST"; then
+  fail "Package.swift 里没有声明 .library(name: \"$PRODUCT\", …, targets: [\"$PRODUCT\"])"
   exit 1
 fi
 ro_pass "Package.swift 声明了 product「${PRODUCT}」"
@@ -229,7 +229,7 @@ if ! grep -q "sed 's/^_//'" "$BUILD_SCRIPT"; then
 fi
 ro_pass "构建脚本的符号比对容忍 Mach-O 的前导下划线"
 
-if ! grep -qE '\("id", *"destination", *"platform", *"label"\)' "$BUILD_SCRIPT"; then
+if ! grep -qE '\("id", *"destination", *"platform", *"label", *"sdk"\)' "$BUILD_SCRIPT"; then
   fail "构建脚本读契约的 slice 字段时**没有显式按键名** —— 靠 dict 插入顺序的话，契约里换个键序 destination 与 label 就会互换 → xcodebuild 拿到不存在的 destination，报错离原因很远"
   exit 1
 fi
@@ -327,6 +327,90 @@ if [ -n "$COLLISIONS" ]; then
 else
   ro_note "未检测到「模块名 == 顶层类型名」冲突 → 若将来要开 library evolution，需先走合同变更流程"
 fi
+
+# ---- 5e. 契约 ↔ Package.swift ↔ 构建脚本：三方不许漂移 ----------------------
+#
+# 2026-10-31 第四次真跑的新症状：构建**成功**了，可
+# `Products/<cfg>-<sdk>/` 里**只有 `.swiftmodule`、没有 `lib*.a`**
+# → 「产物根本没生成」。
+#
+# 根因：`Package.swift` 里那个 product **没写 `type:`** ——
+# SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而
+# **xcodebuild 对 `automatic` 的 product 不产出静态库**
+# （只编出模块与目标文件）。对称的事实：要产出 framework 也必须显式写
+# `type: .dynamic` —— 这是 SwiftPM → XCFramework 配方的硬前提。
+#
+# 所以三处必须一致，缺一不可：
+#   ① 契约 `library_type` ↔ `Package.swift` 里该 product 的 `type:`；
+#   ② 契约每个 slice 的 `sdk` ↔ 它的 `platform`；
+#   ③ 构建脚本必须**用契约里的 sdk**，不许写死。
+#
+# 另加一条：**产物定位不许只搜 `Build/Products`** ——
+# 「产物落在别处」与「产物根本没生成」是两件**完全不同**的事，
+# 只搜一个固定目录会把它们报成同一句话，而这两件事的处置完全不同。
+PKG_TYPE="$("$PY" - "$PKG_MANIFEST" "$PRODUCT" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+name = sys.argv[2]
+m = re.search(r'\.library\(\s*name:\s*"%s"(.*?)\)' % re.escape(name), text, re.S)
+if m:
+    t = re.search(r'type:\s*\.([A-Za-z]+)', m.group(1))
+    if t:
+        print(t.group(1))
+PY
+)"
+if [ -z "$PKG_TYPE" ]; then
+  fail "Package.swift 里的 product「${PRODUCT}」**没有显式声明 type** —— SwiftPM 的 .library 不写 type 就是 automatic，而 xcodebuild 对 automatic 的 product **不产出静态库**（只编出 .swiftmodule，没有 lib*.a）→ 构建成功却没有产物可打包（2026-10-31 第四次真跑的头号症状）"
+  exit 1
+fi
+if [ "$PKG_TYPE" != "$LIB_TYPE" ]; then
+  fail "Package.swift 里 product「${PRODUCT}」的 type 是 .${PKG_TYPE}，而契约的 library_type 是 ${LIB_TYPE} —— 契约与 Package.swift 是两份真源，必须一致，否则 xcodebuild 产出的形态和打包脚本期待的形态对不上"
+  exit 1
+fi
+ro_pass "Package.swift 的 product type（.${PKG_TYPE}）与契约的 library_type（${LIB_TYPE}）一致"
+
+SLICE_BAD=""
+while IFS=$'\t' read -r s_id s_dest s_plat s_sdk; do
+  [ -z "${s_id:-}" ] && continue
+  case "$s_plat" in
+    *Simulator*) expect_sdk="iphonesimulator" ;;
+    iOS)         expect_sdk="iphoneos" ;;
+    *)           expect_sdk="" ;;
+  esac
+  if [ -n "$expect_sdk" ] && [ "$s_sdk" != "$expect_sdk" ]; then
+    SLICE_BAD="${SLICE_BAD} ${s_id}(platform=${s_plat} 但 sdk=${s_sdk})"
+  fi
+done <<EOF
+$SLICE_LINES
+EOF
+if [ -n "$SLICE_BAD" ]; then
+  fail "契约里 slice 的 sdk 与 platform 不一致：${SLICE_BAD} —— 构建用哪个 SDK 由契约说了算，platform 与 sdk 必须对得上（Simulator → iphonesimulator / iOS → iphoneos）"
+  exit 1
+fi
+ro_pass "契约里每个 slice 的 sdk 都与 platform 对得上"
+
+if ! grep -qE '\-sdk +"\$sdk"' "$BUILD_SCRIPT"; then
+  fail "构建脚本没有用契约给出的 sdk（-sdk \"\$sdk\"）—— 构建用哪个 SDK 必须由契约说了算"
+  exit 1
+fi
+# ⚠️ 「写死了某个 sdk」这条必须**只看代码行** ——
+#    注释里可以出现 `iphoneos`（比如解释映射关系），那不算写死。
+HARDCODED_SDK="$(grep -vE '^[[:space:]]*#' "$BUILD_SCRIPT" | grep -cE '\-sdk +"?iphoneos' || true)"
+if [ "$HARDCODED_SDK" -ne 0 ]; then
+  fail "构建脚本里写死了 -sdk iphoneos（${HARDCODED_SDK} 处）—— SDK 必须来自契约（每个 slice 一个），写死的那份必然和契约漂移"
+  exit 1
+fi
+ro_pass "构建脚本的 SDK 来自契约（没有写死）"
+
+if ! grep -q 'SEARCH_ROOT="$dd"' "$BUILD_SCRIPT" || ! grep -q 'find "$SEARCH_ROOT"' "$BUILD_SCRIPT"; then
+  fail "构建脚本的产物定位没有覆盖 derived data 全树（SEARCH_ROOT）—— 只搜 Build/Products 的话，「产物落在别处」和「产物根本没生成」会被报成同一句话，而这两件事的处置完全不同（2026-10-31 第四次真跑）"
+  exit 1
+fi
+if ! grep -q 'LOG_STATIC=' "$BUILD_SCRIPT"; then
+  fail "构建脚本没有从构建日志里取产物路径（LOG_STATIC）—— xcodebuild 把自己写的输出路径记在日志里（Touch / Libtool），那是最权威的来源"
+  exit 1
+fi
+ro_pass "构建脚本的产物定位覆盖日志 / 标准路径 / derived data 全树三层"
 
 # ---- 6. CI 必须真的接上 ------------------------------------------------------
 if [ ! -f "$RELEASE_YML" ]; then

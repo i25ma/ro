@@ -59,7 +59,18 @@ let package = Package(
         // 而 **Unity 不保证** 编译 `Assets/Plugins/iOS/` 下的 `.swift` 源文件。
         // 有了这个 product，Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h`
         // + 预编译 XCFramework —— **一个 `.swift` 都不需要**。
-        .library(name: "RoCoreC", targets: ["RoCoreC"]),
+        // ⚠️ **必须显式写 `type: .static`** ——
+        //    SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而
+        //    **xcodebuild 对 `automatic` 的 product 不会产出「静态库」** ——
+        //    它只编出模块与目标文件（`Products/<cfg>-<sdk>/` 里只有
+        //    `RoCoreC.swiftmodule`，没有 `libRoCoreC.a`），
+        //    构建**成功**却没有产物（2026-10-31 第四次真跑的头号症状）。
+        //    对称的事实：`xcodebuild` 要产出 framework 也必须显式写
+        //    `type: .dynamic`（否则同样只出模块）。
+        //    契约（`xcframework-contract.json`）写的也是 `library_type: static` ——
+        //    两处由 `scripts/check-xcframework.sh` 的 5e 段对账，
+        //    不许一份写死、另一份不写。
+        .library(name: "RoCoreC", type: .static, targets: ["RoCoreC"]),
         // 触发源（T1.7）。
         .library(name: "RoTrigger", targets: ["RoTrigger"]),
         // 登录态来源抽象（T3.9）。

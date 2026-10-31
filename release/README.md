@@ -281,6 +281,36 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 > 改名是**两处**一起改，且牵连 Kotlin 镜像、冻结向量与三方对账 ——
 > 那是一次**合同变更**，本轮以「禁用 library evolution」规避。
 
+### 2026-10-31 第四次真跑：构建**成功了**，却没有产物
+
+第三次修掉首因后，构建**第一次真正编过了** —— 但打包脚本报：
+
+```
+[FAIL] slice ios-device 的构建产物里既没有 framework 也没有静态库
+…/dd-ios-device/Build/Products/Release-iphoneos/RoCoreC.swiftmodule
+```
+
+**目录里只有 `.swiftmodule`，没有 `libRoCoreC.a`**，而构建是**成功**的。
+
+根因：`Package.swift` 里写的是 `.library(name: "RoCoreC", targets: ["RoCoreC"])` ——
+**没写 `type:`**。SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，
+而 **xcodebuild 对 `automatic` 的 product 不产出静态库**（只编出模块与目标文件）。
+对称的事实：要产出 **framework** 也必须显式写 `type: .dynamic`
+（否则同样只出模块）—— 这是 SwiftPM → XCFramework 配方的硬前提。
+
+而契约写的明明是 `library_type: static` —— **两份真源可以漂移，
+且漂移的那份没人读**。处置：`Package.swift` 改成 `type: .static`（与契约对齐），
+契约补上 `configuration` 与每个 slice 的 `sdk`，构建脚本**从契约读**。
+
+顺带修掉一个**报错误导**：旧脚本只搜 `Build/Products` 一个目录，于是
+「产物落在别处」和「产物根本没生成」被报成同一句话。现在产物定位分三层 ——
+① **构建日志**（xcodebuild 把输出路径记在日志里：`Touch` / `Libtool`，最权威）
+② 标准路径 `Products/<config>-<sdk>/` ③ **整个 derived data 树**；
+失败诊断也加深（产物相关的日志行 + Products 目录树 + `Intermediates.noindex` 的 target 目录）。
+
+守卫：`scripts/check-xcframework.sh` 的 **5e 段**（契约 ↔ `Package.swift` ↔ 构建脚本
+**三方对账**）+ 变异 **⑨⑩⑪**，自检 **8 → 11**（11/11 全中）。
+
 ## 版本与 tag 的约定
 
 **版本真源** = 仓根 `Cargo.toml` 的 `[workspace.package] version`（**唯一真源**）。

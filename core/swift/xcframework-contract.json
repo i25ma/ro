@@ -4,13 +4,16 @@
     "两边各自写死一份常量，就等于两份真源：改了脚本忘了改门禁（或反过来），",
     "门禁就成了摆设。这里把「打什么包、叫什么、放哪几个 slice、最低 iOS 版本」",
     "全部声明式地写在这里，由 `scripts/build-xcframework.sh` 消费、",
-    "由 `scripts/check-xcframework.sh` 复核。"
+    "由 `scripts/check-xcframework.sh` 复核。",
+    "「用哪个配置、哪个 SDK 构建」也在这里声明（`configuration` + 每个 slice 的 `sdk`）——",
+    "构建脚本不许写死 `iphoneos`：写死的那份必然和这份漂移。"
   ],
   "product": "RoCoreC",
   "output_name": "RoCoreC.xcframework",
   "module_name": "RoCoreC",
   "header": "ro_core.h",
   "library_type": "static",
+  "configuration": "Release",
   "package_dir": "core/swift",
   "min_ios_version": "14.0",
   "abi_version": 3,
@@ -20,12 +23,14 @@
       "id": "ios-device",
       "destination": "generic/platform=iOS",
       "platform": "iOS",
+      "sdk": "iphoneos",
       "label": "iOS 设备（arm64）"
     },
     {
       "id": "ios-simulator",
       "destination": "generic/platform=iOS Simulator",
       "platform": "iOS Simulator",
+      "sdk": "iphonesimulator",
       "label": "iOS 模拟器（arm64 + x86_64）"
     }
   ],
