@@ -183,6 +183,18 @@ jobs:
       #    所以这道门禁是**静态扫描**，不是行为测试。
       - name: Shell 可移植性（$VAR 不许紧跟多字节字符）+ 守卫自检
         run: bash scripts/check-shell-portability.sh
+      # 字节卫生：入库内容的编码符号 / 行尾 / 末尾换行 / 索引漂移。
+      #
+      # 本仓的「跨平台确定性」硬要求（同一份输入在三个 runner 上产出
+      # 逐字节相同的 plan.bin）就是靠它兜底：BOM / CRLF / U+FFFD /
+      # 末尾无换行，每一样都会**静默地**破坏那条要求，而且报错位置
+      # 离原因很远（sh 报在第 1 行，真因是文件编码）。
+      #
+      # 真源是 `.gitattributes`（行尾与文本属性**问 git**）→ 判定范围
+      # 不会与它漂移；内容判工作区（新文件带 BOM 在**进仓前**就被拦），
+      # 行尾与跟踪状态判索引；**空转不算通过**。
+      - name: 字节卫生（编码 / 行尾 / 末尾换行 / 索引一致性）+ 守卫自检
+        run: bash scripts/check-byte-hygiene.sh
       - name: 规范一致性（错误码 / 枚举表 / golden vectors）
         run: bash scripts/check-spec-consistency.sh
       - name: Swift 侧静态自洽（模块依赖 / 分隔符 / 跨端组件对等）
