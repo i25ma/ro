@@ -72,6 +72,21 @@
 #   · **公开透明日志的开关必须由仓库可见性驱动** —— 私有期写死 true/false
 #     迟早会被忘掉，而漏改的后果是仓库身份被永久写进公开索引。
 #
+# ## 发布版本：唯一真源 + tag 必须与它一致
+# ---------------------------------------------
+# 约定（2026-10-31 定）：**首个 tag = v0.1.0，之后只递增小版本，
+# 补丁号恒为 0**。版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
+#
+# 「tag 是对外的名字，版本是仓里的事实」—— 两者可能悄悄错开，
+# 而错开的失败形态是**静默**的：产物照发，名字是 v0.1.0，内容却不是。
+# 所以它落成三组断言：
+#
+#   · 断言 15：版本格式 —— 补丁号恒为 0（「只递增小版本」唯一可机械判定的部分）；
+#   · 断言 16：release.yml 的 build 作业必须在 checkout 之后**当场**校验
+#     tag 与真源一致，不一致就 `exit 1`；
+#   · 断言 17：仓里**其它声明同一个版本**的地方必须与真源一致
+#     （跨仓契约 crate 的清单、SBOM 门禁的 `--subject-version`）。
+#
 # 退出码：0 = 全部通过；1 = 有断言失败。
 # =============================================================================
 from __future__ import annotations
@@ -419,6 +434,31 @@ def hard_reachable(jobs: dict[str, Job], start: str) -> set[str]:
                 seen.add(need)
                 stack.append(need)
     return seen
+
+
+# -----------------------------------------------------------------------------
+# 发布版本的唯一真源
+# -----------------------------------------------------------------------------
+# 约定（2026-10-31 定）：**首个 tag = v0.1.0，之后只递增小版本，补丁号恒为 0**。
+# 版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
+#
+# 下面这两个读法与 `release.yml`、`scripts/check-sbom.sh` 里那段 shell
+# **必须保持一致** —— 三处各写一份解析，早晚会长歪。
+def read_section_version(cargo_text: str, section: str) -> str | None:
+    """取 Cargo.toml 里某个段的 version（`workspace.package` / `package`）。
+
+    为什么不用 tomllib：这个门禁要能在**任何**装了 Python 3 的机器上跑
+    （CI runner / 开发机 / 自检的临时目录），而 tomllib 要 3.11+。
+    这里只需要一个字符串，正则足够。
+    """
+    m = re.search(r"^\[" + re.escape(section) + r"\]\s*$", cargo_text, re.M)
+    if m is None:
+        return None
+    rest = cargo_text[m.end():]
+    nxt = re.search(r"^\[", rest, re.M)
+    body = rest[: nxt.start()] if nxt else rest
+    vm = re.search(r'^version\s*=\s*"([^"]+)"', body, re.M)
+    return vm.group(1) if vm else None
 
 
 # -----------------------------------------------------------------------------
@@ -1295,6 +1335,159 @@ def main(argv: list[str]) -> int:
                 bool(tracked),
                 f"私有期签名公钥 {pubrel} 被版本控制",
                 "它没被 git 跟踪 → CI 的 checkout 里没有它 → 私有期验签必失败",
+            )
+
+    # =====================================================================
+    # 断言 15：发布版本的**格式** —— 只递增小版本，补丁号恒为 0
+    # =====================================================================
+    #
+    # 约定（2026-10-31 定）：首个 tag = v0.1.0，之后**只递增小版本**
+    # （v0.2.0 → v0.3.0 …），**补丁号恒为 0**。
+    #
+    # 「补丁号恒为 0」是这条约定**唯一可机械判定**的部分 —— 它把
+    # 「只递增小版本」从一句口头约定变成一个正则。
+    # （「小版本每次 +1」是跨版本的性质，单看一个快照判不出来。）
+    #
+    # 版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
+    # =====================================================================
+    cargo_path = os.path.join(root, "Cargo.toml")
+    declared_version: str | None = None
+    if check(
+        os.path.isfile(cargo_path),
+        "仓库里有 Cargo.toml（发布版本的唯一真源所在处）",
+        f"文件不存在：{cargo_path}",
+    ):
+        with open(cargo_path, "r", encoding="utf-8") as fh:
+            cargo_text = fh.read()
+        declared_version = read_section_version(cargo_text, "workspace.package")
+        check(
+            declared_version is not None,
+            "Cargo.toml 声明了 [workspace.package] version",
+            "读不到 [workspace.package] 段里的 version —— 版本真源坏了",
+        )
+        if declared_version is not None:
+            check(
+                re.fullmatch(r"\d+\.\d+\.0", declared_version) is not None,
+                "发布版本只递增小版本（补丁号恒为 0）",
+                f"Cargo.toml 的 [workspace.package] version 是 {declared_version} —— "
+                "补丁号必须恒为 0（约定：首个 tag v0.1.0，之后只递增小版本）",
+            )
+
+    # =====================================================================
+    # 断言 16：release.yml 必须在 build 作业里**当场**校验 tag 与版本一致
+    # =====================================================================
+    #
+    # 「tag 是对外的名字，版本是仓里的事实」—— 两者可能悄悄错开，
+    # 而错开的失败形态是**静默**的：产物照发，名字是 v0.1.0，内容却不是。
+    # 所以校验必须发生在**流水线里**，而不是靠人记得改 tag。
+    #
+    # 位置也很要紧：
+    #   · 必须在 checkout 之后 —— 要读仓里的 Cargo.toml；
+    #   · 必须在任何构建 / 签名 / 上传之前 —— 不然已经签完名了才说不一致。
+    # =====================================================================
+    build_job = jobs.get("build")
+    if check(build_job is not None, "存在 build job"):
+        build_steps = parse_steps(build_job.lines)
+        check(
+            bool(build_steps) and "actions/checkout" in build_steps[0].uses,
+            "build job 的第一个步骤是 checkout",
+            "版本校验要读仓里的 Cargo.toml —— checkout 之前没有文件可读",
+        )
+        version_steps = [
+            s
+            for s in build_steps
+            if "GITHUB_REF_NAME" in s.run_text and "Cargo.toml" in s.run_text
+        ]
+        if check(
+            bool(version_steps),
+            "build job 里有校验 tag 与仓库声明的版本的步骤",
+            "没有任何步骤拿 GITHUB_REF_NAME 与 Cargo.toml 的版本比对 —— "
+            "tag 与版本可能悄悄错开，而错开的失败形态是静默的",
+        ):
+            idx = build_steps.index(version_steps[0])
+            check(
+                idx == 1,
+                "build job 在 checkout 之后立刻校验 tag 与仓库声明的版本一致",
+                f"它在第 {idx + 1} 个步骤（期望第 2 个，即 checkout 之后）—— "
+                "校验必须发生在任何构建 / 签名 / 上传之前",
+            )
+            step = version_steps[0]
+            check(
+                "exit 1" in step.run_text,
+                f"版本校验步骤「{step.name}」在不一致时让流水线失败",
+                "步骤体里没有 `exit 1` —— 不一致时它会**静默通过**，"
+                "而这道校验存在的意义恰恰是让不一致变红",
+            )
+
+    # =====================================================================
+    # 断言 17：发布版本的**其它声明点**必须与真源一致
+    # =====================================================================
+    #
+    # 「唯一真源」这句话只有被机械核对才成立。
+    # 仓里还有几处**声明同一个版本**的地方，它们一旦漂移，
+    # 门禁**照样全绿** —— 因为它们各自比对的也是自己那份写死的副本。
+    #
+    #   ① `crates/ro-plan-format/Cargo.toml` 的 version
+    #      —— 它**不继承** workspace（要能被另一个仓单独引用），
+    #      所以自己声明了一份；它自己的注释就写着「CI 会比对两处」，
+    #      而在此之前**没有任何东西在比对** —— 注释说有、实际没有。
+    #      这条断言把那句话变成真的。
+    #
+    #   ② `scripts/check-sbom.sh` 的 `--subject-version`
+    #      —— 写死它 = 版本一改，SBOM 里的 subject 版本就悄悄过期，
+    #      而 SBOM 门禁拿旧值去比对同样写着旧值的文件，**照样全绿**。
+    #      所以必须**从真源推导**，不许写死。
+    # =====================================================================
+    if declared_version is not None:
+        pf_rel = os.path.join("crates", "ro-plan-format", "Cargo.toml")
+        pf_path = os.path.join(root, pf_rel)
+        if check(
+            os.path.isfile(pf_path),
+            "跨仓契约 crate 的清单在仓里",
+            f"文件不存在：{pf_path}",
+        ):
+            with open(pf_path, "r", encoding="utf-8") as fh:
+                pf_text = fh.read()
+            pf_version = read_section_version(pf_text, "package")
+            check(
+                pf_version is not None,
+                "跨仓契约 crate ro-plan-format 声明了 version",
+                "读不到 [package] 段里的 version",
+            )
+            check(
+                pf_version == declared_version,
+                "跨仓契约 crate ro-plan-format 的版本与发布版本真源一致",
+                f"ro-plan-format 声明 {pf_version}，真源是 {declared_version} —— "
+                "它不继承 workspace（要能被另一个仓单独引用），所以自己声明了一份；"
+                "两份必须一致，否则闭源仓 pin 到的版本与实际构建的版本会错开",
+            )
+
+        sbom_rel = os.path.join("scripts", "check-sbom.sh")
+        sbom_path = os.path.join(root, sbom_rel)
+        if check(
+            os.path.isfile(sbom_path),
+            "SBOM 门禁脚本在仓里",
+            f"文件不存在：{sbom_path}",
+        ):
+            with open(sbom_path, "r", encoding="utf-8") as fh:
+                sbom_script = fh.read()
+            argm = re.search(r"--subject-version\s+(\S+)", sbom_script)
+            if check(
+                argm is not None,
+                "SBOM 门禁传了 --subject-version",
+                "找不到 `--subject-version` —— SBOM 的 subject 版本没有来源",
+            ):
+                arg = argm.group(1)
+                check(
+                    re.fullmatch(r"\d+\.\d+\.\d+", arg) is None,
+                    "SBOM 门禁的发布版本不许写死（必须从 Cargo.toml 推导）",
+                    f"写死的是 {arg} —— 版本一改，SBOM 里的 subject 版本就悄悄过期，"
+                    "而门禁拿旧值去比对同样写着旧值的文件，**照样全绿**",
+                )
+            check(
+                "Cargo.toml" in sbom_script,
+                "SBOM 门禁从 Cargo.toml 推导发布版本",
+                "脚本里没有 Cargo.toml —— 它没有版本真源",
             )
 
     print()

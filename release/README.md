@@ -46,7 +46,84 @@
 自动恢复，不依赖任何人记得把开关改回来。
 
 两期的模型不许混 —— 公开仓的门禁 `scripts/check-release-plan.sh` 有断言 14 盯着，
-并配 13 个变异用例（拆掉任一条保护即当场报红并点名正确理由）。
+并配 17 个变异用例（拆掉任一条保护即当场报红并点名正确理由）。
+
+## 版本与 tag 的约定
+
+**版本真源** = 仓根 `Cargo.toml` 的 `[workspace.package] version`（**唯一真源**）。
+
+| | |
+|---|---|
+| 首个 tag | `v0.1.0` |
+| 之后 | **只递增小版本**：`v0.2.0` → `v0.3.0` → … |
+| 补丁号 | **恒为 0**（`0.x.0`） |
+
+**为什么「补丁号恒为 0」是这条约定唯一可机械判定的部分**：
+「只递增小版本」是**跨版本**的性质 —— 看一个快照（`0.1.0`）判不出
+「下一个该是 0.2.0 还是 0.3.0」。但「补丁号永远是 0」**可以**判：
+它把一句口头约定变成一个正则 `^\d+\.\d+\.0$`。
+
+### tag 与版本必须一致，而且要**在流水线里**判
+
+「tag 是对外的名字，版本是仓里的事实」—— 两者可能悄悄错开，
+而错开的失败形态是**静默**的：产物照发，名字是 `v0.1.0`，内容却不是 `0.1.0`，
+流水线一路全绿。所以校验必须发生在**流水线里**，而不是靠人记得改。
+
+`release.yml` 的 `build` 作业在 **checkout 之后的第一件事**就校验：
+
+```
+tag=[v0.1.0]  仓库声明的版本=[v0.1.0]
+::error::tag [v0.2.0] 与仓库声明的版本 [v0.1.0] 不一致 —— 先改 Cargo.toml 的 [workspace.package] version 再打 tag
+```
+
+不一致 → `exit 1` → `build` 作业红 → `collect` 的
+`if: always() && needs.build.result == 'success'` 不成立 → **一个产物都不会发**。
+
+（本机实测：三种形态 —— `v0.1.0` 通过 / `v0.2.0` 报错退出 1 /
+`refs/tags/v0.1.0` 报错退出 1。）
+
+### 谁在盯着
+
+`scripts/check-release-plan.sh`（`tools/check_release_plan.py`）：
+
+| 断言 | 管什么 |
+|---|---|
+| 15 | 版本格式：**补丁号恒为 0** |
+| 16 | `build` 作业在 checkout 之后**立刻**校验 tag 与版本一致，不一致就 `exit 1` |
+| 17 | 仓里**其它声明同一个版本**的地方必须与真源一致 |
+
+断言 17 盯的两处，都是「各自写了一份副本」的地方：
+
+- **`crates/ro-plan-format/Cargo.toml` 的 `version`** —— 它**不继承** workspace
+  （要能被另一个仓单独引用），所以自己声明了一份。它自己的注释写着
+  「CI 会比对两处」—— 而在断言 17 之前，**没有任何东西在比对**
+  （注释说有、实际没有）。现在那句话是真的了。
+- **`scripts/check-sbom.sh` 的 `--subject-version`** —— 写死它 = 版本一改，
+  SBOM 里的 subject 版本就悄悄过期，而门禁拿旧值去比对同样写着旧值的文件，
+  **照样全绿**。所以它必须从真源推导。
+
+四条新变异用例（M14–M17）分别拆掉这四块保护，**拆掉即当场报红并点名正确理由**。
+
+### 改版本号怎么做
+
+1. 改 `Cargo.toml` 的 `[workspace.package] version`（`0.1.0` → `0.2.0`）；
+2. **同步**改 `crates/ro-plan-format/Cargo.toml` 的 `version`（断言 17 会抓）；
+3. 跑门禁（`scripts/run-all.sh`）—— SBOM 门禁会提示重新生成
+   `sbom/cyclonedx.json`（subject 版本变了）；
+4. 打 tag 并推：`git tag v0.2.0 && git push origin v0.2.0`。
+
+闭源仓的依赖 pin 记录了这个跨仓 crate 的版本 —— 版本一改，
+那边的 pin 与 SBOM 必须同步刷新（那边有它自己的门禁盯着）。
+
+### 哪些 `0.1.0` **不是**发布版本（不要跟着改）
+
+| 位置 | 是什么 | 跟随发布版本吗 |
+|---|---|---|
+| `core/bindings/unity/package.json` 的 `1.0.0` | Unity 包版本（UPM 惯例从 1.0.0 起） | **否** —— 另一套编号 |
+| `spec/*.md` 的 `spec_version` / `core_abi_version` | 协议 / ABI 版本 | **否** —— 改了要按「改合同」走（改三端 + 冻结向量 + 三方对账） |
+| `core/kotlin/build.gradle.kts`、`adapters/build.gradle.kts` 的 `0.1.0` | Gradle 模块版本 | **否** —— 暂不跟随；将来要跟随时把断言加上 |
+| `tools/mock_release_server.py` + `scripts/test-install-e2e.sh` 的 `0.1.0` | 测试夹具（成对出现、彼此自洽） | **否** |
+| `install.sh` / `install.ps1` / `bug_report.yml` / `upload-protocol.md` 里的示例 | 文档示例 | **否** |
 
 ## 私钥在哪
 

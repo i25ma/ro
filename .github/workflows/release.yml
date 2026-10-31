@@ -139,6 +139,42 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # -----------------------------------------------------------------------
+      # 版本闸：tag 必须与仓库声明的版本**逐字一致**
+      #
+      # 版本真源 = `Cargo.toml` 的 `[workspace.package] version`（唯一真源）。
+      # 约定（2026-10-31 定）：**首个 tag = v0.1.0，之后只递增小版本，
+      # 补丁号恒为 0**（由 `scripts/check-release-plan.sh` 的断言 15 机械守住）。
+      #
+      # 为什么要有这道闸：**tag 是对外的名字，版本是仓里的事实**，两者可能
+      # 悄悄错开（改了版本忘了改 tag / tag 手滑写错）。
+      # 错开的失败形态是**静默**的 —— 产物照发，名字是 v0.1.0，内容却不是
+      # 0.1.0，而流水线一路全绿。所以校验必须发生在**流水线里**，
+      # 而不是靠人记得改。
+      #
+      # 位置：build 作业 checkout 之后的第一件事 ——
+      #   · 要在 checkout 之后：要读仓里的 Cargo.toml；
+      #   · 要在任何构建 / 签名 / 上传之前：不然已经签完名了才说不一致；
+      #   · build 是整条流水线里最早启动的作业，而 collect 的 if 约束了
+      #     `needs.build.result == 'success'` → 这里红了，后面**什么都不发**。
+      # -----------------------------------------------------------------------
+      - name: 校验 tag 与仓库声明的版本一致
+        run: |
+          set -euo pipefail
+          # 读版本的方式与 `scripts/check-sbom.sh` **逐字相同** ——
+          # 两处各写一份解析，早晚会长歪。
+          declared="$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml \
+            | grep -m1 '^version' | cut -d'"' -f2 || true)"
+          tag="${GITHUB_REF_NAME}"
+          echo "tag=[$tag]  仓库声明的版本=[v$declared]"
+          if [ -z "$declared" ]; then
+            echo "::error::读不到 Cargo.toml 的 [workspace.package] version —— 版本真源坏了"
+            exit 1
+          fi
+          if [ "$tag" != "v$declared" ]; then
+            echo "::error::tag [$tag] 与仓库声明的版本 [v$declared] 不一致 —— 先改 Cargo.toml 的 [workspace.package] version 再打 tag"
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}

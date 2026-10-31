@@ -156,8 +156,8 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 
 > 这几条不变量由 `scripts/check-release-plan.sh` 机械守着 ——
 > 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
-> 门禁共 104 项断言，并且每一项都做过**变异验证**：
-> 把上面每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
+> 门禁共 **165** 项断言，其中 **17 组关键保护**都做过**变异验证**：
+> 把每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
 
 ### 发布产物的环境需求
 
@@ -173,6 +173,23 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 > （`runner_capabilities`），不是「这个产物自己需要什么」——
 > iOS 产物的发布路径上确实有 CLI 的构建 job（共享同一个 Release 的先后顺序），
 > 但 ubuntu runner 上本来就有 rust 和 tar，所以那不是环境耦合。
+
+### 版本与 tag 的约定
+
+**版本真源** = 仓根 `Cargo.toml` 的 `[workspace.package] version`（**唯一真源**）。
+
+**约定**：首个 tag = `v0.1.0`，之后**只递增小版本**（`v0.2.0` → `v0.3.0` → …），
+**补丁号恒为 0**。
+
+「tag 是对外的名字，版本是仓里的事实」—— 两者可能悄悄错开
+（改了版本忘了改 tag / tag 手滑写错），而错开的失败形态是**静默**的：
+产物照发，名字是 `v0.1.0`，内容却不是 `0.1.0`，流水线一路全绿。
+
+所以 `release.yml` 的 `build` 作业在 **checkout 之后的第一件事**就校验 tag 与版本，
+不一致就 `exit 1` → `build` 作业红 → `collect` 不成立 → **一个产物都不会发**。
+
+完整形态（谁在盯着、怎么改版本号、哪些 `0.1.0` **不属于**发布版本）
+见 [`release/README.md`](release/README.md#版本与-tag-的约定)。
 
 ## 许可
 

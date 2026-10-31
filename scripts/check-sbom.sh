@@ -29,6 +29,7 @@ PY="$(ro_need_python)"
 
 SBOM="$RO_REPO_ROOT/sbom/cyclonedx.json"
 LOCK="$RO_REPO_ROOT/Cargo.lock"
+CARGO="$RO_REPO_ROOT/Cargo.toml"
 
 if [ ! -f "$SBOM" ]; then
   ro_fail "SBOM 文件不存在: sbom/cyclonedx.json"
@@ -37,13 +38,24 @@ fi
 
 echo "[INFO] SBOM: $(ro_rel "$SBOM")"
 
+# ---- 发布版本：唯一真源是 Cargo.toml 的 [workspace.package] version ----------
+# 写死一个版本号 = 下一个漂移点：版本一改，SBOM 里的 subject 版本就悄悄过期，
+# 而门禁**照样全绿** —— 因为它拿写死的旧值去比对那份同样写着旧值的文件。
+# 所以这里从真源推导；读法与 release.yml 里那道版本闸**逐字相同**。
+RO_VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/p' "$CARGO" \
+  | grep -m1 '^version' | cut -d'"' -f2 || true)"
+if [ -z "$RO_VERSION" ]; then
+  ro_fail "读不到 Cargo.toml 的 [workspace.package] version —— 发布版本的唯一真源坏了"
+  exit 1
+fi
+
 # ---- A. 不漂移 -------------------------------------------------------------
 if ! "$PY" "$RO_REPO_ROOT/tools/gen_sbom.py" \
       --lock "$LOCK" \
       --workspace-root "$RO_REPO_ROOT" \
       --out "$SBOM" \
       --subject-name ro-cli \
-      --subject-version 0.1.0 \
+      --subject-version "$RO_VERSION" \
       --subject-license Apache-2.0 \
       --check; then
   ro_fail "SBOM 已漂移：重新生成并提交 sbom/cyclonedx.json"
