@@ -9,19 +9,21 @@
 # 后来两次真跑又各挖出一处（诊断链、首因）。
 #
 # ⚠️ **两套编号不要混**：
-#   · **缺陷编号 ①–⑥**（见 `build-xcframework.sh` 文件头）= 打包链路本身的坑；
-#   · **变异编号 ①–⑪**（本文件的 `MUTATIONS`）= 自检把被测文件改坏的形态。
+#   · **缺陷编号 ①–⑦**（见 `build-xcframework.sh` 文件头）= 打包链路本身的坑；
+#   · **变异编号 ①–⑰**（本文件的 `MUTATIONS`）= 自检把被测文件改坏的形态。
 #   两个 ⑤ 指的是**不同的事**（缺陷⑤ = 静态库不许开 library evolution；
 #   变异⑤ = 把门禁的递归哨兵摘掉）。
 #
 # ## 变异表覆盖的东西
 # --------------------
-#   · 打包链路的形态（缺陷 ①–⑥）：跑错目录 / 静态库不可归档 / Mach-O 下划线 /
+#   · 打包链路的形态（缺陷 ①–⑦）：跑错目录 / 静态库不可归档 / Mach-O 下划线 /
 #     契约键序 / **静态库不许开 library evolution** /
-#     **product 必须显式声明 `type:`**；
+#     **product 必须显式声明 `type:`** / **静态库得自己组装且自包含**；
 #   · 失败**看得见**（诊断链）：失败时先输出 `error:` 行、构建日志作为 artifact 上传；
 #   · **三方对账**（契约 ↔ Package.swift ↔ 构建脚本）：product 的 `type:` /
 #     slice 的 `sdk` / 产物定位不许只搜 `Build/Products`；
+#   · **自包含与不漂移**：模块集合 = Package.swift 的依赖闭包（两边独立算、对账）、
+#     每个 slice 写自己的目录、对象只从 `Products/` 取、归档成员逐模块核对；
 #   · 门禁**自己**：递归哨兵。
 #
 # 这些坑的失败形态都是「报错离原因很远」，所以必须被**机械**钉住。
@@ -55,12 +57,21 @@ NEEDED = (
     os.path.join("core", "swift", "Package.swift"),
     os.path.join("core", "swift", "include", "ro_core.h"),
     os.path.join("scripts", "build-xcframework.sh"),
+    os.path.join("scripts", "assemble-static-lib.sh"),
     os.path.join("scripts", "check-xcframework.sh"),
     os.path.join("scripts", "lib", "common.sh"),
+    os.path.join("tools", "swift_module_closure.py"),
     os.path.join(".github", "workflows", "release.yml"),
 )
 BUILD_REL = os.path.join("scripts", "build-xcframework.sh")
+# ⚠️ 静态库的**组装逻辑**在单独一个脚本里（它必须能真跑）——
+#    5f 段的断言落在它身上，所以它**也要进临时树**。
+#    （漏了它 → 门禁在临时树里报「找不到组装脚本」→ 基线红 →
+#      而「基线红」会让整套变异验证失去意义。）
+ASSEMBLE_REL = os.path.join("scripts", "assemble-static-lib.sh")
 GATE_REL = os.path.join("scripts", "check-xcframework.sh")
+# 模块闭包的推导实现（构建脚本与门禁**共用**它，门禁再独立算一遍做对账）。
+CLOSURE_REL = os.path.join("tools", "swift_module_closure.py")
 # Package.swift 与打包契约也是被测对象：契约 ↔ Package.swift ↔ 构建脚本的
 # **三方对账**落在它们身上（product 的 type、slice 的 sdk）。
 PKG_REL = os.path.join("core", "swift", "Package.swift")
@@ -224,12 +235,60 @@ MUTATIONS = (
         "sdk 与 platform 不一致",
     ),
     (
-        "⑪ 产物定位退回只搜 Build/Products"
-        "（「产物落在别处」与「产物根本没生成」被报成同一句）",
+        "⑪ 对象文件的来源不再限制在 Products/ 下"
+        "（Intermediates 里是未合并的原始对象 → 重复符号 → 客户链接期炸）",
+        ASSEMBLE_REL,
+        '    | grep -F "$PRODUCTS_DIR/" | sort -u >> "$raw" || true',
+        '    | sort -u >> "$raw" || true',
+        "重复符号",
+    ),
+    (
+        "⑫ 静态库不再逐模块核对归档成员"
+        "（少一个模块的对象 = 客户那边链接期缺符号）",
+        ASSEMBLE_REL,
+        '  members="$(ar -t "$LIB_BASE-$a.a" 2>/dev/null || true)"',
+        '  members=""',
+        "归档成员",
+    ),
+    (
+        "⑬ 静态库不用 libtool -static 组装"
+        "（xcodebuild 不产出 .a，这一步得自己做）",
+        ASSEMBLE_REL,
+        '  if ! libtool -static -o "$LIB_BASE-$a.a" $objs; then',
+        '  if ! libtool -dynamic -o "$LIB_BASE-$a.a" $objs; then',
+        "libtool -static",
+    ),
+    (
+        "⑭ 两个 slice 的静态库写回同一个目录"
+        "（后一个 slice 的「先删旧产物」会把前一个的库删掉）",
         BUILD_REL,
-        'SEARCH_ROOT="$dd"',
-        'SEARCH_ROOT="$PRODUCTS_DIR"',
-        "derived data 全树",
+        '  SLICE_OUT="$BUILD_DIR/lib-$sid"',
+        '  SLICE_OUT="$BUILD_DIR"',
+        "没有 slice 变量",
+    ),
+    (
+        "⑮ 模块闭包推导不走依赖边（静态库少装依赖模块 → 客户端链接期缺符号，"
+        "现场在客户的链接器里）",
+        CLOSURE_REL,
+        "        for dep in deps.get(name, []):",
+        "        for dep in []:",
+        "MISMATCH",
+    ),
+    (
+        "⑯ 构建脚本改用写死的模块清单，不再推导依赖闭包",
+        BUILD_REL,
+        'EXPECTED_MODULES="$(python3 "$ROOT/tools/swift_module_closure.py" \\\n'
+        '    "$PKG_PATH/Package.swift" "$PRODUCT")" || {',
+        'EXPECTED_MODULES="RoCore RoCoreC" || {',
+        "没有调用 tools/swift_module_closure.py",
+    ),
+    (
+        "⑰ 失败诊断不再真的去搜 derived data 里的 target 目录"
+        "（只剩下注释里提到它 → 静态守卫对着自己的说明报绿）",
+        BUILD_REL,
+        '    find "$SEARCH_ROOT/Build/Intermediates.noindex" -maxdepth 1 -type d 2>/dev/null | head -n 40 >&2 || true\n',
+        "",
+        "没有列出 derived data 里的 target 目录",
     ),
 )
 

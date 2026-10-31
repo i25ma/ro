@@ -102,30 +102,74 @@
 # ⚠️ 2026-10-31 第四次真跑（iOS）又挖出**第六处** ——
 #    这一次构建**成功**了，却**没有产物**：
 #
-#   ⑥ **product 必须显式声明 `type:`**。
+#   ⑥ **product 必须显式声明 `type:`**（**必要**，但**不充分**）。
 #      `Package.swift` 里原本写的是
 #          .library(name: "RoCoreC", targets: ["RoCoreC"])      ← 没写 type
-#      SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而
-#      **xcodebuild 对 `automatic` 的 product 不产出「静态库」** ——
-#      它只编出模块与目标文件：
-#
-#          Build/Products/Release-iphoneos/RoCoreC.swiftmodule   ← 只有这个
-#          Build/Products/Release-iphoneos/libRoCoreC.a          ← 没有
-#
-#      构建**成功**（`** BUILD SUCCEEDED **`）却没有产物可打包 →
-#      打包脚本只能报「既没有 framework 也没有静态库」。
-#      对称的事实：**要产出 framework 也必须显式写 `type: .dynamic`**
-#      （否则同样只出模块）—— 这条是 SwiftPM → XCFramework 配方的硬前提。
+#      而契约写的是 `library_type: static` ——
+#      两份真源可以漂移，这本身就是缺陷。
+#      SwiftPM 的 `.library` 不写 `type` 就是 `automatic`；
+#      对称的事实：**要产出 framework 也必须显式写 `type: .dynamic`**。
 #
 #      处置：`Package.swift` 改成 `type: .static`，
 #      **与契约的 `library_type: static` 对齐** ——
-#      之前是「契约写了 static、Package.swift 什么都没写」= 两份真源可能漂移。
 #      **契约 ↔ Package.swift ↔ 构建脚本的三方对账**由
 #      `scripts/check-xcframework.sh` 的 **5e 段**机械守着。
+#
+#      ⚠️ **第五次真跑证伪了「显式 type 就够了」这个结论** ——
+#         第四次真跑的症状是「构建成功却没有 `.a`」，
+#         当时把原因判成「`type` 没写」，改完**症状一模一样**：
+#
+#             Build/Products/Release-iphoneos/RoCoreC.swiftmodule   ← 只有这个
+#             Build/Products/Release-iphoneos/libRoCoreC.a          ← 还是没有
+#
+#         （第五次真跑的 checkout **带着**显式 `type: .static`，
+#           而 xcodebuild 的 `Ld` 行证明它把每个模块都合并成了 `.o`，
+#           仍然**没有**产出 `.a`。）
+#
+#         → **结论要写成它真正的样子**：
+#           「显式 `type:` 是**必要条件**（两份真源不许漂移），
+#             但它**不是充分条件** ——
+#             「xcodebuild 会替我把 product 打成库」**不是可以假设的事**」。
+#         → 而这一步本来就是 `libtool -static` 一条命令（见 ⑦）。
+#
+#         ⚠️ 这条订正**不推翻** ⑤（不开 library evolution）：
+#            那条有独立的证据（`.swiftinterface` 里的遮蔽错误），不受影响。
 #
 #      **顺带把产物定位改成三层**（日志 → 标准路径 → 全树搜索）：
 #      只搜一个固定目录，等于把「产物落在别处」与「产物根本没生成」
 #      这两件**完全不同**的事报成同一句话 —— 而这两件事的处置完全不同。
+#
+# ⚠️ 2026-10-31 第五次真跑（iOS）又挖出**第七处** ——
+#    这一次构建**成功**了，而且日志里明确写着
+#
+#        Ld .../Build/Products/Release-iphoneos/RoCore.o normal
+#        Ld .../Build/Products/Release-iphoneos/RoAdapter.o normal
+#
+#    —— xcodebuild 的 `Ld` 步骤把每个模块**合并成了目标文件**，
+#    可**从头到尾没有产出 `.a`**：`Products/<cfg>-<sdk>/` 里只有 `.o` 与
+#    `.swiftmodule`。
+#
+#   ⑦ **「xcodebuild 会替我把 product 打成库」不是可以假设的事** ——
+#      而这一步本来就是 `libtool -static` 一条命令。
+#      → 脚本改成**自己组装**：把依赖闭包里每个模块的合并目标文件
+#      用 `libtool -static` 打成一个静态库；多架构再 `lipo -create` 合并。
+#
+#      ⚠️ 而且这个静态库**必须自包含**：
+#      C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCore` / `RoCoreHost` 的实现；
+#      只把 product 自己的对象打进去 → 客户那边**链接期缺符号**
+#      （本地怎么编都过，进了客户的工程才炸 —— 最难查的一类问题）。
+#      → 期望的模块集合**从 `Package.swift` 的依赖闭包推导**（不写死清单），
+#      组装完再用 `ar -t` **逐模块核对归档成员**。
+#
+#      ⚠️ 对象文件**只从 `Products/` 取**，不去 `Intermediates.noindex/` 兜底 ——
+#      后者躺着的是**未经合并的原始目标文件**（`ld -r` 的输入），
+#      混进来就是**重复符号** → 客户那边链接期报「duplicate symbol」。
+#
+#      ⚠️ **每个 slice 的静态库必须写到自己的目录** ——
+#      两个 slice 都写同一个 `libRoCoreC.a` 时，后一个 slice 的
+#      「先删旧产物」会把**前一个 slice 的库删掉**，
+#      最后 `-create-xcframework` 拿到的是**同一个路径两次**。
+#      → 输出目录带上 `$sid`。
 #
 # 退出码：0 = 成功（或非 macOS 的 SKIP）；1 = 失败。
 # =============================================================================
@@ -254,6 +298,33 @@ mkdir -p "$BUILD_DIR"
 
 echo "[INFO] 开始构建 XCFramework（product=${PRODUCT}，类型=${LIB_TYPE}）"
 
+# ---- 期望打进静态库的模块：product 的**依赖闭包** --------------------------
+#
+# ⚠️ 从 `Package.swift` **推导**，不写死一份清单 ——
+#    写死的那份必然漂移，而漂移的表现是「客户那边链接期缺符号」。
+#
+# ⚠️ 推导逻辑放在 **`tools/swift_module_closure.py`**（不是脚本内联）——
+#    因为它必须**能被门禁独立跑一遍做交叉对账**：
+#    门禁自己算一遍闭包、构建脚本算一遍闭包，两边不一致就报红。
+#    内联在脚本里的推导，门禁只能「看见它在那儿」，判不了它算得对不对。
+#
+# 为什么闭包里的模块**全都**要打进去：
+#   C ABI 的函数定义在 `${PRODUCT}` 里，但它调用 `RoCore` / `RoCoreHost` 的实现；
+#   只把 product 自己的对象打进去 → 客户那边**链接期缺符号**，
+#   而那是最难查的一类问题（本地怎么编都过，进了客户的工程才炸）。
+#   → 静态库必须**自包含**。
+EXPECTED_MODULES="$(python3 "$ROOT/tools/swift_module_closure.py" \
+    "$PKG_PATH/Package.swift" "$PRODUCT")" || {
+  ro_fail "从 Package.swift 推导 ${PRODUCT} 的依赖闭包失败（详见上面的 [FAIL]）"
+  exit 1
+}
+MODULE_COUNT="$(printf '%s\n' "$EXPECTED_MODULES" | grep -c . || true)"
+if [ "$MODULE_COUNT" -eq 0 ]; then
+  ro_fail "从 Package.swift 推导不出 ${PRODUCT} 的依赖闭包 —— 静态库要装哪些模块都不知道"
+  exit 1
+fi
+ro_note "静态库要装 ${MODULE_COUNT} 个模块（${PRODUCT} 的依赖闭包，从 Package.swift 推导）：$(printf '%s' "$EXPECTED_MODULES" | tr '\n' ' ')"
+
 SLICE_ARGS=()
 while IFS=$'\t' read -r sid dest platform label sdk; do
   [ -z "${sid:-}" ] && continue
@@ -321,43 +392,52 @@ while IFS=$'\t' read -r sid dest platform label sdk; do
     SEARCH_ROOT="$dd"
   fi
 
-  # ---- 产物定位：日志驱动 + 标准路径 + **全树搜索** --------------------------
+  # ---- 产物组装：把各模块的**合并目标文件**打成一个自包含静态库 ----------
   #
-  # ⚠️ 2026-10-31 第四次真跑：构建**成功**了，可 `Products/Release-iphoneos/`
-  #    里**只有一个 `RoCoreC.swiftmodule`，没有 `libRoCoreC.a`**。
-  #    → 只搜一个固定目录，等于把「产物落在别处」与「产物根本没生成」
-  #    这两件**完全不同**的事报成同一句话。
-  #    → 三个层次依次找：① **构建日志**（xcodebuild 把自己写的输出路径
-  #      记在日志里：`Touch .../libRoCoreC.a` / `Libtool ... libRoCoreC.a`）——
-  #      那是**最权威**的来源；② 标准路径 `Products/<config>-<sdk>/`；
-  #      ③ **整个 derived data 树**。
-  FRAMEWORK=""
-  STATIC_LIB=""
-  LOG_STATIC="$(grep -oE "[^ ]*lib${PRODUCT}\.a" "$BUILD_DIR/$sid.log" 2>/dev/null | head -n 1 || true)"
-  if [ -n "$LOG_STATIC" ] && [ -f "$LOG_STATIC" ]; then
-    STATIC_LIB="$LOG_STATIC"
-    ro_note "静态库位置来自构建日志：$STATIC_LIB"
-  fi
-  if [ -z "$STATIC_LIB" ]; then
-    for cand in "$PRODUCTS_DIR/$CONFIGURATION-$sdk/lib$PRODUCT.a" \
-                "$PRODUCTS_DIR/$CONFIGURATION-$sdk/$PRODUCT.a"; do
-      if [ -f "$cand" ]; then
-        STATIC_LIB="$cand"
-        break
-      fi
-    done
-  fi
-  if [ -z "$STATIC_LIB" ]; then
-    STATIC_LIB="$(find "$SEARCH_ROOT" -type f \
-      \( -name "lib$PRODUCT.a" -o -name "$PRODUCT.a" \) 2>/dev/null | head -n 1 || true)"
-    if [ -n "$STATIC_LIB" ]; then
-      ro_note "静态库位置来自 derived data 全树搜索：$STATIC_LIB"
-    fi
-  fi
-  if [ -z "$STATIC_LIB" ]; then
-    FRAMEWORK="$(find "$SEARCH_ROOT" -type d -name "$PRODUCT.framework" 2>/dev/null | head -n 1 || true)"
-  fi
+  # ⚠️ 2026-10-31 第五次真跑：构建**成功**了，xcodebuild 的 `Ld` 步骤把每个
+  #    模块合并成了目标文件（日志里明确写着
+  #    `Ld .../Build/Products/Release-iphoneos/RoCore.o normal`），
+  #    可**从头到尾没有产出 `.a`**。
+  #    → 「xcodebuild 会不会替我把 product 打成库」**不是可以假设的事**；
+  #      而这一步本来就是 `libtool -static` 一条命令。
+  #
+  # ⚠️ 而且这个静态库**必须自包含**：C ABI 的函数定义在 `${PRODUCT}` 里，
+  #    但它调用依赖模块的实现；只把 product 自己的对象打进去 →
+  #    客户那边**链接期缺符号**（本地怎么编都过，进了客户的工程才炸）。
+  #
+  # 细节（收集对象 / 按架构分组 / 组装 / 逐模块核对归档成员）都在
+  # `scripts/assemble-static-lib.sh` 里 —— **单独成脚本是因为它必须能真跑**：
+  # 见 `tools/selftest_assemble_static_lib.py`（用假的产物树 + 假的
+  # lipo/libtool/ar 把收集、分组、组装、核对这几段真跑一遍）。
+  # ⚠️ **每个 slice 的输出目录必须不同**（见文件头 ⑦）——
+  #    两个 slice 都写同一个 `libRoCoreC.a` 时，后一个 slice 的
+  #    「先删旧产物」会把**前一个 slice 的库删掉**，
+  #    最后 `-create-xcframework` 拿到的是**同一个路径两次**。
+  SLICE_OUT="$BUILD_DIR/lib-$sid"
+  STATIC_LIB="$("$SCRIPT_DIR/assemble-static-lib.sh" \
+      --products "$PRODUCTS_DIR" \
+      --log "$BUILD_DIR/$sid.log" \
+      --out "$SLICE_OUT" \
+      --name "$PRODUCT" \
+      --modules "$EXPECTED_MODULES")" || {
+    ro_fail "静态库组装失败（详见上面的 [FAIL]）"
+    exit 1
+  }
 
+  # Swift 模块跟着静态库放在一起 —— `xcodebuild -create-xcframework`
+  # 会在**同一个目录**里找 `.swiftmodule`。
+  #
+  # ⚠️ 要放**闭包里每一个模块**的 .swiftmodule，不只是 product 的 ——
+  #    静态库里装着它们的实现，客户端 `import` 任何一个都要对应的 .swiftmodule。
+  #    只放 product 的那个 → 客户端 import 依赖模块时找不到模块。
+  for m in $EXPECTED_MODULES; do
+    swmod="$(find "$PRODUCTS_DIR" -maxdepth 3 -name "$m.swiftmodule" 2>/dev/null | head -n 1 || true)"
+    if [ -n "$swmod" ]; then
+      cp -R "$swmod" "$SLICE_OUT/" 2>/dev/null || true
+    fi
+  done
+
+  FRAMEWORK=""
   if [ -n "$FRAMEWORK" ]; then
     SLICE_ARGS+=(-framework "$FRAMEWORK" -headers "$FRAMEWORK/Headers")
   elif [ -n "$STATIC_LIB" ]; then

@@ -402,15 +402,227 @@ if [ "$HARDCODED_SDK" -ne 0 ]; then
 fi
 ro_pass "构建脚本的 SDK 来自契约（没有写死）"
 
-if ! grep -q 'SEARCH_ROOT="$dd"' "$BUILD_SCRIPT" || ! grep -q 'find "$SEARCH_ROOT"' "$BUILD_SCRIPT"; then
-  fail "构建脚本的产物定位没有覆盖 derived data 全树（SEARCH_ROOT）—— 只搜 Build/Products 的话，「产物落在别处」和「产物根本没生成」会被报成同一句话，而这两件事的处置完全不同（2026-10-31 第四次真跑）"
+# ⚠️ **下面这组断言只看代码行** ——
+#    「为什么这么做」的说明就写在构建脚本的注释里，而说明里**必然**会出现
+#    `ar -t` / `libtool -static` / `Intermediates.noindex` 这些标记 →
+#    不剥注释的话，这组断言会**对着自己的说明报绿**（标记还在，只是搬进了注释）。
+#    → 和「静态守卫的标记会匹配到注释里的散文」是同一条教训。
+BUILD_CODE_LINES="$(grep -vE '^[[:space:]]*#' "$BUILD_SCRIPT" || true)"
+
+# ⚠️ 「失败诊断要列出 derived data 里的 target 目录」这条**也只看代码行** ——
+#    构建脚本的**注释里也在讲** Intermediates.noindex（文件头 ⑦ 段就写着
+#    「不去 Intermediates.noindex 兜底」）→ 不剥注释的话，
+#    把诊断那行**代码**删掉，这条断言照样绿。
+#
+# ⚠️ 而且判的是「**真的去搜**那个目录」，不是「提到那个目录」——
+#    失败消息里的那句话（`ro_fail "……（Intermediates.noindex）……"`）
+#    本身也含这个标识符 → 只数「提到」的话，删掉搜索那行照样绿。
+INTERMEDIATES_HITS="$(printf '%s\n' "$BUILD_CODE_LINES" | grep -cE 'find .*Intermediates\.noindex' || true)"
+if [ "$INTERMEDIATES_HITS" -eq 0 ]; then
+  fail "构建脚本的失败诊断没有列出 derived data 里的 target 目录（Intermediates.noindex）—— 只看 Build/Products 的话，「产物落在别处」和「产物根本没生成」会被报成同一句话，而这两件事的处置完全不同（2026-10-31 第四次真跑）"
   exit 1
 fi
-if ! grep -q 'LOG_STATIC=' "$BUILD_SCRIPT"; then
-  fail "构建脚本没有从构建日志里取产物路径（LOG_STATIC）—— xcodebuild 把自己写的输出路径记在日志里（Touch / Libtool），那是最权威的来源"
+ro_pass "构建脚本的失败诊断覆盖 derived data 的 target 目录"
+
+# ---- 5f. 静态库必须**自己组装**且**自包含** --------------------------------
+#
+# 2026-10-31 第五次真跑：构建**成功**了，日志里明确写着
+# `Ld .../Build/Products/Release-iphoneos/RoCore.o normal` ——
+# xcodebuild 把每个模块合并成了目标文件，**可从头到尾没有产出 .a**。
+# → 「xcodebuild 会替我把 product 打成库」**不是可以假设的事**，
+#   而这一步本来就是 libtool -static 一条命令。
+#
+# 而且这个静态库**必须自包含**：C ABI 的函数定义在 RoCoreC 里，
+# 但它调用 RoCore / RoCoreHost 的实现；只把 product 自己的对象打进去
+# → 客户那边**链接期缺符号**（本地怎么编都过，进了客户的工程才炸）。
+ASSEMBLE_SCRIPT="$ROOT/scripts/assemble-static-lib.sh"
+if [ ! -f "$ASSEMBLE_SCRIPT" ]; then
+  fail "找不到静态库组装脚本：scripts/assemble-static-lib.sh"
   exit 1
 fi
-ro_pass "构建脚本的产物定位覆盖日志 / 标准路径 / derived data 全树三层"
+# ⚠️ 下面这组断言的「只看代码行」规则见上面 BUILD_CODE_LINES 的说明 ——
+#    （同一个变量在这里复用，不再重复定义。）
+ASSEMBLE_CODE_LINES="$(grep -vE '^[[:space:]]*#' "$ASSEMBLE_SCRIPT" || true)"
+
+EXPECTED_MODULES_HITS="$(printf '%s\n' "$BUILD_CODE_LINES" | grep -c 'EXPECTED_MODULES=' || true)"
+if [ "$EXPECTED_MODULES_HITS" -eq 0 ]; then
+  fail "构建脚本没有推导「静态库要装哪些模块」—— 静态库必须**自包含**（C ABI 的函数在 RoCoreC 里，但它调用 RoCore / RoCoreHost 的实现）；只把 product 自己的对象打进去 → 客户那边链接期缺符号"
+  exit 1
+fi
+ASSEMBLE_CALL_HITS="$(printf '%s\n' "$BUILD_CODE_LINES" | grep -c 'assemble-static-lib.sh' || true)"
+if [ "$ASSEMBLE_CALL_HITS" -eq 0 ]; then
+  fail "构建脚本没有调用 scripts/assemble-static-lib.sh —— 静态库的组装必须走那一条路（xcodebuild **不产出** .a，这一步得自己做）"
+  exit 1
+fi
+LIBTOOL_HITS="$(printf '%s\n' "$ASSEMBLE_CODE_LINES" | grep -c 'libtool -static' || true)"
+if [ "$LIBTOOL_HITS" -eq 0 ]; then
+  fail "组装脚本没有用 libtool -static 组装静态库 —— xcodebuild **不产出** .a（第五次真跑：构建成功却只有 .o 与 .swiftmodule），这一步得自己做"
+  exit 1
+fi
+AR_T_HITS="$(printf '%s\n' "$ASSEMBLE_CODE_LINES" | grep -c 'ar -t' || true)"
+if [ "$AR_T_HITS" -eq 0 ]; then
+  fail "组装脚本没有核对归档成员（ar -t）—— 少一个模块的对象就是客户那边链接期缺符号"
+  exit 1
+fi
+# ⚠️ 对象文件**只从 Products 取**，不去 Intermediates.noindex 兜底 ——
+#    后者是**未经合并的原始目标文件**，混进来就是重复符号。
+PRODUCTS_ONLY_HITS="$(printf '%s\n' "$ASSEMBLE_CODE_LINES" | grep -c 'grep -F "$PRODUCTS_DIR/"' || true)"
+if [ "$PRODUCTS_ONLY_HITS" -eq 0 ]; then
+  fail "组装脚本没有把对象文件的来源限制在 Products/ 下 —— Intermediates.noindex 里躺着的是**未经合并的原始目标文件**（ld -r 的输入），混进来就是重复符号 → 客户那边链接期报 duplicate symbol"
+  exit 1
+fi
+ro_pass "静态库自己组装（libtool -static）且自包含（逐模块核对归档成员）"
+
+# ⚠️ **每个 slice 的静态库必须写到自己的目录** ——
+#    两个 slice 都写同一个 `lib*.a` 时，后一个 slice 的「先删旧产物」
+#    会把**前一个 slice 的库删掉** → `-create-xcframework` 拿到同一个路径两次。
+#
+# ⚠️ **静态库要装哪些模块，必须等于 Package.swift 的依赖闭包** ——
+#    少一个模块 → 客户端**链接期缺符号**（现场在客户的链接器里，不在本仓）。
+#
+#    两条都在下面那段 Python 里判：它能**解析变量**（`--out "$SLICE_OUT"`
+#    要顺着 `SLICE_OUT=` 的定义看），而纯 grep 判不了「间接引用」。
+CLOSURE_TOOL="$ROOT/tools/swift_module_closure.py"
+if [ ! -f "$CLOSURE_TOOL" ]; then
+  fail "找不到模块闭包推导工具：tools/swift_module_closure.py"
+  exit 1
+fi
+CLOSURE_CALL_HITS="$(printf '%s\n' "$BUILD_CODE_LINES" | grep -c 'swift_module_closure.py' || true)"
+if [ "$CLOSURE_CALL_HITS" -eq 0 ]; then
+  fail "构建脚本没有调用 tools/swift_module_closure.py 推导依赖闭包 —— 写死一份模块清单必然漂移，而漂移的现场在客户端的链接器里（不在本仓）"
+  exit 1
+fi
+CLOSURE_OUT="$("$PY" - "$PKG_MANIFEST" "$PRODUCT" "$CLOSURE_TOOL" "$BUILD_SCRIPT" <<'PY'
+import re, subprocess, sys
+
+manifest, product, tool, build_script = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+
+DECL = re.compile(r'(?:^|[^A-Za-z0-9_])(?:executable|test)?[Tt]arget\s*\(\s*name:\s*"([^"]+)"')
+
+
+def targets_array(text):
+    """按**括号配对**取出 Package(...) 里的 targets 数组（不靠正则猜边界）。"""
+    idx = text.rfind("targets: [")
+    if idx < 0:
+        return ""
+    i = text.index("[", idx)
+    depth = 0
+    for j in range(i, len(text)):
+        if text[j] == "[":
+            depth += 1
+        elif text[j] == "]":
+            depth -= 1
+            if depth == 0:
+                return text[i + 1:j]
+    return ""
+
+
+def closure_from(text, product):
+    """门禁**自己**算一遍闭包（写法与 tools/swift_module_closure.py 刻意不同）。"""
+    body = targets_array(text)
+    matches = list(DECL.finditer(body))
+    graph = {}
+    for i, m in enumerate(matches):
+        name = m.group(1)
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+        chunk = body[m.end():end]
+        dm = re.search(r'dependencies\s*:\s*\[([^\]]*)\]', chunk)
+        graph[name] = re.findall(r'"([^"]+)"', dm.group(1)) if dm else []
+    seen, stack = set(), [product]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        stack.extend(graph.get(name, []))
+    return sorted(seen)
+
+
+def resolve(value, code):
+    """把 --out 的取值**顺着变量定义**解析一层（间接引用也要看得穿）。"""
+    seen = set()
+    cur = value
+    for _ in range(8):
+        vm = re.fullmatch(r"\s*\$\{?(\w+)\}?\s*", cur)
+        if not vm or vm.group(1) in seen:
+            break
+        seen.add(vm.group(1))
+        dm = re.search(r"^\s*%s=\"([^\"]*)\"" % re.escape(vm.group(1)), code, re.M)
+        if not dm:
+            break
+        cur = dm.group(1)
+    return cur
+
+
+with open(manifest, "r", encoding="utf-8") as fh:
+    text = fh.read()
+
+# ---- ① 每个 slice 的静态库输出目录必须不同 --------------------------------
+with open(build_script, "r", encoding="utf-8") as fh:
+    build = fh.read()
+code = "\n".join(l for l in build.split("\n") if not l.strip().startswith("#"))
+out_m = re.search(r'--out\s+"([^"]+)"', code)
+if not out_m:
+    print("SLICE_OUT 构建脚本里没有 --out 参数")
+else:
+    resolved = resolve(out_m.group(1), code)
+    if not re.search(r"\$sid\b", resolved):
+        print("SLICE_OUT --out 最终取到 %s，里面没有 slice 变量" % resolved)
+    else:
+        print("OK_OUT " + resolved)
+
+# ---- ② 模块闭包必须与 Package.swift 一致 ----------------------------------
+mine = closure_from(text, product)
+proc = subprocess.run(
+    [sys.executable, tool, manifest, product],
+    capture_output=True, text=True, encoding="utf-8", errors="replace",
+)
+if proc.returncode != 0:
+    print("HELPER_FAIL " + (proc.stderr or "").strip().replace("\n", " "))
+    sys.exit(0)
+theirs = sorted(proc.stdout.split())
+if theirs != mine:
+    print("MISMATCH helper=" + ",".join(theirs) + " gate=" + ",".join(mine))
+    sys.exit(0)
+print("OK " + " ".join(mine))
+PY
+)"
+if printf '%s' "$CLOSURE_OUT" | grep -qE '^(MISMATCH|HELPER_FAIL|SLICE_OUT)'; then
+  fail "静态库的模块集合 / 输出目录对不上：$(printf '%s' "$CLOSURE_OUT" | grep -E '^(MISMATCH|HELPER_FAIL|SLICE_OUT)' | head -n1) —— 静态库要装哪些模块必须等于 Package.swift 的依赖闭包（少一个就是客户端链接期缺符号，现场在客户的链接器里），而且每个 slice 必须写到自己的目录（写同一个 lib*.a 时后一个会把前一个删掉）"
+  exit 1
+fi
+ro_pass "静态库的模块集合 = Package.swift 的依赖闭包（$(printf '%s\n' "$CLOSURE_OUT" | grep '^OK ' | sed 's/^OK //' | tr '\n' ' ')）"
+ro_pass "每个 slice 的静态库写到自己的目录（$(printf '%s\n' "$CLOSURE_OUT" | grep '^OK_OUT ' | sed 's/^OK_OUT //')）"
+
+# ---- 5g. 双引号里不许包反引号 ----------------------------------------------
+#
+# 反引号在 **bash 的双引号字符串里是命令替换** —— 里面的内容会被**真的执行掉**。
+# 写「产物里没有 `.a`」这种话时，反引号里的 .a 会被当成命令去执行 →
+# 门禁自己报出一句莫名其妙的「.a: command not found」。
+# ⚠️ 这不是假设：本轮真踩过（而且是**门禁自己的消息**里踩的）。
+BACKTICK_HITS="$("$PY" - "$SCRIPT_DIR/check-xcframework.sh" "$BUILD_SCRIPT" "$ASSEMBLE_SCRIPT" <<'PY'
+import re, sys
+bad = []
+# ⚠️ 用 \x60 而不是字面的反引号 —— 否则这条检查会**匹配到它自己的源码**。
+pat = re.compile(r'"[^"\n]*\x60[^"\n]*"')
+for path in sys.argv[1:]:
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        continue
+    for i, line in enumerate(text.split("\n"), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        if pat.search(line):
+            bad.append("%s:%d" % (path.rsplit("/", 1)[-1], i))
+print(len(bad))
+PY
+)"
+if [ "$BACKTICK_HITS" -ne 0 ]; then
+  fail "脚本里有**双引号字符串包着反引号**的写法（$BACKTICK_HITS 处）—— 反引号在双引号里是**命令替换**，里面的内容会被真的执行掉（写 .a 会变成「执行 .a」）"
+  exit 1
+fi
+ro_pass "脚本里没有「双引号包反引号」的写法（那会被当成命令替换执行）"
 
 # ---- 6. CI 必须真的接上 ------------------------------------------------------
 if [ ! -f "$RELEASE_YML" ]; then
@@ -469,6 +681,37 @@ if [ "${RO_XCF_SELFTEST:-1}" = "1" ]; then
   ro_pass "门禁自检通过（每一条形态变异都被抓到，清单见自检输出）"
 else
   ro_note "门禁自检在本次调用中被跳过（RO_XCF_SELFTEST=0）—— 这是自检内部再调用门禁的那一层，递归到此为止"
+fi
+
+# ---- 9. 组装脚本的**运行时**自检 --------------------------------------------
+#
+# 上面那套断言全是**静态**的：判「脚本里有没有某个形状」。
+# 而静态守卫判不了**运行时行为**：
+#   · 对象到底收集对了没有？Intermediates 里的原始对象混进来了没有？
+#   · 胖对象拆架构时，归档**成员名**有没有被写坏（写成 arm64-RoCore.o
+#     → 胖归档里两份同名符号 → 客户端链接期 duplicate symbol）？
+#   · 归档少了模块时，脚本**会不会**报错？
+#
+# → 造一棵**假的产物树** + 三个**假的 macOS 工具**，把组装脚本真跑一遍。
+# ⚠️ 假的工具只模拟**命令行契约**，不模拟 macOS 的真实行为 ——
+#    「真实的 lipo/libtool/ar 是不是这么用」由 macOS CI 的真跑闭合。
+if [ "${RO_XCF_SELFTEST:-1}" = "1" ]; then
+  ASM_SELFTEST="$ROOT/tools/selftest_assemble_static_lib.py"
+  if [ ! -f "$ASM_SELFTEST" ]; then
+    ro_fail "找不到组装脚本自检：tools/selftest_assemble_static_lib.py"
+    exit 1
+  fi
+  set +e
+  "$PY" "$ASM_SELFTEST" "$ROOT"
+  ASM_SELFTEST_RC=$?
+  set -e
+  if [ "$ASM_SELFTEST_RC" -ne 0 ]; then
+    ro_fail "组装脚本自检未通过 —— 组装逻辑的运行时行为没被验证过（收集 / 分组 / 组装 / 核对）"
+    exit 1
+  fi
+  ro_pass "组装脚本自检通过（收集 / 分组 / 组装 / 核对 的运行时行为）"
+else
+  ro_note "组装脚本自检在本次调用中被跳过（RO_XCF_SELFTEST=0）"
 fi
 
 ro_pass "XCFramework 打包链路门禁通过"

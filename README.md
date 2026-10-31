@@ -286,12 +286,12 @@ Error: Process completed with exit code 4.
 > 静态库不许开 library evolution —— 见下一节。
 > 第四次真跑要盯的就只剩**这一条**：它绿了，iOS 产物才会第一次真的发出去。
 
-### XCFramework 打包链路：六处**读代码就能确定**的缺陷
+### XCFramework 打包链路：七处**读代码就能确定**的缺陷
 
 这条链路**从来没在 macOS CI 上跑通过**（第一次真跑就炸）。头四处
 **不需要 macOS 就能确定**；第五处是**第三次真跑**的首因（靠 CI 日志定位，
-但机制本身读源码即可核实）；第六处是**第四次真跑**才暴露的 —— 它的形态
-最怪：**构建成功了，却没有产物**：
+但机制本身读源码即可核实）；第六、七处是**第四、第五次真跑**才暴露的 ——
+它们的形态一次比一次怪：**构建成功了，却没有产物**；**产物还是还是没有**。
 
 | # | 缺陷 | 不修的话会看到什么 |
 |---|---|---|
@@ -300,7 +300,8 @@ Error: Process completed with exit code 4.
 | ③ | Mach-O 的 C 符号带**一个前导下划线**（`nm` 打印 `_ro_core_init`），头文件里是 `ro_core_init` | 符号检查**永远**判「缺失」（ELF 没这个下划线 → **只在 macOS 上出现**） |
 | ④ | 契约的 slice 字段靠 **dict 插入顺序**读 | 契约里换个键序 → `destination` 与 `label` 互换 → xcodebuild 拿到不存在的 destination |
 | ⑤ | 静态库不许开 library evolution（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**概念） | `.swiftinterface` 生成后重解析失败：`'RoTrigger' is not a member type of enum 'RoCore.RoCore'` |
-| ⑥ | `Package.swift` 里那个 product **没写 `type:`** —— SwiftPM 的 `.library` 不写就是 `automatic`，而 **xcodebuild 对 `automatic` 的 product 不产出静态库** | 构建**成功**，但 `Products/<cfg>-<sdk>/` 里**只有 `.swiftmodule`、没有 `lib*.a`** → 打包脚本报「既没有 framework 也没有静态库」 |
+| ⑥ | `Package.swift` 里那个 product **没写 `type:`** —— 契约写的是 `static`，`Package.swift` 什么都不写，**两份真源可以漂移**，而漂移的那份**没人读** | 两份真源对不上。⚠️ 第四次真跑当时把它判成「没有产物」的**首因**，**第五次真跑证伪**：显式 `type: .static` 之后症状**一模一样** → 它是**必要条件，不是充分条件** |
+| ⑦ | **「xcodebuild 会替我把 product 打成库」不是可以假设的事** —— 而这一步本来就是 `libtool -static` 一条命令 | 构建**成功**，日志里明确写着 `Ld …/RoCore.o`，可**从头到尾没有产出 `.a`** → 打包脚本报「既没有 framework 也没有静态库」 |
 
 打包因此改成**契约驱动**：静态库走 `xcodebuild build`（产物从 `<derivedData>/Build/Products`
 里找出来），动态库走 `archive`；失败时打印产物目录树 + 日志尾部，便于下次定位。
@@ -308,6 +309,7 @@ Error: Process completed with exit code 4.
 头四处由 `scripts/check-xcframework.sh` 的 **5b 段**机械钉住，并由
 `tools/selftest_xcframework_gate.py` 做**变异验证**（把构建脚本逐条改回那四种形态，
 门禁必须当场报红并**点名正确的理由**；另有一条变异盯着门禁自己的递归哨兵）。
+第六、七处由 **5e / 5f / 5g 段**钉住（见下面两节）。
 
 ### 第三次真跑续：iOS 的首因 —— 静态库不许开 library evolution
 
@@ -362,9 +364,10 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 
 | 环节 | 事实 |
 |---|---|
-| 根因 | `Package.swift` 里写的是 `.library(name: "RoCoreC", targets: ["RoCoreC"])` —— **没写 `type:`**。SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而 **xcodebuild 对 `automatic` 的 product 不产出静态库**：它只编出模块与目标文件 |
-| 对称的事实 | 要产出 **framework** 也必须显式写 `type: .dynamic`（否则同样只出模块）—— 这是 SwiftPM → XCFramework 配方的**硬前提** |
+| 当时的判断 | `Package.swift` 里写的是 `.library(name: "RoCoreC", targets: ["RoCoreC"])` —— **没写 `type:`**。当时据此判为「SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，而 xcodebuild 对 `automatic` 的 product 不产出静态库」 |
+| 对称的事实 | 要产出 **framework** 也必须显式写 `type: .dynamic`（否则同样只出模块） |
 | 为什么之前没发现 | 契约写的是 `library_type: static`，`Package.swift` **什么都没写** —— 两份真源可以漂移，而且漂移的那份**没人读** |
+| ⚠️ **这个判断后来被证伪** | **第五次真跑的 checkout 带着显式 `type: .static`，症状一模一样** → `type:` 是**必要条件，不是充分条件**。当时的判断把「两份真源会漂移」这个**真问题**，误当成了「没有产物」的**首因** |
 
 处置：`Package.swift` 改成 `type: .static`，**与契约对齐**；同时把契约补上
 `configuration` 与每个 slice 的 `sdk`，构建脚本**从契约读**，不再自己写死
@@ -383,6 +386,48 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 每个 slice 的 `sdk` 必须与 `platform` 对得上；构建脚本不许写死 sdk；
 产物定位必须覆盖 derived data 全树。配 **3 条新变异**（⑨⑩⑪），
 自检 **8 → 11**（11/11 全中）。
+
+### 第五次真跑：`.a` 还是要**自己组装**，而且必须**自包含**
+
+第五次真跑的 checkout **带着显式 `type: .static`**，而症状**一模一样**：
+`Products/Release-iphoneos/` 里仍然只有 `.swiftmodule` 与合并后的 `.o`，
+没有 `libRoCoreC.a`。日志里写得很清楚：
+
+```
+Ld …/Build/Products/Release-iphoneos/RoCore.o normal
+Ld …/Build/Products/Release-iphoneos/RoAdapter.o normal
+```
+
+—— xcodebuild 把每个模块**合并成了目标文件**，可**从头到尾没有产出 `.a`**。
+
+> ⚠️ **这条订正了第四次的首因**：「显式 `type:` 就够了」是**错的**。
+> `type:` 是**必要条件**（两份真源不许漂移），**不是充分条件**；
+> 真正的处置是 —— **别指望 xcodebuild 打包，自己组装**。
+
+| 环节 | 事实 |
+|---|---|
+| 自己组装 | 新脚本 `scripts/assemble-static-lib.sh`：`libtool -static` 打每个架构，多架构再 `lipo -create` 合并 |
+| 必须**自包含** | C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCore` / `RoCoreHost` 的实现；只装 product 自己的对象 → 客户端**链接期缺符号**（本地怎么编都过，进了客户工程才炸）→ 静态库要装哪些模块 = product 的**依赖闭包** |
+| 闭包**推导**不写死 | `tools/swift_module_closure.py` 从 `Package.swift` 解析依赖图（真值：`RoAdapter RoCore RoCoreC RoCoreHost RoDigest RoTelemetry`）；写死的清单必然漂移，而漂移的现场在**客户端的链接器**里 |
+| 对象**只从 `Products/` 取** | `Intermediates.noindex` 里躺着的是 `ld -r` 的**输入**（未经合并的原始对象），混进来就是**重复符号** |
+| 每个 slice **写自己的目录** | 两个 slice 写同一个 `lib*.a` 时，后一个的「先删旧产物」会把前一个的库删掉 → `-create-xcframework` 拿到同一个路径两次 |
+| 胖对象拆架构后**成员名保持原样** | 归档成员名 = 目标文件 basename；若写成 `arm64-RoCore.o` / `x86_64-RoCore.o`，`lipo -create` 合出来的胖库里躺着**两份同名符号** → 客户端链接期 `duplicate symbol` |
+
+由 `scripts/check-xcframework.sh` 的 **5f 段**（组装脚本存在 / 构建脚本调用它 / 闭包由
+`Package.swift` 推导 / `libtool -static` / `ar -t` 逐模块核对 / 对象只从 `Products/` 取
+—— **全部只看代码行**）+ **5g 段**（脚本里不许出现「双引号包反引号」：反引号在双引号里是
+**命令替换**，写 `.a` 会变成「执行 .a」—— 本轮真踩过）+ **闭包交叉对账**（门禁自己
+**独立算一遍**闭包，与构建脚本用的实现对账，不一致就报红）机械钉住，
+配 **7 条新变异**（⑪–⑰），自检 **11 → 17**（17/17 全中）。
+
+静态守卫判不了**运行时行为**，所以另有**运行时自检**
+`tools/selftest_assemble_static_lib.py`：造一棵**假产物树** + 三个**假 `lipo`/`libtool`/`ar`**，
+把组装脚本**真跑一遍**（单架构 / 多架构 / 少模块 / 归档不全 / 参数不全 5 个用例，
+**每个负向用例都必须点名正确的理由**），由门禁第 9 步接上。
+
+> ⚠️ **假工具只模拟命令行契约**，不模拟 macOS 上这些工具的真实行为 ——
+> 「真实的 `lipo`/`libtool`/`ar` 是不是这么用」仍然只能由 **macOS CI 的真跑**闭合。
+> （「成员名带架构前缀」那个缺陷，就是这套假工具抓出来的。）
 
 ## 许可
 

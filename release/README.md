@@ -292,11 +292,10 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 
 **目录里只有 `.swiftmodule`，没有 `libRoCoreC.a`**，而构建是**成功**的。
 
-根因：`Package.swift` 里写的是 `.library(name: "RoCoreC", targets: ["RoCoreC"])` ——
+当时的根因判断：`Package.swift` 里写的是 `.library(name: "RoCoreC", targets: ["RoCoreC"])` ——
 **没写 `type:`**。SwiftPM 的 `.library` 不写 `type` 就是 `automatic`，
-而 **xcodebuild 对 `automatic` 的 product 不产出静态库**（只编出模块与目标文件）。
-对称的事实：要产出 **framework** 也必须显式写 `type: .dynamic`
-（否则同样只出模块）—— 这是 SwiftPM → XCFramework 配方的硬前提。
+于是判为「xcodebuild 对 `automatic` 的 product 不产出静态库」（只编出模块与目标文件）。
+对称的事实：要产出 **framework** 也必须显式写 `type: .dynamic`（否则同样只出模块）。
 
 而契约写的明明是 `library_type: static` —— **两份真源可以漂移，
 且漂移的那份没人读**。处置：`Package.swift` 改成 `type: .static`（与契约对齐），
@@ -310,6 +309,45 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 
 守卫：`scripts/check-xcframework.sh` 的 **5e 段**（契约 ↔ `Package.swift` ↔ 构建脚本
 **三方对账**）+ 变异 **⑨⑩⑪**，自检 **8 → 11**（11/11 全中）。
+
+### 2026-10-31 第五次真跑：`.a` 还是要**自己组装**
+
+第五次真跑的 checkout **带着显式 `type: .static`**，而症状**一模一样**：
+`Products/Release-iphoneos/` 里仍然只有 `.swiftmodule` 与合并后的 `.o`，
+没有 `libRoCoreC.a` —— 而构建是**成功**的。日志里写得很清楚：
+
+```
+Ld .../Build/Products/Release-iphoneos/RoCore.o normal
+Ld .../Build/Products/Release-iphoneos/RoAdapter.o normal
+```
+
+→ **第四次真跑那个首因判断被证伪**：`type:` 是**必要条件，不是充分条件**；
+「xcodebuild 会替我把 product 打成库」**不是可以假设的事** ——
+而这一步本来就是 `libtool -static` 一条命令。
+
+处置（新脚本 `scripts/assemble-static-lib.sh`）：
+
+- **自己组装**：`libtool -static` 打每个架构，多架构再 `lipo -create` 合并；
+- **必须自包含**：C ABI 的函数在 `RoCoreC` 里，但它调用 `RoCore` / `RoCoreHost` 的实现
+  → 只装 product 自己的对象 = 客户端**链接期缺符号**；
+  静态库要装哪些模块 = product 的**依赖闭包**，
+  由 `tools/swift_module_closure.py` 从 `Package.swift` **推导**（不写死清单），
+  组装完用 `ar -t` **逐模块核对归档成员**；
+- **对象只从 `Products/` 取**（`Intermediates.noindex` 里是 `ld -r` 的**输入**，
+  混进来就是重复符号）；
+- **每个 slice 写自己的目录**（两个 slice 写同一个 `lib*.a` 时，后一个会把前一个删掉）；
+- **胖对象拆架构后成员名保持原样**（归档成员名 = 目标文件 basename；
+  写成 `arm64-RoCore.o` / `x86_64-RoCore.o` → 胖库里两份同名符号 → `duplicate symbol`）。
+
+守卫：`scripts/check-xcframework.sh` 的 **5f 段**（只看代码行）+ **5g 段**
+（不许「双引号包反引号」—— 反引号在双引号里是**命令替换**）+ **闭包交叉对账**
+（门禁独立算一遍闭包，与构建脚本用的实现对账），配变异 **⑪–⑰**，
+自检 **11 → 17**（17/17 全中）。
+
+另加**运行时自检** `tools/selftest_assemble_static_lib.py`：造**假产物树** +
+**假 `lipo`/`libtool`/`ar`**，把组装脚本真跑一遍（5 个用例，负向用例必须点名理由），
+由门禁第 9 步接上。⚠️ 假工具只模拟命令行契约 → 「真实工具是不是这么用」
+仍只能由 **macOS CI 的真跑**闭合。
 
 ## 版本与 tag 的约定
 
