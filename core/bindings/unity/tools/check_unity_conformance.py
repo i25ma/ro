@@ -1394,16 +1394,18 @@ def _parse_unity_ci_workflow(text: str) -> dict:
     return jobs
 
 
-# ⚠️ **矩阵里不得出现没有 linux-il2cpp 镜像的版本**（2026-10-30 实测 registry）：
-#   `unityci/editor:ubuntu-2021.3.62f1-linux-il2cpp-*` **全部 404**
+# ⚠️ **矩阵里不得出现**从来没有发布过**的版本号**（2026-10-31 实测 registry）：
+#   `unityci/editor:ubuntu-2021.3.62f1-linux-il2cpp-*` **404** —— 但真因是
+#   **`2021.3.62f1` 这个版本号从来没发布过**（2021.3 的最后一个 patch 是 **45f2**），
+#   **不是**「2021.3 缺 IL2CPP 镜像」——
+#   `ubuntu-2021.3.45f2-linux-il2cpp-3` **实测存在**。
+#
 #   → 把它放进矩阵，`unity-il2cpp` 作业会**拉镜像就红**，而报错是
 #   「找不到镜像」，**跟测试没关系** → 排查方向会被带偏。
-#   （`ubuntu-2022.3.62f1-linux-il2cpp-3` 与 `ubuntu-6000.0.40f1-linux-il2cpp-*`
-#    **实测存在**。）
 #
 # ⚠️ 这是**黑名单**而不是白名单 —— 白名单会在矩阵合法增加版本时误报，
-#   黑名单只在「已实测踩到」的版本上拦。
-UNITY_CI_NO_IL2CPP_IMAGE_VERSIONS = ("2021.3.62f1",)
+#   黑名单只在「已实测踩到」的版本号上拦。
+UNITY_CI_NONEXISTENT_VERSIONS = ("2021.3.62f1",)
 
 
 def check_c18_unity_ci_workflow(root: str, report: Report) -> None:
@@ -1489,12 +1491,13 @@ def check_c18_unity_ci_workflow(root: str, report: Report) -> None:
             report.ok()
 
         bad_vers = [v for v in job["versions"]
-                    if v in UNITY_CI_NO_IL2CPP_IMAGE_VERSIONS]
+                    if v in UNITY_CI_NONEXISTENT_VERSIONS]
         if bad_vers:
             report.fail("C18", wf_rel,
-                        "作业 `%s` 的 `unityVersion` 矩阵里有**没有 linux-il2cpp "
-                        "镜像**的版本：%s —— `unityci/editor:ubuntu-<版本>"
-                        "-linux-il2cpp-*` **全部 404**（2026-10-30 实测 registry）"
+                        "作业 `%s` 的 `unityVersion` 矩阵里有**从来没有发布过的版本号**：%s "
+                        "—— `unityci/editor:ubuntu-<版本>-linux-il2cpp-3` "
+                        "**不存在**（2026-10-31 实测 registry；2021.3 的最后一个 patch "
+                        "是 **45f2**，`2021.3.62f1` 是把 `2022.3.62f1` 复制粘贴写错的）"
                         "→ IL2CPP 那个作业会**拉镜像就红**，而报错是「找不到镜像」，"
                         "**跟测试没关系** → 排查方向会被带偏"
                         % (job_id, "、".join(bad_vers)))

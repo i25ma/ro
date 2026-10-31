@@ -406,7 +406,7 @@ WORKFLOW_CASES = (
     ),
     (
         "C18",
-        "unity-editmode 的矩阵里被塞进没有 linux-il2cpp 镜像的 2021.3.62f1",
+        "unity-editmode 的矩阵里被塞进从来没有发布过的版本号 2021.3.62f1",
         "unity-editmode",
         "          - \"2022.3.62f1\"\n",
         ("linux-il2cpp", "2021.3.62f1"),
