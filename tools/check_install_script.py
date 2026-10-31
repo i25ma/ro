@@ -641,18 +641,36 @@ def main(argv: list[str]) -> int:
     # 这不是风格偏好，是两个运行时的硬性事实。所以它必须被断言守住 ——
     # 否则「谁在编辑器里存了一次」就能让 Windows 的安装器当场崩掉，
     # 而本机跑 `sh -n` 的人永远不会发现。
+    #
+    # ⚠️ **BOM 的数量也必须断言**（恰好一个），不是「有就行」：
+    #    `startswith(BOM)` 对**两个** BOM 同样成立 —— 实测 `install.ps1`
+    #    确实曾经是**双 BOM**（EF BB BF EF BB BF），而这条断言一路报绿。
+    #    PowerShell 5.1 恰好会**容忍**前导 U+FEFF（实测 `ScriptBlock::Create`
+    #    与 `Parser::ParseFile` 都通过）→ 所以它当时**没炸**，
+    #    但那是**运气**，不是设计：换一个严格一点的解析器就炸。
     # =====================================================================
+    def count_bom(data: bytes) -> int:
+        n = 0
+        while data.startswith(b"\xef\xbb\xbf"):
+            n += 1
+            data = data[3:]
+        return n
+
     sh_bytes = open(sh_path, "rb").read()
     ps_bytes = open(ps_path, "rb").read()
+    sh_bom = count_bom(sh_bytes)
+    ps_bom = count_bom(ps_bytes)
     check(
-        not sh_bytes.startswith(b"\xef\xbb\xbf"),
+        sh_bom == 0,
         "install.sh 没有 UTF-8 BOM",
-        "sh 会把 BOM 当成命令的一部分",
+        "sh 会把 BOM 当成命令的一部分（当前 %d 个）" % sh_bom,
     )
     check(
-        ps_bytes.startswith(b"\xef\xbb\xbf"),
-        "install.ps1 带 UTF-8 BOM",
-        "PowerShell 5.1 只在有 BOM 时按 UTF-8 解码，否则按本地代码页读 → 中文乱码 → 语法错误",
+        ps_bom == 1,
+        "install.ps1 带**恰好一个** UTF-8 BOM",
+        "PowerShell 5.1 只在有 BOM 时按 UTF-8 解码，否则按本地代码页读 → "
+        "中文乱码 → 语法错误（当前 %d 个 —— 判「有」分不清一个和两个）"
+        % ps_bom,
     )
     check(
         b"\r\n" not in sh_bytes,

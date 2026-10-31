@@ -205,7 +205,7 @@ tag `v0.1.0` 的第一次运行红了 5 个作业（4 个 CLI + xcframework）�
 | 事故 | 根因 | 现在谁在盯着 |
 |---|---|---|
 | 4 个 CLI 作业红 | `cosign sign-blob --yes --bundle --key …` —— `--bundle` 是**要吃一个值**的 flag，而 pflag 取值时**不看下一个 token 是不是另一个 flag** → 它把 `--key` 吃成了自己的值 | 断言 18（判**参数结构**，不是「有没有某个 flag」）+ 变异 M18 |
-| xcframework 作业红 | `echo "…（product=$PRODUCT，类型=…）"` —— `$PRODUCT` 后面紧跟一个**全角逗号**，bash 把那个字符**吃进变量名** → `set -u` 报 `unbound variable` | `scripts/check-shell-portability.sh`（静态扫描）+ 11 条自检 |
+| xcframework 作业红 | `echo "…（product=$PRODUCT，类型=…）"` —— `$PRODUCT` 后面紧跟一个**全角逗号**，bash 把那个字符**吃进变量名** → `set -u` 报 `unbound variable` | `scripts/check-shell-portability.sh`（静态扫描）+ 13 条自检 |
 
 第二处**本机抓不到**：本机是 Git Bash（bash 5.x + MSYS2），那里**不会**把多字节字符
 吃进变量名 —— 同一行代码本机**全绿**（实测 C / POSIX / en_US.UTF-8 / C.UTF-8 四种
@@ -456,6 +456,44 @@ workflow 的 `run:` 块：命令位置上出现 `.sh` 路径 → 报红；`bash`
 
 另在 `check-xcframework.sh` 加 **5h 段**钉住本链路的那个关键调用点，
 配变异 **⑱** —— xcframework 自检 **11 → 18**（18/18 全中）。
+
+### 门禁之外的扫描：字节卫生 —— 三个「早就坏在那儿」的缺陷
+
+一次全仓字节扫描挖出三处**不是 CI 事故、而是本来就坏**的东西：
+
+| 缺陷 | 为什么一直没被发现 | 现在谁在盯着 |
+|---|---|---|
+| `install.ps1` 带**两个** BOM（`EF BB BF EF BB BF`） | 门禁只判「**有** BOM」→ `startswith(BOM)` 对**两个** BOM 同样成立 → 一直报绿 | 断言 11 改成「**恰好一个**」+ 新规则 R3 |
+| `tools/__pycache__/*.pyc` **被跟踪** | `.gitignore` 明明写着 `__pycache__/` 与 `*.py[cod]`，但 `.gitignore` 只对**未跟踪**的文件生效 → 这两个文件在初始提交时就已进索引 → 忽略规则对它们**形同虚设** | `git rm --cached` 摘出索引 + 新规则 R1（已跟踪却被忽略 → 报红） |
+| `scripts/check-spec-consistency.sh` 末尾**没有换行** | 没人查 | 新规则 R7 |
+
+> ⚠️ **双 BOM 差点被误判成「炸了」**：它看着像会让 `irm \| iex` 当场崩。
+> 实测（PowerShell 5.1）—— `ScriptBlock::Create` 与 `Parser::ParseFile`
+> **都通过**：PowerShell 会**容忍**前导 U+FEFF。
+> → 安装路径**没被打穿**。但那是**运气**，不是设计 ——
+> 所以该修的是「恰好一个」这条**断言**，而不是「它炸了」这个结论。
+
+还有一条**差点被当成缺陷**的：`adapters/gradlew.cmd` 与 `core/kotlin/gradlew.bat`
+是 **CRLF** —— 但 `.gitattributes` **明确声明**了 `*.cmd text eol=crlf`
+（cmd.exe 按字节读 `.cmd`，LF-only 会被解析成乱码）→ **CRLF 才是正确状态**。
+→ 所以例外清单**必须以 `.gitattributes` 为真源**，不能靠手抄一份例外表。
+
+新增第 24 项硬门禁 `scripts/check-byte-hygiene.sh`
+= `tools/check_byte_hygiene.py` + `tools/selftest_byte_hygiene.py`（**12 条用例**）。
+三条设计要点：
+
+1. **真源是 `.gitattributes`** —— 「哪些文件是文本、它们的行尾该是什么」
+   **问 git**（`git ls-files --eol`），不写死在检查器里
+   → 判定范围不会和 `.gitattributes` 漂移。
+2. **内容判工作区**（提交前语义：新文件带 BOM 在进仓前就被拦），
+   **行尾与跟踪状态判索引**（那才是仓库的属性；工作区行尾是「属性 + 平台」
+   推导出来的）。
+3. **空转不算通过** —— 仓库里一个文件都没有 → **必须报红**。
+   （本机真的踩过：只扫 `git status --porcelain` 的临时卫生脚本，在两仓都
+   提交之后打印 `checked files: 0` + `byte hygiene: OK`。）
+
+BOM 的例外清单**钉死**（只有 `install.ps1` = 1 个），自检里有一条专门盯它 ——
+例外每多一个，就多一处「这里的脏字节是故意的」的盲区。
 
 
 ## 许可

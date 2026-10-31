@@ -35,6 +35,7 @@
 #  21. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
 #  22. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
 #  23. check-shell-portability.sh         Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
+#  24. check-byte-hygiene.sh              字节卫生        硬门禁（编码 / 行尾 / 末尾换行 / 索引漂移 + 守卫自检）
 #
 # 退出码
 # ------
@@ -128,6 +129,12 @@ run_one "check-unity-telemetry.sh" "Unity 遥测链路（四层对账）"
 #    而 `VAR` 没有定义 → `set -u` 当场 unbound variable → 整条门禁总线退出。
 #    标签是给人看的文案，**不该引用变量**。
 run_one "check-shell-portability.sh" "Shell 可移植性（变量名不许紧跟多字节字符）"
+# 字节卫生：入库内容的编码符号 / 行尾 / 末尾换行 / 索引漂移。
+# 这条门禁**不是**「顺手检查一下」—— 本仓的「跨平台确定性」硬要求
+# （同一份输入在三个 runner 上产出逐字节相同的 plan.bin）就是靠它兜底：
+# BOM / CRLF / U+FFFD / 末尾无换行，每一样都会**静默地**破坏那条要求，
+# 而且报错位置离原因很远（sh 报在第 1 行，真因是文件编码）。
+run_one "check-byte-hygiene.sh" "字节卫生（编码 / 行尾 / 末尾换行 / 索引一致性）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

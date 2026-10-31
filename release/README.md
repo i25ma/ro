@@ -117,7 +117,7 @@ workflow 里写死 `cosign-release: 'v2.5.2'`：cosign **v3 已经删掉了 `--t
 `scripts/build-xcframework.sh: line 117: PRODUCT?: unbound variable` ——
 `$VAR` 后面紧跟一个多字节字符时，bash 会把那个字符**吃进变量名**。
 
-那道缺陷由 `scripts/check-shell-portability.sh` 守着（静态扫描 + 11 条自检），
+那道缺陷由 `scripts/check-shell-portability.sh` 守着（静态扫描 + 13 条自检），
 细节见仓根 `README.md` 与 `tools/check_shell_portability.py`。
 
 **不可消除的暴露**（必须说清楚）：那次失败的运行误走了 keyless，4 个作业都拿到了
