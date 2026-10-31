@@ -262,6 +262,72 @@ if ! grep -q 'xcframework-build-logs' "$RELEASE_YML"; then
 fi
 ro_pass "release.yml 把构建日志作为 artifact 上传（失败时可下载）"
 
+# ---- 5d. 静态库不许开 library evolution --------------------------------------
+#
+# 2026-10-31 第三次真跑（iOS）的**首因**：
+#
+#     RoCore.private.swiftinterface:188:18: error:
+#       'RoTrigger' is not a member type of enum 'RoCore.RoCore'
+#
+# 机制：`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**（resilient ABI）的概念；
+# 静态库没有 ABI 可演进。它在静态库上不只是「无用」——
+# 它会打开 `-enable-library-evolution` → 编译器为每个模块生成 `.swiftinterface`
+# （模块 public API 的**文本**表示）→ 而本包的 public API **无法通过 interface 往返**：
+#
+#   · 模块名叫 `RoCore`，里面**又有一个顶层枚举也叫 `RoCore`**；
+#   · `RoPlan.init` / `RoSdkEntry.init` 的**默认参数**引用了同模块的
+#     `RoConsentMode` / `RoTrigger` → interface 把它们写成**模块限定名**
+#     `RoCore.RoTrigger`；
+#   · 重新解析 interface 时 `RoCore` **被同名的枚举遮蔽** →
+#     「枚举 `RoCore` 的成员 `RoTrigger`」不存在 → 编译失败。
+#
+# **macOS 的 `swift build` 复现不了**（它不开 library evolution）→
+# 这就是「macOS 全绿 / iOS 全红」的唯一解释。
+#
+# ⚠️ 判的是**代码行**里这个 flag 出现 0 次 —— **注释行必须剥掉**：
+#    禁令的**理由**就写在注释里（含 flag 名本身），
+#    不剥注释的话这条断言会对着自己的说明报红（而报红的理由是错的）。
+#    → 和「静态守卫的标记会匹配到注释里的散文」是同一条教训。
+CODE_FLAG_HITS="$(grep -vE '^[[:space:]]*#' "$BUILD_SCRIPT" \
+  | grep -c 'BUILD_LIBRARY_FOR_DISTRIBUTION' || true)"
+if [ "$CODE_FLAG_HITS" -ne 0 ]; then
+  fail "构建脚本的**代码行**里出现了 BUILD_LIBRARY_FOR_DISTRIBUTION（${CODE_FLAG_HITS} 处）—— 那是**动态库**（resilient ABI）的概念，静态库开了会打开 -enable-library-evolution → 编译器生成 .swiftinterface → 本包模块名 RoCore 与顶层枚举 RoCore 同名 → interface 重解析时被同名枚举遮蔽 → 'RoTrigger' is not a member type of enum 'RoCore.RoCore'（2026-10-31 第三次真跑的首因）"
+  exit 1
+fi
+ro_pass "构建脚本不开 library evolution（代码行里没有 BUILD_LIBRARY_FOR_DISTRIBUTION）"
+
+# 禁令的**理由**必须留在文件里 —— 否则后人会把它当成历史包袱直接删掉，
+# 而删掉之后的失败形态是「macOS 全绿 / iOS 全红」的编译错误（极难自查）。
+if ! grep -qF 'enable-library-evolution' "$BUILD_SCRIPT" \
+  || ! grep -qF 'RoCore.RoTrigger' "$BUILD_SCRIPT"; then
+  fail "构建脚本里没有留下「为什么不开 library evolution」的理由（要能看到 -enable-library-evolution 与 RoCore.RoTrigger 这两个标识符）—— 禁令没了理由，下一个维护者会以为它是随手写的历史包袱"
+  exit 1
+fi
+ro_pass "构建脚本留了不开 library evolution 的理由（可自查）"
+
+# 诊断（**不判定成败**）：扫出「模块名 == 顶层类型名」的冲突。
+# 冲突在 → 禁令**现在**仍然必要；冲突不在 → 说明那条禁令可以重新评估
+# （但那仍是一次**合同变更**，得走三端对账，不在打包脚本里偷偷做）。
+#
+# ⚠️ 模块名**从 Package.swift 推导**，不写死 —— 写死的名字必然漂移。
+MODULE_NAMES="$(grep -oE '\.target\(name: *"[A-Za-z_][A-Za-z0-9_]*"' "$PKG_MANIFEST" \
+  | sed 's/.*"\([^"]*\)".*/\1/' | sort -u)"
+COLLISIONS=""
+for m in $MODULE_NAMES; do
+  src_dir="$ROOT/$PKG_DIR/Sources/$m"
+  [ -d "$src_dir" ] || continue
+  hits="$(grep -hoE "^public (enum|struct|class|actor|protocol) ${m}\b" "$src_dir"/*.swift 2>/dev/null \
+    | wc -l | tr -d ' ' || true)"
+  if [ "${hits:-0}" -gt 0 ]; then
+    COLLISIONS="${COLLISIONS} ${m}(${hits})"
+  fi
+done
+if [ -n "$COLLISIONS" ]; then
+  ro_note "检测到「模块名 == 顶层类型名」冲突：${COLLISIONS} → 不开 library evolution 的禁令现在仍然必要"
+else
+  ro_note "未检测到「模块名 == 顶层类型名」冲突 → 若将来要开 library evolution，需先走合同变更流程"
+fi
+
 # ---- 6. CI 必须真的接上 ------------------------------------------------------
 if [ ! -f "$RELEASE_YML" ]; then
   fail "找不到 release.yml"
@@ -316,7 +382,7 @@ if [ "${RO_XCF_SELFTEST:-1}" = "1" ]; then
     ro_fail "门禁自检未通过 —— 上面那组断言不可信（门禁本身可能坏了）"
     exit 1
   fi
-  ro_pass "门禁自检通过（五处形态变异全部被抓到）"
+  ro_pass "门禁自检通过（每一条形态变异都被抓到，清单见自检输出）"
 else
   ro_note "门禁自检在本次调用中被跳过（RO_XCF_SELFTEST=0）—— 这是自检内部再调用门禁的那一层，递归到此为止"
 fi

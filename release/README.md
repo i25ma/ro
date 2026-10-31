@@ -192,12 +192,15 @@ files=(*.tar.gz *.zip sbom.cdx.json)
 ### 2026-10-31 第二次真跑：iOS 产物缺席（xcframework 作业）
 
 xcframework 作业没出产物 → 上面那个 glob 才炸。
-该作业本身**还没有 macOS 日志**，所以**首因仍未确定** ——
+该作业本身**还没有 macOS 日志**，所以当时的**首因仍未确定** ——
 本轮只修掉了四处**读代码即可确定**的缺陷（工作目录 / 静态库不能用 `archive` /
 Mach-O 符号的前导下划线 / 契约 slice 的键序），详见仓根 `README.md`。
 
 它由 `scripts/check-xcframework.sh` 的 5b 段机械钉住 +
-`tools/selftest_xcframework_gate.py` 做变异验证（7 条）。
+`tools/selftest_xcframework_gate.py` 做变异验证。
+
+> ✅ **首因已在第三次真跑之后确定**（靠用户从 CI 捞回的 macOS 日志截图）——
+> 见下文「第三次真跑续：iOS 的首因」。
 
 ### 2026-10-31 第三次真跑：`gh` 栽在「没有 GH_TOKEN」
 
@@ -238,6 +241,45 @@ release 被跳过。**「从没跑过的代码路径」里藏着只有真跑才�
 > 却没留在 `step.raw` 里 → 既有断言（私钥口令必须来自 Secret）扫不到
 > `secrets.COSIGN_PASSWORD` → **门禁立刻报红**。这正是门禁该做的事：
 > 它把自己的破坏**当场抓住**，而不是等到下次有人读日志才发现。
+
+### 2026-10-31 第三次真跑续：iOS 的首因 —— 静态库不许开 library evolution
+
+诊断链（先捞 `error:` 行 + 日志作为 artifact 上传）补上之后，
+用户从 CI 捞回了 macOS 的真实日志，第一行错误是：
+
+```
+RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of enum 'RoCore.RoCore'
+```
+
+机制（**读源码即可核实**，细节见仓根 `README.md`）：
+
+- `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**（resilient ABI）的概念 →
+  它会打开 `-enable-library-evolution` → 编译器为每个模块生成 `.swiftinterface`；
+- 静态库没有 ABI 可演进，但这个开关照样生成 interface；
+- 而本包的 public API **过不了 interface 往返**：模块名叫 `RoCore`，
+  里面**又有一个顶层枚举也叫 `RoCore`**；`RoPlan.init` / `RoSdkEntry.init` 的
+  **默认参数**引用了同模块的 `RoConsentMode` / `RoTrigger` → interface 把它们写成
+  **模块限定名** `RoCore.RoTrigger` → 重新解析时 `RoCore` **被同名的枚举遮蔽** →
+  「枚举 `RoCore` 的成员 `RoTrigger`」不存在；
+- **macOS 的 `swift build` 复现不了**（它不开 library evolution）→
+  这就是「macOS 全绿 / iOS 全红」的唯一解释。
+
+处置：**两个分支都移除 `BUILD_LIBRARY_FOR_DISTRIBUTION=YES`**（动态分支同样会撞上这个冲突）。
+
+守卫：`scripts/check-xcframework.sh` 的 **5d 段** ——
+① 判构建脚本的**代码行**里该 flag 出现 **0 次**（**注释行必须剥掉**：
+禁令的理由就写在注释里，不剥注释的话这条断言会对着自己的说明报红）；
+② 判禁令的**理由**必须留在文件里（`-enable-library-evolution` / `RoCore.RoTrigger`）——
+否则后人会把它当成历史包袱删掉；③ 诊断「模块名 == 顶层类型名」的冲突
+（模块名从 `Package.swift` 推导，不写死）。
+
+变异 **⑧** 把 flag 塞回静态分支 → 门禁必须当场报红并点名；
+自检 **7 → 8**（8/8 全中）。
+
+> ⚠️ **冲突不是孤例**：扫全包还有第二处同形的 —— 模块 `RoAdapter` 里也有顶层
+> `public protocol RoAdapter` 且**自引用**。→ 将来真要开 library evolution，
+> 改名是**两处**一起改，且牵连 Kotlin 镜像、冻结向量与三方对账 ——
+> 那是一次**合同变更**，本轮以「禁用 library evolution」规避。
 
 ## 版本与 tag 的约定
 

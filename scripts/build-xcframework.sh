@@ -61,6 +61,44 @@
 #      `destination` 与 `label` 就会互换 → xcodebuild 拿到一个不存在的
 #      destination → 报错离原因很远。→ 键名**显式**写出。
 #
+# ⚠️ 2026-10-31 第三次真跑（iOS）又挖出**第五处** ——
+#    这一次是**首因**，前四处都没让它走到那一步：
+#
+#   ⑤ **静态库不许开 library evolution**。
+#      `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**（resilient ABI）的概念；
+#      静态库没有 ABI 可演进。它在静态库上不只是「无用」——
+#      它会打开 `-enable-library-evolution` → 编译器为每个模块生成
+#      **`.swiftinterface`**（模块 public API 的**文本**表示）。
+#      而本包的 public API **无法通过 interface 往返**：
+#      模块名叫 `RoCore`，里面**又有一个顶层枚举也叫 `RoCore`** →
+#      interface 里模块限定的引用被写成 `RoCore.RoTrigger` →
+#      重新解析时 `RoCore` **被同名的枚举遮蔽** →
+#      「枚举 `RoCore` 的成员 `RoTrigger`」不存在 → 编译失败：
+#
+#          RoCore.private.swiftinterface:188:18: error:
+#            'RoTrigger' is not a member type of enum 'RoCore.RoCore'
+#
+#      ⚠️ **这个形态不是孤例** —— 扫全包还有第二处同形的冲突：
+#      模块 `RoAdapter` 里也有顶层 `public protocol RoAdapter`，
+#      而且它**自引用**（`RoAdapterFactory.create` 返回 `RoAdapter?`）→
+#      它的 interface 一样过不了往返。
+#      → 「模块名 == 顶层类型名」是本仓的**一种写法习惯**，不是一处手滑。
+#      → 这也说明：将来真要改名，是**两处**一起改（且牵连 Kotlin 镜像、
+#        冻结向量与三方对账），不是改一个类型名就完事。
+#
+#      **macOS 的 `swift build` 复现不了**：它不开 library evolution →
+#      不生成 interface 文件 → 同一份源码编译通过。
+#      → 这也是「macOS 全绿 / iOS 全红」的唯一解释。
+#
+#      处置：**两个分支都已移除 `BUILD_LIBRARY_FOR_DISTRIBUTION=YES`**
+#      （动态分支同样会撞上这个冲突）。
+#      要开 library evolution，得先把「模块名 == 顶层类型名」这个冲突解掉 ——
+#      那是一次**合同变更**（Swift 模块 / public API 改名），
+#      按「改合同 = 改三端 + 冻结向量 + 三方对账」走，不在打包脚本里偷偷做。
+#      这条禁令由 `scripts/check-xcframework.sh` 的 5d 段机械守着
+#      （它判的是**代码行**里这个 flag 出现 0 次 —— 注释里必须留着原因，
+#      否则后人会以为它是可以随手删掉的历史包袱）。
+#
 # 退出码：0 = 成功（或非 macOS 的 SKIP）；1 = 失败。
 # =============================================================================
 set -euo pipefail
@@ -145,6 +183,26 @@ else
 fi
 ro_note "构建动作 = xcodebuild ${BUILD_ACTION}（契约的 library_type = ${LIB_TYPE}）"
 
+# ⚠️ **不开 library evolution**（见文件头 ⑤）。
+#
+#    `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**（resilient ABI）的概念，
+#    静态库没有 ABI 可演进。它在静态库上不只是「无用」——
+#    它会打开 `-enable-library-evolution` → 编译器为每个模块生成
+#    `.swiftinterface`（模块 public API 的**文本**表示）→
+#    而本包的 public API **无法通过 interface 往返**：
+#    模块名叫 `RoCore`，里面**又有一个顶层枚举也叫 `RoCore`** →
+#    interface 里模块限定的引用被写成 `RoCore.RoTrigger` →
+#    重新解析时 `RoCore` **被同名的枚举遮蔽** → 编译失败：
+#
+#        RoCore.private.swiftinterface:188:18: error:
+#          'RoTrigger' is not a member type of enum 'RoCore.RoCore'
+#
+#    → **两个分支都不传这个 flag**（动态分支同样会撞上这个冲突：
+#      模块 `RoAdapter` 里也有顶层 `public protocol RoAdapter` 且自引用，
+#      它的 interface 一样过不了往返 —— 这个形态在本仓**有两处**）。
+#    → 这条禁令由 `scripts/check-xcframework.sh` 的 5d 段机械守着。
+ro_note "不开 library evolution（静态库没有可演进的 ABI；且本包模块名与顶层类型名同名）"
+
 # ---- 期望导出的符号（从**头文件**推导，不手写第二份清单）---------------------
 # 头文件是符号契约的**唯一声明真源**（见 include/ro_core.h 的注释）。
 # 手写一份符号清单就等于两份真源 —— 加了函数忘了改清单，门禁就成了摆设。
@@ -180,7 +238,6 @@ while IFS=$'\t' read -r sid dest platform label; do
         -derivedDataPath "$dd" \
         -skipPackagePluginValidation \
         SKIP_INSTALL=NO \
-        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
         ONLY_ACTIVE_ARCH=NO \
         CODE_SIGNING_ALLOWED=NO \
         CODE_SIGNING_REQUIRED=NO \
@@ -207,7 +264,6 @@ while IFS=$'\t' read -r sid dest platform label; do
         -derivedDataPath "$dd" \
         -skipPackagePluginValidation \
         SKIP_INSTALL=NO \
-        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
         ONLY_ACTIVE_ARCH=NO \
         CONFIGURATION=Release \
         CODE_SIGNING_ALLOWED=NO \

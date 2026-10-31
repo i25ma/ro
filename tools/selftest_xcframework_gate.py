@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
 # =============================================================================
-# selftest_xcframework_gate.py —— `check-xcframework.sh` 新增那四条断言的**变异自检**
+# selftest_xcframework_gate.py —— `check-xcframework.sh` 那组断言的**变异自检**
 #
 # ## 它证明什么
 # ----------------
 # `scripts/build-xcframework.sh` 这条打包链路**从来没在 macOS CI 上跑通过**
-# （第一次真跑就炸）。修它的时候读代码发现了四处**只有真环境才会暴露**的坑：
+# （第一次真跑就炸）。修它的时候读代码发现了若干**只有真环境才会暴露**的坑；
+# 后来两次真跑又各挖出一处（诊断链、首因）。
 #
-#   ① `xcodebuild` 跑错目录（它从当前目录找包，仓根没有 `Package.swift`）；
-#   ② 静态库 product **不可归档**（契约声明的就是 static）；
-#   ③ Mach-O 的符号带一个**前导下划线**（`nm` 打印 `_ro_core_init`）；
-#   ④ 契约的 slice 字段靠 dict 插入顺序读。
+# ⚠️ **两套编号不要混**：
+#   · **缺陷编号 ①–⑤**（见 `build-xcframework.sh` 文件头）= 打包链路本身的坑；
+#   · **变异编号 ①–⑧**（本文件的 `MUTATIONS`）= 自检把被测文件改坏的形态。
+#   两个 ⑤ 指的是**不同的事**（缺陷⑤ = 静态库不许开 library evolution；
+#   变异⑤ = 把门禁的递归哨兵摘掉）。
 #
-# 这四处的失败形态都是「报错离原因很远」，所以必须被**机械**钉住。
+# ## 变异表覆盖的东西
+# --------------------
+#   · 打包链路的形态（缺陷 ①–⑤）：跑错目录 / 静态库不可归档 / Mach-O 下划线 /
+#     契约键序 / **静态库不许开 library evolution**；
+#   · 失败**看得见**（诊断链）：失败时先输出 `error:` 行、构建日志作为 artifact 上传；
+#   · 门禁**自己**：递归哨兵。
+#
+# 这些坑的失败形态都是「报错离原因很远」，所以必须被**机械**钉住。
 # 而机械守卫自己也要被验证过 —— 否则它可能是个**恒绿**的摆设
 # （一个永远返回 0 的检查器也会全绿）。
 #
-# 这个自检把被测文件**逐条改回那五种形态**，要求门禁**当场报红**，
+# 这个自检把被测文件**逐条改回那些形态**，要求门禁**当场报红**，
 # 并**点名正确的理由**。
 #
-# 其中第 ⑤ 条改的是**门禁自己**（把递归哨兵摘掉）——
+# 其中变异 ⑤ 改的是**门禁自己**（把递归哨兵摘掉）——
 # 因为「自检 → 门禁 → 自检」这条回边一旦没人管，就会变成**无限递归**，
 # 而递归的报错（找不到 selftest 脚本）离原因远得离谱。
 #
@@ -84,6 +93,18 @@ def build_tree(repo: str, tmp: str) -> None:
         dst = os.path.join(tmp, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
+    # ⚠️ **Swift 源码也要进临时树** ——
+    #    门禁的 5d 段有一条诊断要扫「模块名 == 顶层类型名」的冲突，
+    #    模块名是从 Package.swift 推导的，源码却不在树里 →
+    #    诊断会永远说「没冲突」→ 那条诊断在临时树里**从未真跑过**。
+    #    （诊断不影响成败，但一份「在临时树里恒为假」的诊断就是摆设。）
+    src_src = os.path.join(repo, "core", "swift", "Sources")
+    if os.path.isdir(src_src):
+        shutil.copytree(
+            src_src,
+            os.path.join(tmp, "core", "swift", "Sources"),
+            dirs_exist_ok=True,
+        )
 
 
 def run_gate(tmp: str) -> tuple[int, str]:
@@ -169,6 +190,15 @@ MUTATIONS = (
         "          if-no-files-found: ignore\n",
         "",
         "作为 artifact 上传",
+    ),
+    (
+        "⑧ 静态分支又把 BUILD_LIBRARY_FOR_DISTRIBUTION 塞回去了"
+        "（静态库开了会生成 .swiftinterface，模块名与顶层类型名同名 → 编译失败）",
+        BUILD_REL,
+        "        CONFIGURATION=Release \\\n",
+        "        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \\\n"
+        "        CONFIGURATION=Release \\\n",
+        "BUILD_LIBRARY_FOR_DISTRIBUTION",
     ),
 )
 

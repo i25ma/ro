@@ -261,7 +261,7 @@ Error: Process completed with exit code 4.
 | 事故 | 根因 | 现在谁在盯着 |
 |---|---|---|
 | `gh` 以退出码 4 失败 | `gh` 只认 `GH_TOKEN` / `GITHUB_TOKEN` **环境变量**（或 `~/.config/gh/hosts.yml`），而 GitHub Actions **不会**把 `github.token` 自动放进环境变量 → 不显式给，`gh` 就不认证 | 断言 **19**（凡是跑 `gh release` 的步骤，token 必须在该步骤或所属作业的 `env:` 里，且值必须来自 secret）+ 变异 **M19** |
-| xcframework 作业红 | 见下节；**首因仍未确定**（缺 macOS 日志） | `scripts/check-xcframework.sh` 5b / 5c 段 + 7 条变异 |
+| xcframework 作业红 | 见下节；**首因已确定**（靠用户从 CI 捞回的 macOS 日志定位） | `scripts/check-xcframework.sh` 5b / 5c / 5d 段 + 8 条变异 |
 
 > **为什么这个缺陷前两轮没暴露**：这个作业在第一次真跑里**从没执行到那一步**
 > （4 个 CLI 作业先红了 → collect 不成立 → release 被跳过）。
@@ -282,14 +282,15 @@ Error: Process completed with exit code 4.
 这两条由 `scripts/check-xcframework.sh` 的 **5c 段**机械钉住（判**每一处**构建调用
 都配一次错误行输出），配 2 条新变异。
 
-> ⚠️ **仍未闭合**：本次修复只覆盖**读代码即可确定**的缺陷。
-> **哪一处是 macOS 上的首因，仍需要「构建 iOS XCFramework」作业的日志才能确定**
-> —— 本机没有 Xcode，那条路**只有 CI 能验**。
+> ✅ **首因已确定**（靠用户从 CI 捞回的那张 macOS 日志截图）：
+> 静态库不许开 library evolution —— 见下一节。
+> 第四次真跑要盯的就只剩**这一条**：它绿了，iOS 产物才会第一次真的发出去。
 
-### XCFramework 打包链路：四处**读代码就能确定**的缺陷
+### XCFramework 打包链路：五处**读代码就能确定**的缺陷
 
-这条链路**从来没在 macOS CI 上跑通过**（第一次真跑就炸）。本轮修掉四处
-**不需要 macOS 就能确定**的坑 —— 它们各自的失败形态都是「报错离原因很远」：
+这条链路**从来没在 macOS CI 上跑通过**（第一次真跑就炸）。头四处
+**不需要 macOS 就能确定**；第五处是**第三次真跑**的首因（靠 CI 日志定位，
+但机制本身读源码即可核实）—— 它们各自的失败形态都是「报错离原因很远」：
 
 | # | 缺陷 | 不修的话会看到什么 |
 |---|---|---|
@@ -297,17 +298,50 @@ Error: Process completed with exit code 4.
 | ② | 契约声明的是 `library_type: static`，而 `xcodebuild archive` **只支持可归档产物**（动态 framework / app） | archive 失败 —— 契约与命令**自相矛盾** |
 | ③ | Mach-O 的 C 符号带**一个前导下划线**（`nm` 打印 `_ro_core_init`），头文件里是 `ro_core_init` | 符号检查**永远**判「缺失」（ELF 没这个下划线 → **只在 macOS 上出现**） |
 | ④ | 契约的 slice 字段靠 **dict 插入顺序**读 | 契约里换个键序 → `destination` 与 `label` 互换 → xcodebuild 拿到不存在的 destination |
+| ⑤ | 静态库不许开 library evolution（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**概念） | `.swiftinterface` 生成后重解析失败：`'RoTrigger' is not a member type of enum 'RoCore.RoCore'` |
 
 打包因此改成**契约驱动**：静态库走 `xcodebuild build`（产物从 `<derivedData>/Build/Products`
 里找出来），动态库走 `archive`；失败时打印产物目录树 + 日志尾部，便于下次定位。
 
-这四处由 `scripts/check-xcframework.sh` 的 **5b 段**机械钉住，并由
+头四处由 `scripts/check-xcframework.sh` 的 **5b 段**机械钉住，并由
 `tools/selftest_xcframework_gate.py` 做**变异验证**（把构建脚本逐条改回那四种形态，
 门禁必须当场报红并**点名正确的理由**；另有一条变异盯着门禁自己的递归哨兵）。
 
-> ⚠️ **还没闭合**：本次修复只覆盖**读代码即可确定**的缺陷。
-> **哪一处是 macOS 上的首因，仍需要「构建 iOS XCFramework」作业的日志才能确定**
-> —— 本机没有 Xcode，那条路**只有 CI 能验**。
+### 第三次真跑续：iOS 的首因 —— 静态库不许开 library evolution
+
+诊断链补上之后，用户从 CI 捞回了 macOS 的真实日志，第一行错误是：
+
+```
+RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of enum 'RoCore.RoCore'
+```
+
+机制（**读源码即可核实**）：
+
+| 环节 | 事实 |
+|---|---|
+| 触发条件 | `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**（resilient ABI）的概念；它会打开 `-enable-library-evolution` → 编译器为每个模块生成 `.swiftinterface`（模块 public API 的**文本**表示） |
+| 为什么静态库也炸 | 静态库没有 ABI 可演进，这个开关在静态库上不只是「无用」—— 它照样生成 interface |
+| 为什么 interface 过不去 | 模块名叫 `RoCore`，里面**又有一个顶层枚举也叫 `RoCore`**；`RoPlan.init` / `RoSdkEntry.init` 的**默认参数**引用了同模块的 `RoConsentMode` / `RoTrigger` → interface 把它们写成**模块限定名** `RoCore.RoTrigger` → 重新解析时 `RoCore` **被同名的枚举遮蔽** → 「枚举 `RoCore` 的成员 `RoTrigger`」不存在 |
+| 为什么 macOS 全绿 | `swift build` **不开** library evolution → 不生成 interface → 同一份源码编译通过。**这就是「macOS 全绿 / iOS 全红」的唯一解释** |
+
+处置：**两个分支都移除 `BUILD_LIBRARY_FOR_DISTRIBUTION=YES`**（动态分支同样会撞上这个冲突）。
+
+由 `scripts/check-xcframework.sh` 的 **5d 段**机械钉住：
+
+- 判构建脚本的**代码行**里 `BUILD_LIBRARY_FOR_DISTRIBUTION` 出现 **0 次**
+  （**注释行必须剥掉** —— 禁令的理由就写在注释里，不剥注释的话这条断言会对着自己的说明报红）；
+- 判禁令的**理由**必须留在文件里（`-enable-library-evolution` / `RoCore.RoTrigger`）——
+  否则后人会把它当成历史包袱删掉，而删掉之后的失败形态恰恰是最难自查的那种；
+- 诊断「模块名 == 顶层类型名」的冲突（模块名从 `Package.swift` 推导，不写死）。
+
+配 **1 条新变异**（把 flag 塞回静态分支 → 必须报红并点名），自检 **7 → 8**（8/8 全中）。
+
+> ⚠️ **冲突不是孤例**：扫全包还有第二处同形的 —— 模块 `RoAdapter` 里也有顶层
+> `public protocol RoAdapter` 且**自引用**（`RoAdapterFactory.create` 返回 `RoAdapter?`）。
+> → 「模块名 == 顶层类型名」是本仓的一种**写法习惯**，不是一处手滑。
+> → 将来真要开 library evolution，改名是**两处**一起改，且牵连 Kotlin 镜像、
+> 冻结向量与三方对账 —— 那是一次**合同变更**，按「改合同 = 改三端 + 冻结向量 + 三方对账」
+> 走，**不在打包脚本里偷偷做**。本轮以「禁用 library evolution」规避。
 
 ## 许可
 
