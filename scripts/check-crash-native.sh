@@ -125,14 +125,14 @@ if [ -n "$CC_BIN" ]; then
       "${CORE_SOURCES[@]}" "$CORE_TEST" \
       -o "$WORK/ro_crash_scene_test"; then
     if run_core_test "$WORK/ro_crash_scene_test"; then
-      ro_pass "纯 C 核心单测通过（$CC_BIN）"
+      ro_pass "纯 C 核心单测通过（${CC_BIN}）"
       C_CORE_OK=1
     else
-      ro_fail "纯 C 核心单测未通过（$CC_BIN）"
+      ro_fail "纯 C 核心单测未通过（${CC_BIN}）"
       exit 1
     fi
   else
-    ro_fail "纯 C 核心编译失败（$CC_BIN）"
+    ro_fail "纯 C 核心编译失败（${CC_BIN}）"
     exit 1
   fi
 elif [ -n "$MSVC_VCVARS" ]; then
@@ -335,7 +335,7 @@ BAT
     ro_note "请把 RO_JAVA_HOME 指向一个 JDK 9+（本仓的兜底候选里已有 JDK 17）"
   fi
 else
-  ro_skip "JNI 桥与 Java 门面的编译：找不到 JDK（$JAVA_HOME_DIR）"
+  ro_skip "JNI 桥与 Java 门面的编译：找不到 JDK（${JAVA_HOME_DIR}）"
 fi
 
 # -----------------------------------------------------------------------------

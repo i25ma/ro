@@ -167,7 +167,7 @@ run_phase_kotlin() {
   set -e
   if [ "$kt_rc" -ne 0 ] || [ ! -f "$kt_out" ]; then
     echo "KOTLIN_PHASE=fail" >>"$PHASE_STATE"
-    ro_fail "Kotlin event_id runner 执行失败（退出码 $kt_rc）"
+    ro_fail "Kotlin event_id runner 执行失败（退出码 ${kt_rc}）"
     ro_note "常见原因：JAVA_HOME 未指向 JDK 17，或 Gradle 不在离线缓存中"
     return 1
   fi

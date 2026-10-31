@@ -114,13 +114,13 @@ BUILD_DIR="$ROOT/$DIST_DIR/xcframework-build"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
-echo "[INFO] 开始构建 XCFramework（product=$PRODUCT，类型=$LIB_TYPE）"
+echo "[INFO] 开始构建 XCFramework（product=${PRODUCT}，类型=${LIB_TYPE}）"
 
 SLICE_ARGS=()
 while IFS=$'\t' read -r sid dest platform label; do
   [ -z "${sid:-}" ] && continue
   archive="$BUILD_DIR/$sid.xcarchive"
-  ro_note "构建 slice：$label（$dest）"
+  ro_note "构建 slice：${label}（${dest}）"
 
   xcodebuild archive \
     -scheme "$PRODUCT" \
@@ -186,7 +186,7 @@ fi
 SLICE_COUNT="$(find "$OUT_DIR/$OUTPUT_NAME" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 EXPECTED_SLICES="$(read_contract slices | wc -l | tr -d ' ')"
 if [ "$SLICE_COUNT" -ne "$EXPECTED_SLICES" ]; then
-  ro_fail "XCFramework 的 slice 数不对：期望 $EXPECTED_SLICES，实际 $SLICE_COUNT"
+  ro_fail "XCFramework 的 slice 数不对：期望 ${EXPECTED_SLICES}，实际 $SLICE_COUNT"
   exit 1
 fi
 ro_pass "XCFramework 含 $SLICE_COUNT 个 slice（与契约一致）"
@@ -234,7 +234,7 @@ if [ "$HEADER_ABI" != "$ABI_VERSION" ]; then
   ro_fail "头文件的 RO_CORE_ABI_VERSION=$HEADER_ABI 与契约的 $ABI_VERSION 不一致"
   exit 1
 fi
-ro_pass "C ABI 版本与契约一致（$ABI_VERSION）"
+ro_pass "C ABI 版本与契约一致（${ABI_VERSION}）"
 
 ro_pass "XCFramework 构建完成：$DIST_DIR/$OUTPUT_NAME"
 exit 0

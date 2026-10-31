@@ -83,12 +83,12 @@ if [ "$SCAN_RC" -eq 2 ]; then
 fi
 
 if [ "$SCAN_RC" -ne 0 ] || [ "$HARD_COUNT" -gt 0 ]; then
-  ro_fail "断言 ③ 失败：开源仓中发现 $HARD_COUNT 处对私有仓的引用（mode=$MODE）"
+  ro_fail "断言 ③ 失败：开源仓中发现 $HARD_COUNT 处对私有仓的引用（mode=${MODE}）"
   ro_note "修复指引：删除对私有仓的 import / URL / 路径 / schema 标识符；服务端地址一律从配置或环境变量读取"
   exit 1
 fi
 
-ro_pass "断言 ③ 通过：开源仓中无对私有仓的引用（mode=$MODE，告警 ${ADVISORY_COUNT} 处）"
+ro_pass "断言 ③ 通过：开源仓中无对私有仓的引用（mode=${MODE}，告警 ${ADVISORY_COUNT} 处）"
 if [ "$ADVISORY_COUNT" -gt 0 ]; then
   ro_note "存在 $ADVISORY_COUNT 处 Markdown 散文纯提及（不构成依赖）；"
   ro_note "若要完全禁止，用 RO_SCAN_MODE=strict 运行本脚本"

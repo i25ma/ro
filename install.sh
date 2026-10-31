@@ -89,13 +89,13 @@ usage() {
     cat <<EOF
 用法: install.sh [选项]
 
-安装或升级 ro-cli（默认装到 \$HOME/.local/bin/$BINARY_NAME）
+安装或升级 ro-cli（默认装到 \$HOME/.local/bin/${BINARY_NAME}）
 
 选项:
   --version TAG          安装指定版本（默认取最新 Release）
   --bin-dir DIR          安装目录（默认 \$HOME/.local/bin）
-  --repo OWNER/NAME      托管 Release 的仓库（默认 $REPO）
-  --base-url URL         下载源根（默认 $BASE_URL，用于内网镜像）
+  --repo OWNER/NAME      托管 Release 的仓库（默认 ${REPO}）
+  --base-url URL         下载源根（默认 ${BASE_URL}，用于内网镜像）
   --require-signature    额外用 cosign 验签（需要 cosign 在 PATH 上）
   --check                只打印将要安装的版本与地址，不安装
   --force                即使版本相同也重装
@@ -278,7 +278,7 @@ if [ -z "$TARGET" ] || [ -z "$ARCHIVE" ] || [ -z "$BIN_IN_ARCHIVE" ]; then
 （预编译包覆盖的平台见 release-targets.json 的 platform_map）"
 fi
 
-say "平台:     $PLATFORM_KEY（$TARGET）"
+say "平台:     ${PLATFORM_KEY}（${TARGET}）"
 say "仓库:     $REPO"
 say "下载源:   $BASE_URL"
 
@@ -312,7 +312,7 @@ if [ -x "$EXISTING_BIN" ] && [ "$FORCE" != true ] && [ -n "$VERSION" ]; then
     current="${current#v}"
     want="${VERSION#v}"
     if [ -n "$current" ] && [ "$current" = "$want" ]; then
-        ok "$BINARY_NAME $current 已安装于 $EXISTING_BIN（用 --force 强制重装）"
+        ok "$BINARY_NAME $current 已安装于 ${EXISTING_BIN}（用 --force 强制重装）"
         exit 0
     fi
 fi

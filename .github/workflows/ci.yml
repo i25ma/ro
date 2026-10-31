@@ -172,6 +172,17 @@ jobs:
         run: bash scripts/assert-no-hardcoded-decisions.sh
       - name: 断言 ④ —— 发布产物复扫
         run: bash scripts/assert-private-rescan.sh
+      # Shell 可移植性：`$VAR` 紧跟一个非 ASCII 字符时，bash 会把那个字符
+      # **吃进变量名** → 在 `set -u` 下就是未绑定变量 → 整条脚本当场退出。
+      #
+      # 2026-10-31 的 release 流水线就红在这儿：
+      #     scripts/build-xcframework.sh: line 117: PRODUCT?: unbound variable
+      #
+      # ⚠️ **本机（Git Bash）抓不到它** —— 那里不会把多字节字符吃进变量名，
+      #    同一行代码本机全绿，只有 macOS runner 会炸。
+      #    所以这道门禁是**静态扫描**，不是行为测试。
+      - name: Shell 可移植性（$VAR 不许紧跟多字节字符）+ 守卫自检
+        run: bash scripts/check-shell-portability.sh
       - name: 规范一致性（错误码 / 枚举表 / golden vectors）
         run: bash scripts/check-spec-consistency.sh
       - name: Swift 侧静态自洽（模块依赖 / 分隔符 / 跨端组件对等）
@@ -368,7 +379,7 @@ jobs:
           set -e
           if [ "$rc" -ne 0 ] || [ ! -f out/plan.bin ]; then
             echo "produced=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=未实现::ro-cli build 尚未产出 plan.bin（退出码 $rc）→ 跳过跨平台确定性比对"
+            echo "::notice title=未实现::ro-cli build 尚未产出 plan.bin（退出码 ${rc}）→ 跳过跨平台确定性比对"
           else
             echo "produced=true" >> "$GITHUB_OUTPUT"
           fi

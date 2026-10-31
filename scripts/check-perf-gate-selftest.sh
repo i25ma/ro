@@ -77,7 +77,7 @@ expect_fail() {
   shift 2
   run_gate "$report"
   if [ "$RUN_RC" -eq 0 ]; then
-    ro_fail "$name：期望闸门变红，但它退出了 0"
+    ro_fail "${name}：期望闸门变红，但它退出了 0"
     printf '%s\n' "$RUN_OUT"
     FAILED=1
     return
@@ -91,27 +91,27 @@ expect_fail() {
     esac
   done
   if [ -n "$missing" ]; then
-    ro_fail "$name：变红了，但输出里没有点名失败原因，缺少：$missing"
+    ro_fail "${name}：变红了，但输出里没有点名失败原因，缺少：$missing"
     printf '%s\n' "$RUN_OUT"
     FAILED=1
     return
   fi
-  ro_pass "$name：变红且点名了失败原因（$# 段关键信息齐全）"
+  ro_pass "${name}：变红且点名了失败原因（$# 段关键信息齐全）"
 }
 
 expect_pass() {
   local name="$1" report="$2"
   run_gate "$report"
   if [ "$RUN_RC" -ne 0 ]; then
-    ro_fail "$name：期望闸门放行，但它退出了 $RUN_RC"
+    ro_fail "${name}：期望闸门放行，但它退出了 $RUN_RC"
     printf '%s\n' "$RUN_OUT"
     FAILED=1
     return
   fi
   case "$RUN_OUT" in
-    *"[PASS]"*) ro_pass "$name：放行且给出 PASS" ;;
+    *"[PASS]"*) ro_pass "${name}：放行且给出 PASS" ;;
     *)
-      ro_fail "$name：退出码是 0，但输出里没有 PASS —— 它可能走的是 SKIP 分支（这不算放行）"
+      ro_fail "${name}：退出码是 0，但输出里没有 PASS —— 它可能走的是 SKIP 分支（这不算放行）"
       printf '%s\n' "$RUN_OUT"
       FAILED=1
       ;;

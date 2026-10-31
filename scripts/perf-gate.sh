@@ -63,12 +63,12 @@ REPORT="${1:-$ROOT/harness/reports/perf-report.json}"
 THRESHOLDS="${2:-$ROOT/harness/perf-thresholds.yaml}"
 
 if [ ! -f "$REPORT" ]; then
-  ro_skip "性能闸门跳过：未找到性能报告（$REPORT）"
+  ro_skip "性能闸门跳过：未找到性能报告（${REPORT}）"
   ro_note "真机报告由 harness/{android,ios} 产出，本环境不具备真机条件"
   exit 0
 fi
 if [ ! -f "$THRESHOLDS" ]; then
-  ro_skip "性能闸门跳过：未找到阈值文件（$THRESHOLDS）"
+  ro_skip "性能闸门跳过：未找到阈值文件（${THRESHOLDS}）"
   exit 0
 fi
 
@@ -141,14 +141,14 @@ check_metric() {
   done
 
   if [ -z "$threshold" ]; then
-    ro_skip "$label：阈值文件中未配置该项（键名见脚本注释）"
+    ro_skip "${label}：阈值文件中未配置该项（键名见脚本注释）"
     return 0
   fi
 
   local value
   value="$(report_get "$REPORT" "${report_paths[@]}")"
   if [ -z "$value" ]; then
-    ro_fail "$label：性能报告中找不到对应字段（尝试过：${report_paths[*]}）"
+    ro_fail "${label}：性能报告中找不到对应字段（尝试过：${report_paths[*]}）"
     FAILED=1
     return 0
   fi
@@ -157,10 +157,10 @@ check_metric() {
   limit_in_report="$(awk -v t="$threshold" -v m="$multiplier" 'BEGIN { printf "%.6f", (t + 0) * (m + 0) }')"
 
   if num_gt "$value" "$limit_in_report"; then
-    ro_fail "$label：delta = $value $unit 超过阈值 $threshold $unit（键 $threshold_key）"
+    ro_fail "${label}：delta = $value $unit 超过阈值 $threshold ${unit}（键 ${threshold_key}）"
     FAILED=1
   else
-    ro_pass "$label：delta = $value $unit，未超过阈值 $threshold $unit"
+    ro_pass "${label}：delta = $value ${unit}，未超过阈值 $threshold $unit"
   fi
 }
 

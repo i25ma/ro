@@ -206,13 +206,15 @@ MUTATIONS: list[tuple[str, tuple[tuple[str, str], ...], str, tuple]] = [
         "M12 公开期签名混入仓库自有密钥",
         (
             (
-                "          cosign sign-blob --yes --bundle \\\n"
+                '          cosign sign-blob --yes \\\n'
                 '            --tlog-upload="$REPO_IS_PUBLIC" \\\n'
-                '            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"\n',
-                "          cosign sign-blob --yes --bundle \\\n"
+                '            --bundle "${{ matrix.archive }}.sigstore.json" \\\n'
+                '            "${{ matrix.archive }}"\n',
+                '          cosign sign-blob --yes \\\n'
                 '            --key ../cosign.key \\\n'
                 '            --tlog-upload="$REPO_IS_PUBLIC" \\\n'
-                '            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"\n',
+                '            --bundle "${{ matrix.archive }}.sigstore.json" \\\n'
+                '            "${{ matrix.archive }}"\n',
             ),
         ),
         "不用仓库自有密钥",
@@ -278,6 +280,31 @@ MUTATIONS.extend(
                 ),
             ),
         ),
+    # M18 复现 2026-10-31 那次事故的**参数形态**：
+    # `--bundle` 不给值 → 它把 `--key` 当成自己的值 → `--key` 没传进去
+    # （cosign 退回 keyless）、私钥路径变成位置参数（去签私钥）、
+    # bundle 被写到一个名为 `--key` 的文件里。
+    #
+    # ⚠️ 这条用例的存在理由：**当时的断言只看「命令里有没有 `--key`」**，
+    # 而那**全绿放行**了这次事故 —— 字符串出现过，参数却被吃掉了。
+    (
+        "M18 cosign 签名的 --bundle 不给值（2026-10-31 事故形态）",
+        (
+            (
+                '          cosign sign-blob --yes \\\n'
+                '            --key ../cosign.key \\\n'
+                '            --tlog-upload="$REPO_IS_PUBLIC" \\\n'
+                '            --bundle "${{ matrix.archive }}.sigstore.json" \\\n'
+                '            "${{ matrix.archive }}"\n',
+                '          cosign sign-blob --yes  --bundle \\\n'
+                '            --key ../cosign.key \\\n'
+                '            --tlog-upload="$REPO_IS_PUBLIC" \\\n'
+                '            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"\n',
+            ),
+        ),
+        "恰好有一个位置参数",
+        (),
+    ),
     ]
 )
 

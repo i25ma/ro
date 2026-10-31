@@ -107,7 +107,7 @@ run_install() {
         sh "$ROOT/install.sh" --base-url "$BASE" --bin-dir "$bindir" "$@" 2>&1
 }
 
-echo "=== 在线安装器 · 端到端测试（mock Release @ $BASE） ==="
+echo "=== 在线安装器 · 端到端测试（mock Release @ ${BASE}） ==="
 
 # -----------------------------------------------------------------------------
 # 用例 1：--check 只打印地址，不安装

@@ -46,7 +46,87 @@
 自动恢复，不依赖任何人记得把开关改回来。
 
 两期的模型不许混 —— 公开仓的门禁 `scripts/check-release-plan.sh` 有断言 14 盯着，
-并配 17 个变异用例（拆掉任一条保护即当场报红并点名正确理由）。
+并配 18 个变异用例（拆掉任一条保护即当场报红并点名正确理由）。
+
+## cosign 的 CLI 契约
+
+2026-10-31 第一次真跑流水线就炸在这里，值得把契约写下来：
+
+```
+cosign sign-blob [flags] <blob>
+  --bundle=''      把验证所需的一切写进这个 FILE      ← 要吃一个值
+  --key=''         私钥文件路径 / KMS URI             ← 要吃一个值
+  --tlog-upload=true                                      ← 布尔（v3 已删）
+  -y, --yes=false
+```
+
+**位置参数恰好一个** —— 那个就是被签名的文件。
+
+### 参数顺序为什么是陷阱
+
+pflag 对「要吃一个值」的 flag **无条件**取下一个 token，**哪怕那个 token 看起来像
+另一个 flag**。所以事故形态：
+
+```bash
+cosign sign-blob --yes --bundle --key ../cosign.key ...
+```
+
+会被解析成「`--bundle` 的值 = `--key`」！后果是**三重**的：
+
+- `--key` 这个 flag **根本没传进去** → cosign 退回 **keyless**
+  （私有期于是去 Fulcio 申请带仓库 URI 的证书 → 仓库身份进了公开 CT 日志，
+  **撤不回来**）；
+- 真正的私钥路径变成了**位置参数** → cosign 去签**私钥文件**；
+- bundle 被写到一个名为 `--key` 的文件里 → 产物里根本没有 `.sigstore.json`。
+
+正确写法是**给 `--bundle` 一个明确的值，并且只留一个位置参数**：
+
+```bash
+cosign sign-blob --yes --key ../cosign.key --tlog-upload="$REPO_IS_PUBLIC" \
+  --bundle "<产物>.sigstore.json" "<产物>"
+```
+
+（本机用 **cosign v2.5.2** 实测过这个形态：`Using payload from: blob.bin` /
+`Wrote bundle to file blob.bin.sigstore.json` / 退出码 0，
+再 `cosign verify-blob --key cosign.pub --insecure-ignore-tlog` → `Verified OK`。）
+
+### 谁在盯着
+
+**断言 18** 判的是**参数结构**，不是「有没有某个 flag」：
+
+| 检查 | 判什么 |
+|---|---|
+| `--bundle` 有明确的值 | 不能是另一个 flag —— 那正是 pflag 的取值规则 |
+| 恰好一个位置参数 | 多了就说明某个 flag 的**值**被当成了参数（`--bundle` 吃掉 `--key` 时，私钥路径就会变成位置参数） |
+| bundle 名与签名对象逐字对应 | `X` ↔ `X.sigstore.json`，否则验签侧在 Release 上找不到 bundle |
+
+**为什么必须换判据**：事故之前，断言只看「命令里有没有 `--key` / `--tlog-upload`」——
+字符串确实出现过，参数却被吃掉了 → 那批断言**全绿放行**了这次事故。
+
+变异用例 **M18** 把形态改回事故形态，门禁必须当场报红并点名「恰好有一个位置参数」。
+
+### cosign 的版本要钉死
+
+workflow 里写死 `cosign-release: 'v2.5.2'`：cosign **v3 已经删掉了 `--tlog-upload`**，
+而「私有期不写透明日志」正靠它实现。`sigstore/cosign-installer@v3` 的默认值会随其
+大版本升级漂移 → **契约不能寄存在别人的默认行为里**。
+
+### 2026-10-31 第一次真跑就炸的两处
+
+除了上面的参数顺序，同一次运行里 xcframework 作业还红在
+`scripts/build-xcframework.sh: line 117: PRODUCT?: unbound variable` ——
+`$VAR` 后面紧跟一个多字节字符时，bash 会把那个字符**吃进变量名**。
+
+那道缺陷由 `scripts/check-shell-portability.sh` 守着（静态扫描 + 11 条自检），
+细节见仓根 `README.md` 与 `tools/check_shell_portability.py`。
+
+**不可消除的暴露**（必须说清楚）：那次失败的运行误走了 keyless，4 个作业都拿到了
+Fulcio 证书 → **证书里带仓库 URI**（仓库名 + workflow 路径 + tag `v0.1.0`），
+其 SCT 进了**公开的 CT 日志** → **撤不回来**。私钥材料本身**没有泄漏**
+（bundle 写到了一个名为 `--key` 的文件，未上传）。
+
+这是「私有期不写透明日志」这条规则**第一次被真实触发**的代价 ——
+而它同时证明了那道断言存在是有意义的。
 
 ## 版本与 tag 的约定
 

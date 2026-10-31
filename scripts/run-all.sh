@@ -34,6 +34,7 @@
 #  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（检查项编号范围**不写死**，由脚本从检查器的 SUMMARY 行取）+ 检查器自检
 #  21. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
 #  22. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
+#  23. check-shell-portability.sh         Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
 #
 # 退出码
 # ------
@@ -119,6 +120,14 @@ run_one "check-kotlin-coverage.sh" "Kotlin 覆盖率（语句覆盖率）"
 # **不需要 Unity，也不需要 licence**——它对的是「四层的方法名与实参是否一致」，
 # 而这正是「改了名字忘了改另一层」这类静默失效的克星。
 run_one "check-unity-telemetry.sh" "Unity 遥测链路（四层对账）"
+# Shell 可移植性：变量引用紧跟非 ASCII 字符 → bash 把那个字符吃进变量名 →
+# `set -u` 报 unbound variable。**本机 Git Bash 抓不到**（四种 locale 都不炸），
+# 只有 macOS runner 会 → 只能静态扫。带守卫自检（注入缺陷必须被抓到）。
+#
+# ⚠️ 这一行**自己**就踩过一次同类坑：标签里写成 `$VAR`（真的变量引用），
+#    而 `VAR` 没有定义 → `set -u` 当场 unbound variable → 整条门禁总线退出。
+#    标签是给人看的文案，**不该引用变量**。
+run_one "check-shell-portability.sh" "Shell 可移植性（变量名不许紧跟多字节字符）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

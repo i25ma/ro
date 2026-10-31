@@ -75,7 +75,7 @@ fi
 if [ "$KOTLIN_OK" -eq 0 ] || [ -z "$SWIFT_MODE" ]; then
   ro_skip "跨端 golden 一致性检查跳过：端上 Core 实现尚未齐备"
   [ "$KOTLIN_OK" -eq 0 ] && ro_note "缺少 Kotlin runner：期望 $KOTLIN_DIR/gradlew + build.gradle.kts（任务 goldenRun）"
-  [ -z "$SWIFT_MODE" ] && ro_note "缺少 Swift runner：期望 $SWIFT_RUNNER（swift build 后生成），或镜像 $SWIFT_MIRROR"
+  [ -z "$SWIFT_MODE" ] && ro_note "缺少 Swift runner：期望 ${SWIFT_RUNNER}（swift build 后生成），或镜像 $SWIFT_MIRROR"
   ro_note "runner 契约见 scripts/GOLDEN-RUNNER-CONTRACT.md"
   exit 0
 fi
@@ -113,7 +113,7 @@ set +e
 KT_RC=$?
 set -e
 if [ "$KT_RC" -ne 0 ] || [ ! -f "$KT_OUT" ]; then
-  ro_fail "Kotlin golden runner 执行失败（退出码 $KT_RC）"
+  ro_fail "Kotlin golden runner 执行失败（退出码 ${KT_RC}）"
   ro_note "常见原因：JAVA_HOME 未指向 JDK 17，或 Gradle 不在离线缓存中"
   exit 1
 fi
@@ -126,7 +126,7 @@ if [ "$SWIFT_MODE" = "runner" ]; then
   SW_RC=$?
   set -e
   if [ "$SW_RC" -ne 0 ] || [ ! -f "$SW_OUT" ]; then
-    ro_fail "Swift golden runner 执行失败（退出码 $SW_RC）"
+    ro_fail "Swift golden runner 执行失败（退出码 ${SW_RC}）"
     exit 1
   fi
 else
@@ -139,7 +139,7 @@ else
   SW_RC=$?
   set -e
   if [ "$SW_RC" -ne 0 ] || [ ! -f "$SW_OUT" ]; then
-    ro_fail "Swift 镜像执行失败（退出码 $SW_RC）"
+    ro_fail "Swift 镜像执行失败（退出码 ${SW_RC}）"
     exit 1
   fi
 fi

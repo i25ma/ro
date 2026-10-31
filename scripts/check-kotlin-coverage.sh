@@ -107,7 +107,7 @@ set +e
 rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then
-    ro_fail "Kotlin 覆盖率任务失败（gradlew jacocoReport 退出码 $rc）"
+    ro_fail "Kotlin 覆盖率任务失败（gradlew jacocoReport 退出码 ${rc}）"
     exit 1
 fi
 

@@ -49,7 +49,7 @@ ROOT="${1:-$RO_REPO_ROOT}"
 SWIFT_DIR="$ROOT/core/swift"
 
 if [ ! -d "$SWIFT_DIR" ]; then
-  ro_skip "Swift 目录不存在（$SWIFT_DIR）"
+  ro_skip "Swift 目录不存在（${SWIFT_DIR}）"
   exit 0
 fi
 

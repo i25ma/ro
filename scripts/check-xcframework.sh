@@ -86,7 +86,7 @@ MIN_IOS="$(printf '%s\n' "$CONTRACT_OUT" | sed -n '7p')"
 SLICE_LINES="$(printf '%s\n' "$CONTRACT_OUT" | sed -n '8,$p')"
 SLICE_COUNT="$(printf '%s\n' "$SLICE_LINES" | grep -c . || true)"
 
-ro_pass "打包契约自洽：product=$PRODUCT，slice 数=$SLICE_COUNT，最低 iOS $MIN_IOS"
+ro_pass "打包契约自洽：product=${PRODUCT}，slice 数=${SLICE_COUNT}，最低 iOS $MIN_IOS"
 
 # ---- 2. Package.swift 必须真的声明了这个 product -----------------------------
 PKG_MANIFEST="$ROOT/$PKG_DIR/Package.swift"
@@ -99,14 +99,14 @@ if ! grep -qE "\.library\(name: *\"$PRODUCT\" *, *targets: *\[\"$PRODUCT\" *\]\)
   fail "Package.swift 里没有声明 .library(name: \"$PRODUCT\", targets: [\"$PRODUCT\"])"
   exit 1
 fi
-ro_pass "Package.swift 声明了 product「$PRODUCT」"
+ro_pass "Package.swift 声明了 product「${PRODUCT}」"
 
 # targets 里也必须有同名 target（否则 product 指向不存在的 target）
 if ! grep -qE "\.target\(name: *\"$PRODUCT\"" "$PKG_MANIFEST"; then
   fail "Package.swift 的 targets 里没有 .target(name: \"$PRODUCT\")"
   exit 1
 fi
-ro_pass "Package.swift 的 targets 里存在 target「$PRODUCT」"
+ro_pass "Package.swift 的 targets 里存在 target「${PRODUCT}」"
 
 # ---- 3. 零外部依赖：打包时不能去网上拉东西 -----------------------------------
 if grep -nE '\.package\(|url: *"(https?|git)' "$PKG_MANIFEST" >/dev/null; then
@@ -128,7 +128,7 @@ if [ "$HEADER_ABI" != "$ABI_VERSION" ]; then
   fail "C 头的 RO_CORE_ABI_VERSION=$HEADER_ABI 与契约的 $ABI_VERSION 不一致"
   exit 1
 fi
-ro_pass "C 头 RO_CORE_ABI_VERSION 与契约一致（$ABI_VERSION）"
+ro_pass "C 头 RO_CORE_ABI_VERSION 与契约一致（${ABI_VERSION}）"
 
 SYMBOLS="$(grep -oE '\bro_core_[a-z0-9_]+\(' "$HEADER_PATH" | tr -d '(' | sort -u)"
 SYMBOL_COUNT="$(printf '%s\n' "$SYMBOLS" | grep -c . || true)"
@@ -182,7 +182,7 @@ if ! grep -q "$OUTPUT_NAME" "$RELEASE_YML"; then
   fail "release.yml 里没有出现产物名 $OUTPUT_NAME"
   exit 1
 fi
-ro_pass "release.yml 的产物名与契约一致（$OUTPUT_NAME）"
+ro_pass "release.yml 的产物名与契约一致（${OUTPUT_NAME}）"
 
 # ---- 7. 说明：产物字节由 macOS CI 闭合 --------------------------------------
 ro_note "产物字节由 macOS CI 的 xcframework job 闭合（本地无 Xcode，本门禁只管前提）"

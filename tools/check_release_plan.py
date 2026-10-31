@@ -95,6 +95,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -1490,6 +1491,131 @@ def main(argv: list[str]) -> int:
                 "脚本里没有 Cargo.toml —— 它没有版本真源",
             )
 
+    # =====================================================================
+    # 断言 18：cosign 签名命令的**形态**（不是「有没有某个 flag」）
+    # =====================================================================
+    #
+    # 2026-10-31 第一次真跑 release 流水线就炸在这里，根因是**参数顺序**：
+    #
+    #     cosign sign-blob --yes --bundle --key ../cosign.key ...
+    #
+    # `--bundle` 是「要吃一个值」的 flag，而 pflag 取值时
+    # **不看下一个 token 是不是另一个 flag** → `--bundle` 把 `--key`
+    # 当成了自己的值！后果是**三重**的：
+    #   · `--key` 根本没传进去 → cosign 退回 **keyless**
+    #     （私有期于是去 Fulcio 申请带仓库 URI 的证书
+    #      → 仓库身份进了公开 CT 日志，**撤不回来**）；
+    #   · 真正的私钥路径变成了**位置参数** → cosign 去签**私钥文件**；
+    #   · bundle 被写到一个名为 `--key` 的文件里
+    #     → 产物里根本没有 `.sigstore.json`。
+    #
+    # 之前的断言只看「命令里有没有 `--key` / `--tlog-upload`」——
+    # 那只证明**字符串出现过**，证不了**参数没被吃掉**。
+    # 这次事故里那些断言**全绿放行**了。
+    #
+    # 这一组判的是**参数结构**：
+    #   ① `--bundle` 后面必须跟着一个**值**（不能是另一个 flag）；
+    #   ② 位置参数**恰好一个** —— 那个被签名的文件；
+    #   ③ bundle 的路径必须**逐字**等于 `<被签名的文件>.sigstore.json`。
+    # =====================================================================
+
+    # cosign 里「要吃一个值」的 flag（其余都是布尔开关）。
+    #
+    # ⚠️ 这份清单**必须**准：pflag 对这些 flag **无条件**取下一个 token，
+    #    哪怕那个 token 看起来像另一个 flag —— 那正是本次事故的机制。
+    #    清单缺一个 flag，解析出来的位置参数就会**少一个**，缺陷就看不见了。
+    COSIGN_STRING_FLAGS = {
+        "bundle",
+        "key",
+        "certificate",
+        "certificate-chain",
+        "identity-token",
+        "signing-config",
+        "trusted-root",
+        "oidc-client-id",
+        "oidc-client-secret-file",
+        "oidc-provider",
+        "oidc-redirect-url",
+        "slot",
+        "signing-algorithm",
+    }
+
+    def parse_sign_blob(cmd: str) -> tuple[dict, list]:
+        """把一条 `cosign sign-blob` 命令解析成 (flag 值表, 位置参数列表)。
+
+        取值规则**故意与 pflag 一致**：对「要吃值」的 flag **无条件**取下一个
+        token —— 这正是 `--bundle` 会把 `--key` 吃掉的那条规则。
+        """
+        tokens = shlex.split(cmd)
+        # 剥掉「cosign sign-blob」这段前缀 —— 程序名与子命令**也是**位置参数，
+        # 但它们不是「待签名的对象」。不剥掉的话，位置参数恒为 3
+        # （cosign / sign-blob / 文件），「恰好有一个位置参数」这条断言
+        # 就会**永远红** —— 而永远红的断言比没有断言更坏：
+        # 它看起来像在守，实际把门禁钉死了。
+        for i in range(len(tokens) - 1):
+            if tokens[i] == "cosign" and tokens[i + 1] == "sign-blob":
+                tokens = tokens[i + 2:]
+                break
+        flags: dict = {}
+        positionals: list[str] = []
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok.startswith("--"):
+                if "=" in tok:
+                    key, val = tok[2:].split("=", 1)
+                    flags[key] = val
+                    i += 1
+                    continue
+                key = tok[2:]
+                if key in COSIGN_STRING_FLAGS and i + 1 < len(tokens):
+                    flags[key] = tokens[i + 1]
+                    i += 2
+                    continue
+                flags[key] = True
+                i += 1
+                continue
+            positionals.append(tok)
+            i += 1
+        return flags, positionals
+
+    # `sign_cmds` 已在上面算好（同一作用域），这里**直接复用** ——
+    # 不重新绑定，也不重复「workflow 里有 cosign 签名步骤」那条断言：
+    # 重复的标签会让汇总里的断言条数虚高，读起来像门禁在骗人。
+    for idx, cmd in enumerate(sign_cmds, start=1):
+        try:
+            flags, positionals = parse_sign_blob(cmd)
+        except ValueError as exc:
+            check(
+                False,
+                f"第 {idx} 处 cosign 签名的命令形态可解析",
+                f"引号不配对：{exc}",
+            )
+            continue
+        bundle = flags.get("bundle")
+        check(
+            isinstance(bundle, str) and not bundle.startswith("-"),
+            f"第 {idx} 处 cosign 签名的 --bundle 有明确的值",
+            f"命令是 {cmd!r} —— `--bundle` 会把下一个 token 吃掉，"
+            "**哪怕那个 token 看起来像另一个 flag**（pflag 就是这么取的）；"
+            "于是 `--key` 根本没传进去，cosign 退回 keyless，"
+            "而私钥路径会变成位置参数被当成待签名的对象",
+        )
+        check(
+            len(positionals) == 1,
+            f"第 {idx} 处 cosign 签名恰好有一个位置参数",
+            f"位置参数是 {positionals} —— 多了就说明某个 flag 的**值**"
+            "被当成了参数（`--bundle` 吃掉 `--key` 时，私钥路径就会变成位置参数，"
+            "cosign 会去签私钥而不是产物）",
+        )
+        if isinstance(bundle, str) and len(positionals) == 1:
+            check(
+                bundle == positionals[0] + ".sigstore.json",
+                f"第 {idx} 处 cosign 签名的 bundle 名与签名对象逐字对应",
+                f"bundle 写的是 {bundle!r}，签名对象是 {positionals[0]!r} —— "
+                "两者必须逐字对应，否则验签侧在 Release 上找不到 bundle",
+            )
+
     print()
     if failures:
         print(f"[FAIL] 发布计划门禁失败：{len(failures)} 项断言未通过", file=sys.stderr)
@@ -1500,6 +1626,7 @@ def main(argv: list[str]) -> int:
     print("       · 每个产物声明自己的环境需求；Windows 的 ro-cli 不需要 Xcode。")
     print("       · 同类产物的处理逻辑逐项一致 —— Windows 与 Linux 走同一条路径。")
     print("       · Apple 专属工具链只出现在 apple 渠道；每一个产物都被验签。")
+    print("       · cosign 的参数**结构**是对的：--bundle 有明确的值，只有一个位置参数。")
     return 0
 
 

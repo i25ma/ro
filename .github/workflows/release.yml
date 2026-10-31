@@ -46,6 +46,34 @@
 #    之类的索引器检索到）。**关掉 Rekor 并不能关掉这一条。**
 #    私有期是否改用仓库自有密钥签名，见闭源仓计划文档里的对应条目。
 #
+# ⚠️ cosign 的 CLI 契约（2026-10-31 第一次真跑才发现）
+# ---------------------------------------------
+# `cosign sign-blob` 的用法是：
+#
+#     cosign sign-blob [flags] <blob>
+#
+# 而 `--bundle` 是一个**要吃一个值**的 flag —— pflag 取值时
+# **不看下一个 token 是不是另一个 flag**。所以
+#
+#     cosign sign-blob --yes --bundle --key ../cosign.key ...
+#
+# 会被解析成「`--bundle` 的值 = `--key`」！后果是**三重**的：
+#   · `--key` 这个 flag **根本没传进去** → cosign 退回 **keyless**
+#     （私有期于是去 Fulcio 申请带仓库 URI 的证书 → 仓库身份进了公开 CT 日志，
+#      那是**撤不回来**的）；
+#   · 真正的私钥路径 `../cosign.key` 变成**位置参数**
+#     → cosign 去签**私钥文件**而不是产物；
+#   · bundle 被写到一个名为 `--key` 的文件里 → 产物里根本没有 `.sigstore.json`。
+#
+# 正确写法：**给 `--bundle` 一个明确的值**，并且**只留一个位置参数**：
+#
+#     cosign sign-blob --yes --key ../cosign.key --tlog-upload=... \
+#       --bundle "<产物>.sigstore.json" "<产物>"
+#
+# 这条形态由 `scripts/check-release-plan.sh` 的**断言 18** 机械守着 ——
+# 它判的是**参数结构**，而不是「有没有某个 flag」：
+# 后者这次**全绿放行**了（命令里确实写着 `--key` 与 `--tlog-upload`）。
+#
 # ⚠️ 权限说明
 #   · provenance job 需要 `id-token: write`（keyless 签名要 OIDC token）
 #     与 `contents: write`（把 provenance 挂到 Release 上）
@@ -195,6 +223,16 @@ jobs:
           ls -l
       - name: 安装 cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          # ⚠️ **必须钉死 cosign 版本**。
+          #
+          # cosign **v3 删掉了 `--tlog-upload`** —— 而「私有期不写透明日志」
+          # 正是靠它实现的。installer 的默认版本会随它自己的大版本升级而变
+          # （现在是 v2.5.2），一旦跳到 v3.x，这个开关就没了，
+          # 私有期会**静默地**开始写 Rekor —— 而那正是这套设计要避免的暴露。
+          #
+          # 钉死 = 契约由**我们自己**定，而不是由 action 的默认值漂移决定。
+          cosign-release: 'v2.5.2'
       - name: 准备私有期签名密钥（仅私有期）
         if: env.REPO_IS_PUBLIC != 'true'
         env:
@@ -213,9 +251,10 @@ jobs:
           #
           # `--tlog-upload` 由仓库可见性驱动：
           #   公开仓 → true  → 照常写 Rekor（透明日志是供应链证明的一部分）
-          cosign sign-blob --yes --bundle \
+          cosign sign-blob --yes \
             --tlog-upload="$REPO_IS_PUBLIC" \
-            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
+            --bundle "${{ matrix.archive }}.sigstore.json" \
+            "${{ matrix.archive }}"
       - name: cosign 签名（私有仓：仓库自有密钥 + 不写透明日志）
         if: env.REPO_IS_PUBLIC != 'true'
         env:
@@ -231,10 +270,11 @@ jobs:
           #
           # 好处：没有证书就**没有证书过期** → 签名**永久可验**
           #（没有 tlog 条目做时间锚时，keyless 签名过了证书有效期就验不过）。
-          cosign sign-blob --yes --bundle \
+          cosign sign-blob --yes \
             --key ../cosign.key \
             --tlog-upload="$REPO_IS_PUBLIC" \
-            "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
+            --bundle "${{ matrix.archive }}.sigstore.json" \
+            "${{ matrix.archive }}"
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
@@ -285,6 +325,16 @@ jobs:
           ls -l
       - name: 安装 cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          # ⚠️ **必须钉死 cosign 版本**。
+          #
+          # cosign **v3 删掉了 `--tlog-upload`** —— 而「私有期不写透明日志」
+          # 正是靠它实现的。installer 的默认版本会随它自己的大版本升级而变
+          # （现在是 v2.5.2），一旦跳到 v3.x，这个开关就没了，
+          # 私有期会**静默地**开始写 Rekor —— 而那正是这套设计要避免的暴露。
+          #
+          # 钉死 = 契约由**我们自己**定，而不是由 action 的默认值漂移决定。
+          cosign-release: 'v2.5.2'
       - name: 准备私有期签名密钥（仅私有期）
         if: env.REPO_IS_PUBLIC != 'true'
         env:
@@ -298,9 +348,10 @@ jobs:
           cd dist
           # 与通用渠道**逐字一致**的签名参数 —— 差别只在 `--tlog-upload` 的
           # 值由可见性驱动（公开仓 true / 私有仓 false）。
-          cosign sign-blob --yes --bundle \
+          cosign sign-blob --yes \
             --tlog-upload="$REPO_IS_PUBLIC" \
-            RoCoreC.xcframework.zip.sigstore.json RoCoreC.xcframework.zip
+            --bundle RoCoreC.xcframework.zip.sigstore.json \
+            RoCoreC.xcframework.zip
       - name: cosign 签名（私有仓：仓库自有密钥 + 不写透明日志）
         if: env.REPO_IS_PUBLIC != 'true'
         env:
@@ -309,10 +360,11 @@ jobs:
           cd dist
           # 与通用渠道**逐字一致**的私有期参数：同样是 `--key ../cosign.key`
           # + `--tlog-upload` 由可见性驱动。
-          cosign sign-blob --yes --bundle \
+          cosign sign-blob --yes \
             --key ../cosign.key \
             --tlog-upload="$REPO_IS_PUBLIC" \
-            RoCoreC.xcframework.zip.sigstore.json RoCoreC.xcframework.zip
+            --bundle RoCoreC.xcframework.zip.sigstore.json \
+            RoCoreC.xcframework.zip
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
@@ -437,6 +489,9 @@ jobs:
           pattern: release-*
           merge-multiple: true
       - uses: sigstore/cosign-installer@v3
+        with:
+          # 钉死 cosign 版本（理由见 build 作业里的说明）。
+          cosign-release: 'v2.5.2'
       - name: 准备私有期签名密钥（仅私有期）
         if: env.REPO_IS_PUBLIC != 'true'
         env:
@@ -450,19 +505,21 @@ jobs:
           cd dist
           # 与产物归档**同一个** tlog 开关 —— 签名与验签的口径必须一致，
           # 否则「签的时候没写 tlog，验的时候却去 tlog 里找」必然失败。
-          cosign sign-blob --yes --bundle \
+          cosign sign-blob --yes \
             --tlog-upload="$REPO_IS_PUBLIC" \
-            SHA256SUMS.sigstore.json SHA256SUMS
+            --bundle SHA256SUMS.sigstore.json \
+            SHA256SUMS
       - name: 签名 SHA256SUMS（私有仓：仓库自有密钥 + 不写透明日志）
         if: env.REPO_IS_PUBLIC != 'true'
         env:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           cd dist
-          cosign sign-blob --yes --bundle \
+          cosign sign-blob --yes \
             --key ../cosign.key \
             --tlog-upload="$REPO_IS_PUBLIC" \
-            SHA256SUMS.sigstore.json SHA256SUMS
+            --bundle SHA256SUMS.sigstore.json \
+            SHA256SUMS
       - name: 创建或更新 Release
         env:
           TAG: ${{ github.ref_name }}
@@ -527,6 +584,9 @@ jobs:
         shell: bash
     steps:
       - uses: sigstore/cosign-installer@v3
+        with:
+          # 钉死 cosign 版本（理由见 build 作业里的说明）。
+          cosign-release: 'v2.5.2'
       - name: 列出 Release 资产
         run: |
           gh release view "${{ github.ref_name }}" --json assets --jq '.assets[].name' > assets.txt

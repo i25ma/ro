@@ -76,7 +76,7 @@ fi
 # ---------------------------------------------------------------------------
 VECTORS="$ROOT/golden/core/vectors.json"
 if [ ! -f "$VECTORS" ]; then
-  ro_fail "S-5 失败：golden 向量文件不存在（$VECTORS）"
+  ro_fail "S-5 失败：golden 向量文件不存在（${VECTORS}）"
   FAILED=1
 else
   TMP_VEC="$(mktemp)"

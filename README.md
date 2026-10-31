@@ -156,7 +156,7 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 
 > 这几条不变量由 `scripts/check-release-plan.sh` 机械守着 ——
 > 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
-> 门禁共 **165** 项断言，其中 **17 组关键保护**都做过**变异验证**：
+> 门禁共 **183** 项断言，其中 **18 组关键保护**都做过**变异验证**：
 > 把每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
 
 ### 发布产物的环境需求
@@ -190,6 +190,25 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 
 完整形态（谁在盯着、怎么改版本号、哪些 `0.1.0` **不属于**发布版本）
 见 [`release/README.md`](release/README.md#版本与-tag-的约定)。
+
+### 第一次真跑流水线（2026-10-31）红了两处
+
+tag `v0.1.0` 的第一次运行红了 5 个作业（4 个 CLI + xcframework）。
+两处的根因是同一个形状：**「看起来对」的东西，在真环境里不是那样**。
+两处现在都有机械守卫 + 变异验证。
+
+| 事故 | 根因 | 现在谁在盯着 |
+|---|---|---|
+| 4 个 CLI 作业红 | `cosign sign-blob --yes --bundle --key …` —— `--bundle` 是**要吃一个值**的 flag，而 pflag 取值时**不看下一个 token 是不是另一个 flag** → 它把 `--key` 吃成了自己的值 | 断言 18（判**参数结构**，不是「有没有某个 flag」）+ 变异 M18 |
+| xcframework 作业红 | `echo "…（product=$PRODUCT，类型=…）"` —— `$PRODUCT` 后面紧跟一个**全角逗号**，bash 把那个字符**吃进变量名** → `set -u` 报 `unbound variable` | `scripts/check-shell-portability.sh`（静态扫描）+ 11 条自检 |
+
+第二处**本机抓不到**：本机是 Git Bash（bash 5.x + MSYS2），那里**不会**把多字节字符
+吃进变量名 —— 同一行代码本机**全绿**（实测 C / POSIX / en_US.UTF-8 / C.UTF-8 四种
+locale 全都正常），只有 macOS runner 会。所以它**只能**是静态扫描：
+任何「靠本机跑一遍来发现」的检查，在本机都会返回「没问题」。
+
+两处的详细形态、以及那次事故留下的**不可消除的暴露**（误走 keyless，
+仓库 URI 进了公开的 CT 日志，撤不回来）见 [`release/README.md`](release/README.md)。
 
 ## 许可
 

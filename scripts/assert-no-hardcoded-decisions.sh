@@ -58,7 +58,7 @@ FAILED=0
 # ②-A：spec/*.json 的字段名检查
 # ---------------------------------------------------------------------------
 if [ ! -d "$SPEC_DIR" ]; then
-  ro_fail "断言 ②-A 失败：spec/ 目录不存在（$SPEC_DIR）"
+  ro_fail "断言 ②-A 失败：spec/ 目录不存在（${SPEC_DIR}）"
   FAILED=1
 else
   TMP="$(mktemp)"
