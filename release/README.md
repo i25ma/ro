@@ -128,6 +128,77 @@ Fulcio 证书 → **证书里带仓库 URI**（仓库名 + workflow 路径 + tag
 这是「私有期不写透明日志」这条规则**第一次被真实触发**的代价 ——
 而它同时证明了那道断言存在是有意义的。
 
+### 2026-10-31 第二次真跑：`collect` 红在一个 glob 上
+
+参数结构修好后重打 tag 再跑 —— **4 个 CLI 作业全绿**（含 cosign 签名），
+但 `collect` 红了：
+
+```
+sha256sum: '*.zip': No such file or directory
+Error: Process completed with exit code 1
+```
+
+**Release 没建、附件没上传 —— 一个产物都没发出去。**
+
+#### 根因：软依赖被步骤体悄悄变回硬依赖
+
+`collect` 要给所有产物算 SHA-256 清单。原来的写法是：
+
+```bash
+sha256sum *.tar.gz *.zip sbom.cdx.json > SHA256SUMS
+```
+
+**没有 `.zip` 时**（iOS 产物缺席），bash 把**不匹配的 glob 原样**传给 sha256sum →
+它去算一个叫 `*.zip` 的文件 → 报错 → 步骤红 → collect 红。
+
+而 `release-targets.json` 里 `ro-core-ios-xcframework` 写的是 **`required: false`**，
+`collect` 的 `if:` 表达式也**确实**声明了「iOS 只是软依赖」——
+**但步骤体自己兑现不了那个软依赖**。
+
+> **为什么静态断言没抓到**：门禁判的是 `if:` 表达式，**看不见步骤体**。
+> 「可选产物缺席」是一条**行为**约定，只能**真跑**那段 `run:` 来验。
+
+#### 修法
+
+```bash
+set -euo pipefail
+shopt -s nullglob
+files=(*.tar.gz *.zip sbom.cdx.json)
+```
+
+- `nullglob` 让**不匹配的 glob 变成空**（而不是原样传下去）；
+- **必发产物清单从 `release-targets.json` 推导**（不在 workflow 里写死计数）；
+- 可选产物缺席 → 打 `::notice::`，**不当失败**。
+
+> **顺带一个跨平台缺陷**（只有本机验得出）：Python 在 Windows 文本模式下把 `\n`
+> 翻译成 `\r\n`，命令替换只剥**尾部**换行 → 清单里每个文件名都带一个 `\r`
+> → 每个**必发**产物都被误报缺失 → collect 红。
+> GitHub 上有 `windows-latest` runner → 那会**真的**卡住发布。修法：`| tr -d '\r'`。
+
+#### 谁在盯着
+
+`tools/selftest_collect_shasums.py`（接在 `scripts/check-release-plan.sh` 第三步）：
+
+- 把「生成 SHA256SUMS」那段 `run:` 从 `release.yml` 里**抠出来真跑**（真 bash）；
+- 场景一：**缺可选产物** → 必须**仍然成功**，且清单里有全部必发归档 + sbom；
+- 场景二：产物齐全 → 清单里必须含可选归档；
+- 变异一：删掉 `nullglob` → 必须失败；
+- 变异二：换回**完整事故形态**（去 `nullglob` + 裸 glob）→ 必须失败。
+
+> ⚠️ 变异二最初写成「只换回裸 glob、留着 `nullglob`」—— **它逃过了**。
+> 因为那**不是**缺陷形态（`nullglob` 在，裸 glob 也不会炸）。
+> **变异没红先怀疑变异本身**，不是先怀疑守卫。
+
+### 2026-10-31 第二次真跑：iOS 产物缺席（xcframework 作业）
+
+xcframework 作业没出产物 → 上面那个 glob 才炸。
+该作业本身**还没有 macOS 日志**，所以**首因仍未确定** ——
+本轮只修掉了四处**读代码即可确定**的缺陷（工作目录 / 静态库不能用 `archive` /
+Mach-O 符号的前导下划线 / 契约 slice 的键序），详见仓根 `README.md`。
+
+它由 `scripts/check-xcframework.sh` 的 5b 段机械钉住 +
+`tools/selftest_xcframework_gate.py` 做变异验证（5 条）。
+
 ## 版本与 tag 的约定
 
 **版本真源** = 仓根 `Cargo.toml` 的 `[workspace.package] version`（**唯一真源**）。

@@ -158,6 +158,11 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 > 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
 > 门禁共 **183** 项断言，其中 **18 组关键保护**都做过**变异验证**：
 > 把每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
+>
+> 另有**一条行为级**的守护（`tools/selftest_collect_shasums.py`）：
+> 静态断言判的是 `if:` 表达式，**看不见步骤体** —— 而「可选产物缺席」
+> 这条软依赖**必须由步骤体自己兑现**。所以那一段 `run:` 会被**抠出来真跑**：
+> 缺 `.zip` 时必须**仍然成功**，且清单里必须齐全。
 
 ### 发布产物的环境需求
 
@@ -209,6 +214,60 @@ locale 全都正常），只有 macOS runner 会。所以它**只能**是静态�
 
 两处的详细形态、以及那次事故留下的**不可消除的暴露**（误走 keyless，
 仓库 URI 进了公开的 CT 日志，撤不回来）见 [`release/README.md`](release/README.md)。
+
+### 第二次真跑流水线（2026-10-31）：4 个 CLI 绿了，collect 红在一个 glob 上
+
+tag `v0.1.0` 重打到修好 cosign 参数结构之后的提交再跑 ——
+**4 个 CLI 作业全绿**（含 cosign 签名），但 `collect` 红了：
+
+```
+sha256sum: '*.zip': No such file or directory
+Error: Process completed with exit code 1
+```
+
+于是**一个产物都没发出去**（Release 没建、附件没上传）。
+
+| 事故 | 根因 | 现在谁在盯着 |
+|---|---|---|
+| `collect` 红 | `sha256sum *.tar.gz *.zip sbom.cdx.json` —— 没有 `.zip` 时 bash 把**不匹配的 glob 原样**传给 sha256sum → 报错 → 步骤红 → collect 红 | `tools/selftest_collect_shasums.py`（把那段 `run:` 抠出来**真跑**：缺可选产物必须仍成功）+ 2 条变异 |
+| iOS 产物缺席 | xcframework 作业没出产物 —— 原因见下节 | `scripts/check-xcframework.sh` 的 5b 段 + 5 条变异 |
+
+这一处最刺眼的地方在于：**它把「软依赖」悄悄变回了「硬依赖」**。
+`release-targets.json` 里 `ro-core-ios-xcframework` 明明写着 `required: false`
+（「建不成时 CLI 照发」），`collect` 的 `if:` 表达式也确实声明了那个软依赖 ——
+**但步骤体自己兑现不了**。静态断言判 `if:` 表达式，**看不见步骤体** → 漏了。
+
+修法：`set -euo pipefail` + `shopt -s nullglob` + `files=(*.tar.gz *.zip sbom.cdx.json)`；
+**必发产物清单从 `release-targets.json` 推导**（不在 workflow 里写死计数）；
+可选产物缺席时打 `::notice::`，不再当失败。
+
+> **还有一个跨平台的坑，只有本机才验得出**：Python 在 Windows 文本模式下把 `\n`
+> 翻译成 `\r\n`，而命令替换只剥**尾部**换行 → 清单里每个文件名都带一个 `\r`
+> → 每个**必发**产物都被误报缺失 → collect 红。
+> GitHub 上有 `windows-latest` runner → 那会**真的**卡住发布。修法：`| tr -d '\r'`。
+
+### XCFramework 打包链路：四处**读代码就能确定**的缺陷
+
+这条链路**从来没在 macOS CI 上跑通过**（第一次真跑就炸）。本轮修掉四处
+**不需要 macOS 就能确定**的坑 —— 它们各自的失败形态都是「报错离原因很远」：
+
+| # | 缺陷 | 不修的话会看到什么 |
+|---|---|---|
+| ① | `xcodebuild` 从**当前目录**找包，仓根没有 `Package.swift`（它在 `core/swift/`） | 「does not appear to be a Swift package」—— 看着像**包坏了**，实际是**跑错目录** |
+| ② | 契约声明的是 `library_type: static`，而 `xcodebuild archive` **只支持可归档产物**（动态 framework / app） | archive 失败 —— 契约与命令**自相矛盾** |
+| ③ | Mach-O 的 C 符号带**一个前导下划线**（`nm` 打印 `_ro_core_init`），头文件里是 `ro_core_init` | 符号检查**永远**判「缺失」（ELF 没这个下划线 → **只在 macOS 上出现**） |
+| ④ | 契约的 slice 字段靠 **dict 插入顺序**读 | 契约里换个键序 → `destination` 与 `label` 互换 → xcodebuild 拿到不存在的 destination |
+
+打包因此改成**契约驱动**：静态库走 `xcodebuild build`（产物从 `<derivedData>/Build/Products`
+里找出来），动态库走 `archive`；失败时打印产物目录树 + 日志尾部，便于下次定位。
+
+这四处由 `scripts/check-xcframework.sh` 的 **5b 段**机械钉住，并由
+`tools/selftest_xcframework_gate.py` 做**变异验证**（把构建脚本逐条改回那四种形态，
+门禁必须当场报红并**点名正确的理由**；另有一条变异盯着门禁自己的递归哨兵）。
+
+> ⚠️ **还没闭合**：本次修复只覆盖**读代码即可确定**的缺陷。
+> **哪一处是 macOS 上的首因，仍需要「构建 iOS XCFramework」作业的日志才能确定**
+> —— 本机没有 Xcode，那条路**只有 CI 能验**。
 
 ## 许可
 

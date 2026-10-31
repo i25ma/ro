@@ -80,4 +80,25 @@ if [ "$SELFTEST_RC" -ne 0 ]; then
 fi
 ro_pass "私有期可见性开关自检通过（注入缺陷全部被抓到）"
 
+# ---- 「可选产物缺席」这条软依赖的**行为**自检 --------------------------------
+# 静态断言判的是 `if:` 表达式；它**看不见步骤体**。
+# 而 2026-10-31 第一次真跑炸的正是**步骤体里的一个 glob**：
+#   `sha256sum *.tar.gz *.zip sbom.cdx.json` 在没有 .zip 时 → glob 不匹配 →
+#   原样传给 sha256sum → `No such file or directory` → collect 红 →
+#   **一个产物都发不出去** —— 那正是「软依赖」被悄悄变回「硬依赖」。
+#
+# 所以这里做**行为**验证：把那段 `run:` 从 workflow 里抠出来真跑，
+# 缺可选产物时必须**仍然成功**，且两处变异（去掉 nullglob / 换回事故形态）
+# 必须当场失败。
+set +e
+"$PY" "$ROOT/tools/selftest_collect_shasums.py" "$ROOT"
+COLLECT_RC=$?
+set -e
+
+if [ "$COLLECT_RC" -ne 0 ]; then
+  ro_fail "collect 的「可选产物缺席」行为自检未通过 —— 软依赖这条约定没有被真正保证"
+  exit 1
+fi
+ro_pass "collect 的可选产物缺席行为自检通过（缺产物仍成功 + 两处变异都被抓到）"
+
 exit 0

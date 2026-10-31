@@ -167,6 +167,74 @@ if ! grep -qE 'ro_core_\[a-z0-9_\]' "$BUILD_SCRIPT"; then
 fi
 ro_pass "构建脚本从 C 头推导期望符号（无第二份符号清单）"
 
+# ---- 5b. 构建脚本的**形态**：四处只有真环境才会暴露的坑 ------------------
+#
+# 这段脚本**从来没在 macOS CI 上跑通过**（第一次真跑就炸），而下面四条是
+# **读代码就能确定**的 —— 它们各自的失败形态都是「报错离原因很远」：
+#
+#   ① **xcodebuild 跑错目录**：它从当前目录找项目 / 工作区 / 包，仓根没有
+#      `Package.swift` → 报「does not appear to be a Swift package」，
+#      那句话看起来像「包有问题」，实际是「跑错目录了」。
+#   ② **静态库不能用 `archive` 动作**：archive 只支持可归档的产物
+#      （动态 framework / app）；契约声明的正是 static。
+#   ③ **Mach-O 的符号带一个前导下划线**：`nm` 打印 `_ro_core_init`，
+#      头文件里写的是 `ro_core_init` → 直接比对**永远**判「符号缺失」。
+#      （ELF 没有这个下划线 → 这个坑**只**在 macOS 上出现。）
+#   ④ **契约的 slice 字段靠 dict 插入顺序读**：键序一换，
+#      `destination` 与 `label` 就互换 → xcodebuild 拿到不存在的 destination。
+#
+# ⚠️ 这些断言是**静态**的：它们判的是「脚本的形态对不对」，
+#    不是「产物打不打得出来」—— 后者只有 macOS CI 能判定。
+LIB_TYPE="$(sed -n 's/.*"library_type"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONTRACT" | head -n1)"
+case "$LIB_TYPE" in
+  static|dynamic) ;;
+  *)
+    fail "打包契约的 library_type 是 '${LIB_TYPE}' —— 构建脚本不知道该用 archive 还是 build"
+    exit 1
+    ;;
+esac
+ro_pass "打包契约声明了已知的 library_type（${LIB_TYPE}）"
+
+# ⚠️ 判的是**每一次**构建调用都配一次 `cd "$PKG_PATH"` —— 不是「存在一处就行」。
+#    只判存在的话，改坏其中一处它照样绿（而那一处正好是「跑错目录」的那一处）。
+BUILD_CALLS="$(grep -vE '^[[:space:]]*#' "$BUILD_SCRIPT" | grep -cE 'xcodebuild (build|archive)' || true)"
+PKG_CDS="$(grep -c 'cd "\$PKG_PATH"' "$BUILD_SCRIPT" || true)"
+if [ "$PKG_CDS" -eq 0 ] || [ "$PKG_CDS" -lt "$BUILD_CALLS" ]; then
+  fail "构建脚本里每一次 xcodebuild 构建调用都必须在 SwiftPM 包目录里跑（现在 ${PKG_CDS} 处 cd / ${BUILD_CALLS} 处构建调用）—— xcodebuild 从当前目录找包，仓根没有 Package.swift，报错会变成「does not appear to be a Swift package」（看起来像包坏了，其实是跑错目录了）"
+  exit 1
+fi
+ro_pass "构建脚本在 SwiftPM 包目录里跑 xcodebuild（${PKG_CDS} 处 cd 覆盖 ${BUILD_CALLS} 处构建调用）"
+
+if ! grep -qE '\[ "\$LIB_TYPE" = "static" \]' "$BUILD_SCRIPT" \
+  || ! grep -q 'BUILD_ACTION=' "$BUILD_SCRIPT"; then
+  fail "构建脚本没有按契约的 library_type 选构建动作 —— 静态库 product **不可归档**（archive 只支持动态 framework / app），而契约声明的就是 static"
+  exit 1
+fi
+# 契约是 static 时，**静态分支选的动作必须就是 build**。
+# ⚠️ 用 bash 的 `case` 而不是 `grep -A3 | grep -q`：管道里 `grep -q` 提前退出会
+#    给上游发 SIGPIPE → `set -o pipefail` 下整条管道变成 141 → 判断结果翻转。
+STATIC_BRANCH="$(grep -A 3 '\[ "\$LIB_TYPE" = "static" \]' "$BUILD_SCRIPT" || true)"
+case "$STATIC_BRANCH" in
+  *'BUILD_ACTION="build"'*) ;;
+  *)
+    fail "构建脚本的静态分支选的动作不是 build —— 静态库 product 不可归档（archive 只支持动态 framework / app），而契约声明的就是 static"
+    exit 1
+    ;;
+esac
+ro_pass "构建脚本按 library_type 选构建动作（静态库走 build）"
+
+if ! grep -q "sed 's/^_//'" "$BUILD_SCRIPT"; then
+  fail "构建脚本的符号比对没有剥掉 Mach-O 的**前导下划线** —— nm 在 macOS 上打印 _ro_core_init，而头文件里是 ro_core_init → 符号检查**永远**判缺失（这个坑只在 macOS 上出现，本机 Linux 验不到）"
+  exit 1
+fi
+ro_pass "构建脚本的符号比对容忍 Mach-O 的前导下划线"
+
+if ! grep -qE '\("id", *"destination", *"platform", *"label"\)' "$BUILD_SCRIPT"; then
+  fail "构建脚本读契约的 slice 字段时**没有显式按键名** —— 靠 dict 插入顺序的话，契约里换个键序 destination 与 label 就会互换 → xcodebuild 拿到不存在的 destination，报错离原因很远"
+  exit 1
+fi
+ro_pass "构建脚本按显式键名读契约的 slice 字段"
+
 # ---- 6. CI 必须真的接上 ------------------------------------------------------
 if [ ! -f "$RELEASE_YML" ]; then
   fail "找不到 release.yml"
@@ -190,5 +258,41 @@ ro_note "产物字节由 macOS CI 的 xcframework job 闭合（本地无 Xcode�
 if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi
+# ---- 8. 门禁自检：新增那几条断言必须**真的会红** ----------------------------
+# 这一步的作用是**证明上面那组断言不是摆设**：把构建脚本逐条改回
+# 2026-10-31 那几种「只有真环境才会暴露」的形态，门禁必须当场报红，
+# 并**点名正确的理由**。
+#
+# ⚠️ 没有它，一个永远返回 0 的门禁也会全绿 ——
+#    而它看起来像在守着那几件事。
+#
+# ⚠️⚠️ **哨兵 `RO_XCF_SELFTEST=0` 是这个自检能存在的前提。**
+#    本自检的做法是「把门禁连同被测文件拷进临时树、改坏、再跑一遍」——
+#    而本门禁**自己**又会调用本自检 → 不加哨兵就是**无限递归**。
+#    递归的表现极具误导性：临时树里报
+#    「can't open file '.../tools/selftest_xcframework_gate.py'」——
+#    看着像「路径传错了 / 参数错位了」，实际是**递归把自己套进去了**。
+#    哨兵由自检在调用门禁时设置 → 内层门禁跳过本步，递归到此为止。
+#    （哨兵本身也被变异 ⑤ 盯着：摘掉它 → 立刻当场报红。）
+if [ "${RO_XCF_SELFTEST:-1}" = "1" ]; then
+  SELFTEST="$ROOT/tools/selftest_xcframework_gate.py"
+  if [ ! -f "$SELFTEST" ]; then
+    ro_fail "找不到门禁自检脚本：tools/selftest_xcframework_gate.py"
+    exit 1
+  fi
+  set +e
+  "$PY" "$SELFTEST" "$ROOT"
+  SELFTEST_RC=$?
+  set -e
+
+  if [ "$SELFTEST_RC" -ne 0 ]; then
+    ro_fail "门禁自检未通过 —— 上面那组断言不可信（门禁本身可能坏了）"
+    exit 1
+  fi
+  ro_pass "门禁自检通过（五处形态变异全部被抓到）"
+else
+  ro_note "门禁自检在本次调用中被跳过（RO_XCF_SELFTEST=0）—— 这是自检内部再调用门禁的那一层，递归到此为止"
+fi
+
 ro_pass "XCFramework 打包链路门禁通过"
 exit 0

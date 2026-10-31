@@ -40,6 +40,12 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
   C17 CI 测试工程必须在 **包目录之外**，且用 `file:` 正确引用本包、
       并把本包列入 `testables`（否则包里的 Tests/ 不编译 → CI 跑 0 个用例还显示绿）
   C18 Unity CI 的 workflow 必须在 `.github/workflows/` 下，且 licence 串行三道闸齐全
+  C19 Unity CI 拉镜像前腾磁盘，且失败时打印 daemon 日志（真正的失败原因）
+  C20 Unity CI 的 `permissions` 必须给 `checks: write`（否则测试过了作业却红）
+  C21 Unity CI 的 licence 必须先解码成 `.ulf` 原文并校验（存 base64 必挂）
+  C22 Unity CI 写 `GITHUB_ENV` 时结束分隔符必须独占一行
+  C23 Unity CI 的版本矩阵必须**覆盖 package.json 声明的最低支持版本**，
+      且两个 licence 作业的版本表必须**逐项一致**
 
 用法
 ----
@@ -2119,6 +2125,89 @@ def check_c22_unity_ci_env_heredoc(root: str, report: Report) -> None:
 # 入口
 # ---------------------------------------------------------------------------
 
+
+def check_c23_unity_ci_matrix_coverage(root: str, report: Report) -> None:
+    """版本矩阵必须**覆盖 package.json 声明的最低支持版本**，且两个 licence 作业一致。
+
+    **为什么要有这一项**（2026-10-31 把矩阵放开成三个版本时想到的）：
+
+    `package.json` 的 `"unity": "2021.3"` 是一句**对外的承诺** ——
+    「本包支持 Unity 2021.3 及以上」。而矩阵里跑哪些版本，决定这句话**是不是真的**。
+    矩阵缩回一个版本时，这句承诺就**没有一行 CI 在证明它** ——
+    它不会报错，只是悄悄变成了假话。而「假话」的失败形态是最安静的那种：
+    客户拿 2021.3 导入，包能装上、代码能跑，只是我们**从没在那上面试过**。
+
+    同样地，**两个 licence 作业的版本表必须逐项一致**：
+    EditMode 跑 A 版、IL2CPP 跑 B 版 → 「三个版本 × 两个后端全绿」这条
+    T3.1 验收标准在纸面上成立、在实现上落空。
+
+    ⚠️ 这两条都**不是**「版本越多越好」的口味问题 ——
+    它们各自对应一句**已经对外声明过的话**（最低支持版本 / 三个版本 × 两个后端）。
+    """
+    wf_path = os.path.normpath(os.path.join(root, REL_UNITY_CI_WORKFLOW))
+    wf_rel = os.path.relpath(wf_path, root).replace(os.sep, "/")
+    pkg_path = os.path.join(root, REL_PACKAGE_JSON)
+
+    if not os.path.isfile(wf_path):
+        report.fail("C23", wf_rel, "找不到 Unity CI 的 workflow")
+        return
+    if not os.path.isfile(pkg_path):
+        report.fail("C23", REL_PACKAGE_JSON, "文件缺失")
+        return
+
+    try:
+        pkg = json.loads(read_text(pkg_path))
+    except ValueError as exc:
+        report.fail("C23", REL_PACKAGE_JSON, "JSON 非法: %s" % exc)
+        return
+
+    declared = str(pkg.get("unity", "")).strip()
+    if not declared:
+        report.fail("C23", REL_PACKAGE_JSON,
+                    "package.json 没有 `unity` 字段 —— 最低支持版本无从谈起")
+        return
+
+    jobs = _parse_unity_ci_workflow(read_text(wf_path))
+    tables: dict = {}
+    for job_id in UNITY_CI_LICENCE_JOBS:
+        job = jobs.get(job_id)
+        tables[job_id] = list(job["versions"]) if job else []
+
+    # --- 规则一：两个 licence 作业的版本表必须逐项一致 ----------------------
+    first, second = UNITY_CI_LICENCE_JOBS[0], UNITY_CI_LICENCE_JOBS[1]
+    if tables[first] == tables[second]:
+        report.ok()
+    else:
+        report.fail(
+            "C23", wf_rel,
+            "两个 licence 作业的**版本表不一致**：%s = %s，%s = %s —— "
+            "「三个版本 × 两个后端全绿」是 T3.1 的验收标准，"
+            "两个后端跑不同的版本 → 那条标准在纸面上成立、在实现上落空"
+            % (first, tables[first], second, tables[second]),
+        )
+
+    # --- 规则二：**每个**作业的矩阵都必须覆盖 package.json 声明的最低支持版本 ---
+    #
+    # ⚠️ 判**并集**是不够的：并集判会让「删掉 unity-editmode 的 2021.3」
+    # 照样通过 —— 因为 unity-il2cpp 的矩阵里还有它。
+    # 语义要的是「**两个后端都在**最低支持版本上跑过」。
+    major_minor = ".".join(declared.split(".")[:2])
+    for job_id in UNITY_CI_LICENCE_JOBS:
+        covered = [v for v in tables[job_id]
+                   if ".".join(v.split(".")[:2]) == major_minor]
+        if covered:
+            report.ok()
+        else:
+            report.fail(
+                "C23", wf_rel,
+                "作业 `%s` 的版本矩阵**没有覆盖 package.json 声明的最低支持版本** `%s`"
+                "（它的矩阵里只有 %s）—— 那句「支持 %s 及以上」就**没有一行 CI 在证明**，"
+                "它不会报错，只是悄悄变成了假话"
+                % (job_id, declared,
+                   "、".join(tables[job_id]) or "（空）", declared),
+            )
+
+
 CHECKS = (
     ("C1  Android 名字表 ↔ Java 方法", check_c1_android_names),
     ("C2  iOS 名字表 ↔ extern C ↔ DllImport", check_c2_ios_names),
@@ -2147,6 +2236,8 @@ CHECKS = (
      check_c21_unity_ci_licence_payload),
     ("C22 Unity CI 写 GITHUB_ENV 时结束分隔符必须独占一行",
      check_c22_unity_ci_env_heredoc),
+    ("C23 Unity CI 的版本矩阵覆盖最低支持版本且两个作业一致",
+     check_c23_unity_ci_matrix_coverage),
 )
 
 

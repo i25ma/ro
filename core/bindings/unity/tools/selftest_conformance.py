@@ -355,6 +355,16 @@ LICENCE_DECODE_LINE = (
     "| base64 -d > \"$src\"; then\n"
 )
 
+# Unity CI 矩阵的三个版本（**两个作业都必须是这一份** —— C23 盯着）。
+#
+# ⚠️ 这份清单是**用例的注入点**，所以它必须与 workflow 里的原文**逐字一致**；
+# 对不上时自检会打印 BROKEN「注入点不存在」—— 那是**正确**的信号（用例过期了）。
+UNITY_MATRIX_THREE_VERSIONS = (
+    "          - \"2021.3.45f2\"\n"
+    "          - \"2022.3.62f1\"\n"
+    "          - \"6000.3.25f1\"\n"
+)
+
 WORKFLOW_CASES = (
     (
         "C18",
@@ -392,7 +402,11 @@ WORKFLOW_CASES = (
         "C18",
         "unity-editmode 的 unityVersion 矩阵被清空（什么都不跑却显示绿）",
         "unity-editmode",
-        '          - "2022.3.62f1"\n',
+        # ⚠️ 矩阵放开成三个版本后，这条 needle **必须跟着改**：
+        #    原来只删得掉一行 → 矩阵里还剩两个 → **矩阵并不空** →
+        #    那条断言不会红 → 这条变异就会「逃过」（而自检会显示 BROKEN/逃过，
+        #    不会显示「用例过期」）。所以这里删的是**整个列表**。
+        UNITY_MATRIX_THREE_VERSIONS,
         ("unity-editmode", "unityVersion"),
         None,
     ),
@@ -411,6 +425,23 @@ WORKFLOW_CASES = (
         "          - \"2022.3.62f1\"\n",
         ("linux-il2cpp", "2021.3.62f1"),
         "          - \"2021.3.62f1\"\n          - \"2022.3.62f1\"\n",
+    ),
+    # --- C23：矩阵覆盖与两个作业的一致性 ---------------------------------
+    (
+        "C23",
+        "unity-editmode 的矩阵里被删掉了最低支持版本 2021.3",
+        "unity-editmode",
+        "          - \"2021.3.45f2\"\n",
+        ("没有覆盖 package.json 声明的最低支持版本", "unity-editmode"),
+        None,
+    ),
+    (
+        "C23",
+        "unity-il2cpp 的版本表与 unity-editmode 不一致（少跑一个版本）",
+        "unity-il2cpp",
+        UNITY_MATRIX_THREE_VERSIONS,
+        ("版本表不一致", "unity-il2cpp"),
+        "          - \"2021.3.45f2\"\n          - \"2022.3.62f1\"\n",
     ),
     # --- C19：磁盘余量与失败诊断 -------------------------------------------
     (

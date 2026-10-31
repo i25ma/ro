@@ -64,7 +64,7 @@
 | # | 事实 | 处置 |
 |---|---|---|
 | 1 | **需要 Unity licence**：`game-ci/unity-test-runner` 在容器里装 Unity Editor，必须有有效的 `UNITY_LICENSE`（个人或 Pro 的序列号 / 许可证文件）。 | ✅ **已解**（2026-10-30）：走 **Unity Personal 免费 licence**（见 §2.1），三个 secret 已配到仓库 |
-| 2 | **CI 机器要装三个 Unity 版本**：每个版本 ~5GB，`unityVersion` 矩阵意味着缓存要按版本分别保留。 | **第一轮只跑 `2022.3.62f1`**（先验 licence 通路）→ 绿了再放开成三个版本 |
+| 2 | **CI 机器要装三个 Unity 版本**：每个版本 ~5GB，`unityVersion` 矩阵意味着缓存要按版本分别保留。 | ✅ **已放开**（2026-10-31，用户拍板）：矩阵 = `2021.3.45f2` / `2022.3.62f1` / `6000.3.25f1`，两个 licence 作业**都**是三版本 |
 | 3 | **IL2CPP 的 PlayMode 运行需要 Linux IL2CPP 模块**：`unity3d` 镜像自带 Editor，但 IL2CPP 支持要额外确认。 | 待首跑确认 —— `needs` 链把两个失败原因**分开**：licence 不通 → EditMode 红、IL2CPP 跳过；licence 通但缺模块 → EditMode 绿、IL2CPP 红 |
 | 4 | **主 CI 的作业清单由 `ci.yml` 的 owner 维护**：本包不越权改那个文件。 | → 改成**独立 workflow** `.github/workflows/unity-tests.yml`，**不越权改 `ci.yml`** |
 
@@ -145,9 +145,16 @@
    - 静态守卫 **C18** 现在守住这条：workflow 必须在 `.github/workflows/` 下，
      旧位置**不得留副本**。
 5. ✅ **第一次跑只留一个版本**（`2022.3.62f1`）验证 licence 通路，通了再放开矩阵。
-   —— **当前仓库里就是单版本**；放开成三个版本的注释写在那个 workflow 的文件头。
    —— ✅ **2026-10-31：licence 通路已打通** —— `2022.3.62f1` 上 **EditMode 与
      IL2CPP 两个作业都真跑并通过**（**IL2CPP / PlayMode 后端因此闭合**）。
+   —— ✅ **2026-10-31：矩阵已放开**（用户拍板）—— 两个 licence 作业现在都是
+     `2021.3.45f2` / `2022.3.62f1` / `6000.3.25f1` 三个版本。
+     两条新承诺由 **C23** 钉住：两个作业的版本表**逐项一致**；
+     **每个**作业都必须覆盖 `package.json` 声明的最低支持版本 `2021.3`
+     （**逐作业**判定 —— 判并集的话，「删掉一个作业的最低版本」照样能过）。
+   —— ⚠️ **矩阵变宽 = 激活次数翻三倍**（Personal licence 一次只能激活一个）→
+     所以 `max-parallel: 1` 与 `needs: [unity-editmode]` 两道串行闸**必须留着**
+     （§3.3）。整轮会更慢，但**不会随机地红**。
 6. ⚠️ **不要删掉那个 workflow 里的三道闸** —— 见 §3.3。
 
 > **合规自查**：Unity Personal 可商用，但门槛是「与 Unity 相关的项目收入 + 公司总融资额，

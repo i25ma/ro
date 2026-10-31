@@ -20,8 +20,9 @@
 #
 # ## 契约
 # ---------
-# 打什么包、叫什么、几个 slice、最低 iOS 版本 —— 全部来自
-# `core/swift/xcframework-contract.json`。**构建脚本与门禁脚本共用这一份真源。**
+# 打什么包、叫什么、几个 slice、最低 iOS 版本、**静态还是动态** ——
+# 全部来自 `core/swift/xcframework-contract.json`。
+# **构建脚本与门禁脚本共用这一份真源。**
 #
 # ## 本机可跑性
 # --------------
@@ -39,6 +40,26 @@
 #   · `Info.plist` 里列的 slice 数与契约一致
 # 少一个符号就当场失败 —— 一个「打出来了但导不出符号」的 XCFramework
 # 在客户那边表现为链接期报错，那是最难查的一类问题。
+#
+# ## 2026-10-31：这段脚本在 macOS CI 上第一次真跑之前修掉的四处
+# -----------------------------------------------------------
+# 这条链路**从来没在真环境里跑通过**（第一次真跑就炸），而下面四条是**读代码
+# 就能确定**的 —— 它们各自的失败形态都是「报错离原因很远」：
+#
+#   ① **xcodebuild 跑错了目录**。`xcodebuild` 从**当前目录**找项目 / 工作区 / 包；
+#      仓根**没有** `Package.swift`（它在 `core/swift/`）→ 不切目录的话
+#      xcodebuild 直接说「does not appear to be a Swift package」——
+#      那句话看起来像「包有问题」，实际是「跑错目录了」。
+#   ② **静态库不能用 `archive` 动作**。`archive` 只支持**可归档**的产物
+#      （动态 framework / app）；静态库 product 不可归档 →
+#      `xcodebuild archive` 会失败。而契约声明的正是 **static**
+#      （理由见契约里的 `why_static`）→ 契约与命令自相矛盾。
+#   ③ **Mach-O 的符号带一个前导下划线**。`nm` 在 macOS 上打印 `_ro_core_init`，
+#      而头文件里声明的是 `ro_core_init` → 直接比对**永远**判「符号缺失」。
+#      （ELF 没有这个下划线 —— 所以这个缺陷**只**在 macOS 上出现。）
+#   ④ **契约的 slice 字段靠 dict 插入顺序读**。契约文件里换个键序，
+#      `destination` 与 `label` 就会互换 → xcodebuild 拿到一个不存在的
+#      destination → 报错离原因很远。→ 键名**显式**写出。
 #
 # 退出码：0 = 成功（或非 macOS 的 SKIP）；1 = 失败。
 # =============================================================================
@@ -77,7 +98,12 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 value = doc[sys.argv[2]]
 if isinstance(value, list):
     for item in value:
-        print("\t".join(str(item[k]) for k in item))
+        # ⚠️ **键名显式写出**，不靠 dict 的插入顺序 ——
+        #    契约文件里换个键序，`destination` 与 `label` 就会互换 →
+        #    xcodebuild 拿到一个不存在的 destination → 报错离原因很远。
+        print("\t".join(
+            str(item[k]) for k in ("id", "destination", "platform", "label")
+        ))
 else:
     print(value)
 PY
@@ -97,11 +123,33 @@ if [ ! -f "$HEADER_SRC" ]; then
   exit 1
 fi
 
+# ⚠️ **xcodebuild 必须在 SwiftPM 包目录里跑**（见文件头 ①）。
+PKG_PATH="$ROOT/$PKG_DIR"
+if [ ! -f "$PKG_PATH/Package.swift" ]; then
+  ro_fail "找不到 SwiftPM 包：$PKG_PATH/Package.swift"
+  exit 1
+fi
+
+# ⚠️ **构建动作由契约决定**（见文件头 ②）。
+#
+# `library_type == static` → 用 `build`：
+#   · `archive` 动作**只支持可归档的产物**（动态 framework / app）；
+#     静态库 product 不可归档 → `xcodebuild archive` 会失败；
+#   · `build` 的产物落在 `<derivedData>/Build/Products/<CONFIG>-<platform>/`。
+# 其它（dynamic）→ 用 `archive`：
+#   · 产物落在 `<archive>/Products/Library/`。
+if [ "$LIB_TYPE" = "static" ]; then
+  BUILD_ACTION="build"
+else
+  BUILD_ACTION="archive"
+fi
+ro_note "构建动作 = xcodebuild ${BUILD_ACTION}（契约的 library_type = ${LIB_TYPE}）"
+
 # ---- 期望导出的符号（从**头文件**推导，不手写第二份清单）---------------------
 # 头文件是符号契约的**唯一声明真源**（见 include/ro_core.h 的注释）。
 # 手写一份符号清单就等于两份真源 —— 加了函数忘了改清单，门禁就成了摆设。
 EXPECTED_SYMBOLS="$(grep -oE '\bro_core_[a-z0-9_]+\(' "$HEADER_SRC" \
-  | tr -d '(' | sort -u)"
+  | tr -d '(' | sort -u || true)"
 SYMBOL_COUNT="$(printf '%s\n' "$EXPECTED_SYMBOLS" | grep -c . || true)"
 if [ "$SYMBOL_COUNT" -eq 0 ]; then
   ro_fail "从 $HEADER_SRC 里没能解析出任何 ro_core_* 符号"
@@ -120,34 +168,53 @@ SLICE_ARGS=()
 while IFS=$'\t' read -r sid dest platform label; do
   [ -z "${sid:-}" ] && continue
   archive="$BUILD_DIR/$sid.xcarchive"
+  dd="$BUILD_DIR/dd-$sid"
   ro_note "构建 slice：${label}（${dest}）"
 
-  xcodebuild archive \
-    -scheme "$PRODUCT" \
-    -destination "$dest" \
-    -archivePath "$archive" \
-    -derivedDataPath "$BUILD_DIR/dd-$sid" \
-    -skipPackagePluginValidation \
-    SKIP_INSTALL=NO \
-    BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
-    ONLY_ACTIVE_ARCH=NO \
-    >"$BUILD_DIR/$sid.log" 2>&1 || {
-      ro_fail "slice $sid 构建失败，日志尾部："
-      tail -n 40 "$BUILD_DIR/$sid.log" >&2
-      exit 1
-    }
+  # ⚠️ **在包目录里跑 xcodebuild**（见文件头 ①）；用子 shell，免得改掉外层 cwd。
+  if [ "$BUILD_ACTION" = "archive" ]; then
+    ( cd "$PKG_PATH" && xcodebuild archive \
+        -scheme "$PRODUCT" \
+        -destination "$dest" \
+        -archivePath "$archive" \
+        -derivedDataPath "$dd" \
+        -skipPackagePluginValidation \
+        SKIP_INSTALL=NO \
+        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+        ONLY_ACTIVE_ARCH=NO \
+      ) >"$BUILD_DIR/$sid.log" 2>&1 || {
+        ro_fail "slice $sid 构建失败，日志尾部："
+        tail -n 40 "$BUILD_DIR/$sid.log" >&2
+        exit 1
+      }
+    PRODUCTS_DIR="$archive/Products/Library"
+  else
+    ( cd "$PKG_PATH" && xcodebuild build \
+        -scheme "$PRODUCT" \
+        -destination "$dest" \
+        -derivedDataPath "$dd" \
+        -skipPackagePluginValidation \
+        SKIP_INSTALL=NO \
+        BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+        ONLY_ACTIVE_ARCH=NO \
+        CONFIGURATION=Release \
+      ) >"$BUILD_DIR/$sid.log" 2>&1 || {
+        ro_fail "slice $sid 构建失败，日志尾部："
+        tail -n 40 "$BUILD_DIR/$sid.log" >&2
+        exit 1
+      }
+    PRODUCTS_DIR="$dd/Build/Products"
+  fi
 
-  # 归档产物有两种可能形态：动态 framework（Products/Library/Frameworks/…）
-  # 或静态库（Products/Library/….a）。**两种都要能处理** ——
+  # 产物有两种可能形态：动态 framework（…/Frameworks/X.framework）
+  # 或静态库（…/libX.a）。**两种都要能处理** ——
   # SwiftPM 的 .library 默认是 automatic，最终形态取决于链接结果。
   FRAMEWORK=""
   STATIC_LIB=""
-  if [ -d "$archive/Products/Library/Frameworks/$PRODUCT.framework" ]; then
-    FRAMEWORK="$archive/Products/Library/Frameworks/$PRODUCT.framework"
-  else
-    for cand in "$archive/Products/Library/$PRODUCT.a" "$archive/Products/Library/lib$PRODUCT.a"; do
-      if [ -f "$cand" ]; then STATIC_LIB="$cand"; break; fi
-    done
+  FRAMEWORK="$(find "$PRODUCTS_DIR" -maxdepth 3 -type d -name "$PRODUCT.framework" 2>/dev/null | head -n 1 || true)"
+  if [ -z "$FRAMEWORK" ]; then
+    STATIC_LIB="$(find "$PRODUCTS_DIR" -maxdepth 3 -type f \
+      \( -name "lib$PRODUCT.a" -o -name "$PRODUCT.a" \) 2>/dev/null | head -n 1 || true)"
   fi
 
   if [ -n "$FRAMEWORK" ]; then
@@ -158,8 +225,11 @@ while IFS=$'\t' read -r sid dest platform label; do
     cp "$HEADER_SRC" "$HEADERS_DIR/"
     SLICE_ARGS+=(-library "$STATIC_LIB" -headers "$HEADERS_DIR")
   else
-    ro_fail "slice $sid 的归档里既没有 framework 也没有静态库"
-    find "$archive/Products" -maxdepth 3 | tail -n 30 >&2
+    ro_fail "slice $sid 的构建产物里既没有 framework 也没有静态库"
+    ro_fail "在下面这些目录里都没找到 ${PRODUCT}.framework / lib${PRODUCT}.a："
+    find "$PRODUCTS_DIR" -maxdepth 3 2>/dev/null | head -n 40 >&2
+    ro_fail "xcodebuild 日志尾部："
+    tail -n 40 "$BUILD_DIR/$sid.log" >&2
     exit 1
   fi
 done < <(read_contract slices)
@@ -204,13 +274,19 @@ done
 ro_pass "每个 slice 都带 $HEADER_NAME"
 
 # 符号核对：静态库里必须**真的**导出头文件声明的每一个符号
+#
+# ⚠️ **Mach-O 的 C 符号带一个前导下划线**（`_ro_core_init`），
+#    而头文件里声明的是 `ro_core_init` → 直接比对**永远**判「符号缺失」。
+#    ELF 没有这个下划线 → 这个坑**只**在 macOS 上出现（本机 Linux 验不到）。
+#    → 比对前把**一个**前导下划线剥掉。
 SYMBOL_MISSING=""
 for sym in $EXPECTED_SYMBOLS; do
   found=0
   for slice_dir in "$OUT_DIR/$OUTPUT_NAME"/*/; do
     [ -d "$slice_dir" ] || continue
     for bin in $(find "$slice_dir" -type f \( -name '*.a' -o -perm -u+x \) 2>/dev/null); do
-      if nm -gU "$bin" 2>/dev/null | awk '{print $NF}' | grep -qx "$sym"; then
+      if nm -gU "$bin" 2>/dev/null | awk '{print $NF}' | sed 's/^_//' \
+        | grep -qx "$sym"; then
         found=1
         break
       fi

@@ -415,12 +415,58 @@ jobs:
           merge-multiple: true
       - name: 生成 SHA256SUMS
         run: |
+          set -euo pipefail
           cd dist
           # SBOM 也进校验和清单 —— 它是发布产物的一部分（deploy/README.md §6 第 6 条
           # 的公开仓对应项），必须和二进制一样被签名与 provenance 覆盖。
           cp ../sbom/cyclonedx.json sbom.cdx.json
-          sha256sum *.tar.gz *.zip sbom.cdx.json > SHA256SUMS
+
+          # ⚠️ **glob 必须容错** —— 这段写法不是随手写的。
+          #
+          # `sha256sum *.tar.gz *.zip sbom.cdx.json` 在**没有 .zip** 时会炸：
+          # bash 把不匹配的 glob **原样**交给 sha256sum → 它去找一个真叫 `*.zip`
+          # 的文件 → `No such file or directory` → 退出码 1 → **collect 红** →
+          # release 的 `needs.collect.result == 'success'` 不成立 →
+          # **一个产物都发不出去**（2026-10-31 第一次真跑就是这么炸的）。
+          #
+          # 而 `ro-core-ios-xcframework` 在 release-targets.json 里是 **`required: false`**
+          # —— 「Xcode 出问题时 CLI 照发，它只是缺席而不是失败」。
+          # → 这里若因为它缺席而炸，就把那条**软依赖**又变回**硬依赖** ——
+          #   而那正是 release-targets.json 开头记着的那起真实事故
+          #   （`needs: [build, xcframework]` 且没有 `if` → Windows 的产物被 Xcode 卡住）。
+          #
+          # 处置：`nullglob` 让不匹配的 glob 变成**空**（而不是原样传下去），
+          # 然后**只对真实存在的文件**算 —— 少一个可选产物只是少一条清单项。
+          shopt -s nullglob
+          files=(*.tar.gz *.zip sbom.cdx.json)
+
+          # 必发产物（`required: true`）一个都不能少。
+          # 清单来自 **release-targets.json**（真源），**不在这里写死计数** ——
+          # 写死的计数必然漂移：加了产物忘了改这里，就会「少一个却照样发出去」。
+          #
+          # ⚠️ **`tr -d '\r'` 不是多余的**：Python 在 **Windows** 上文本模式会把
+          #    `\n` 翻译成 `\r\n`；命令替换只剥掉**尾部**的换行 → 每个名字都带一个
+          #    `\r` → `[ -f "名字\r" ]` 找不到文件 → **每个必发产物都被误报成缺失**
+          #    → collect 红 → 一个产物都发不出去。
+          #    GitHub 有 `windows-latest` runner → 那台机器上这会**真的**卡住发布。
+          expected_cli="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print("\n".join(a["archive"] for a in d["artifacts"] if a.get("required")))' ../release-targets.json | tr -d '\r')"
+          missing=0
+          for name in $expected_cli; do
+            if [ ! -f "$name" ]; then
+              echo "::error::必发产物缺失：${name}（release-targets.json 声明 required: true）"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          sha256sum "${files[@]}" > SHA256SUMS
+          echo "--- SHA256SUMS ---"
           cat SHA256SUMS
+
+          # 可选产物缺席时**明确说出来** —— 静默缺席会让人以为「清单里就是全部了」。
+          if ! printf '%s\n' "${files[@]}" | grep -q '\.zip$'; then
+            echo "::notice::iOS XCFramework 缺席（release-targets.json 声明 required: false）—— CLI 照发；整条流水线仍会因 xcframework 作业红而标红"
+          fi
       - name: 生成 provenance subjects
         id: subjects
         run: |
