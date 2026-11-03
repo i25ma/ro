@@ -10,6 +10,7 @@
 #   rust                 三平台 lint / clippy / 单测
 #   kotlin               Android 端 Core 构建与测试（工程未落地时跳过）
 #   swift                iOS 端 Core 构建与测试（工程未落地时跳过）
+#   typescript           Web / 小游戏端 Core（TypeScript 第三份实现）
 #   boundary-assertions  ★ 开源边界四条 CI 断言（最重要的一环）
 #   determinism          跨平台确定性：同一份 YAML → 同一份 plan.bin
 #   golden-core          跨端 golden vectors 逐字节一致性
@@ -155,6 +156,48 @@ jobs:
         if: steps.probe.outputs.present != 'true'
         run: |
           echo "::notice title=跳过 Swift::core/swift/Package.swift 尚不存在（端上 Core 由并行工作流交付）→ 本次跳过 Swift 构建与测试"
+
+  # ---------------------------------------------------------------------------
+  # 2b. TypeScript（Web / 小游戏端 Core）—— **第三份**实现
+  #
+  #     端上 Core 有三份实现（Kotlin / Swift / TypeScript），共享的唯一行为契约是
+  #     `golden/core/vectors.json`，而数值型 ABI 契约冻结在 `spec/core-abi.md`。
+  #     这类缺陷的形状与 `event_id` 那次一模一样：**每份实现各自自洽、各自测试全绿，
+  #     却从不产生相同的值**。
+  #
+  #     ⚠️ 为什么这个作业要**自己**装依赖、而不是复用别的作业：
+  #       `npm ci` 需要网络（锁文件里的 `typescript` / `@types/node`），
+  #       而本仓其余作业都是**离线可构建**的（Gradle 走本地缓存、cargo 走 registry 缓存）。
+  #       → 这一格**必须**有网络，所以它是独立作业，不去污染离线作业的假设。
+  #
+  #     ⚠️ Node 版本下限 = 22.18：类型擦除（type stripping）从那一版起**默认开启**。
+  #       更早的版本要么不支持，要么要加 `--experimental-strip-types` 旗标。
+  # ---------------------------------------------------------------------------
+  typescript:
+    name: typescript core
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # 锁文件进仓 → `npm ci` 在锁文件与 package.json 不一致时会**硬失败**，
+      # 而不是悄悄装一个别的版本。
+      - name: 安装依赖（锁定版本）
+        working-directory: core/typescript
+        run: npm ci
+      # 门禁自己会断言：① 单测真的跑了（条数 > 0，空转报红）
+      #                  ② golden runner 真的产出了输出（行数 == 向量用例数）
+      #                  ③ ABI 常量与 Core 公开成员 **三端逐条对账**
+      #                  ④ `tsc --noEmit` 类型检查
+      #                  ⑤ `ci.yml` 里**恰好一处**调用了它（接线断了不会有人注意到）
+      - name: TypeScript Core（单测 + golden + 跨端对账 + 类型检查）
+        env:
+          RO_TYPESCRIPT_REQUIRED: '1'
+        run: bash scripts/check-typescript.sh
 
   # ---------------------------------------------------------------------------
   # 4. ★ 开源边界断言 —— 主计划 §2.7.2 的四条 CI 断言
@@ -466,6 +509,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # ⚠️ **必须固定 Node 版本**：runner 预装的 node 版本不保证支持
+      #    **类型擦除**（22.18 起默认开启）—— 预装版本更旧的话，
+      #    TypeScript 那一端会因为「`enum` 不可擦除」而整条跑不起来。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: gradle/actions/setup-gradle@v3
       - name: 构建 Swift golden runner
         continue-on-error: true

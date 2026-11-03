@@ -20,6 +20,7 @@
 #   6. check-swift-static.sh             Swift 侧静态自洽  硬门禁
 #   7. check-telemetry-wire.sh           遥测线格式三方对账  硬门禁
 #   8. check-golden.sh                  跨端 golden 一致性  硬门禁（实现未齐备时 SKIP）
+#   9. check-typescript.sh              TypeScript 端 Core  硬门禁（单测 + golden + 三端对账 + 类型检查 + 变异自检）
 #   9. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
 #  10. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
 #  11. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
@@ -127,6 +128,11 @@ run_one "check-spec-consistency.sh" "规范一致性"
 run_one "check-swift-static.sh" "Swift 侧静态自洽"
 run_one "check-telemetry-wire.sh" "遥测线格式三方对账"
 run_one "check-golden.sh" "跨端 golden 一致性"
+# TypeScript 端 Core（第三份实现）。**跨端 golden 比对**由上面那项负责；
+# 这一项管的是 TypeScript 自己的那一半：单测真跑（空转报红）、
+# golden runner 真产出、**ABI 常量与 Core 公开成员三端逐条对账**、
+# 类型检查，以及 **18 条变异自检**（证明上面那些断言真的会红）。
+run_one "check-typescript.sh" "TypeScript 端 Core（单测 + golden + 三端对账 + 类型检查）"
 run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "check-c-abi.sh" "C ABI 四方对账"
 run_one "check-crash-native.sh" "native 崩溃库对账"

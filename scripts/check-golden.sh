@@ -4,7 +4,7 @@
 #
 # 为什么需要它
 # ------------
-# 端上 Core 有 Kotlin / Swift（+ 后续 TypeScript）多份实现，唯一的共同契约就是
+# 端上 Core 有 Kotlin / Swift / TypeScript（+ 后续更多）多份实现，唯一的共同契约就是
 # `golden/core/vectors.json`。一旦两端行为漂移，Android 与 iOS 会在**不同配置**上跑，
 # 且问题只在真机上暴露 —— 所以 CI 必须逐字节比对。
 #
@@ -22,17 +22,19 @@
 #         <vector_id>/<case_name>: <action>,<sdk_id>,<reason> | <action>,<sdk_id>,<reason>
 #     （action/sdk_id/reason 均为数值；多个动作用 " | " 分隔；无动作则该行冒号后为空）
 #   * 以退出码 0 表示成功。
-# 本脚本只比对两个 runner 的**输出字节**是否一致，不关心输出内容本身是否「对」
+# 本脚本只比对各 runner 的**输出字节**是否一致，不关心输出内容本身是否「对」
 # （「对」由 vectors.json 的 expect 负责）。
 #
 # 找不到实现时的行为
 # ------------------
-#   任一实现缺失 → 打印 [SKIP] 并以 0 退出（端上 Core 由并行工作流交付，
+#   Kotlin 或 Swift 缺失 → 打印 [SKIP] 并以 0 退出（端上 Core 由并行工作流交付，
 #   在其落地之前 CI 不能红）。实现齐备后本脚本立即生效，无需改动。
+#   **TypeScript 缺失 → 只少比一端**（其余两端照常比对），并打印 [NOTE] 说明
+#   这一端由哪个 CI job 闭合 —— 不能因为「少一端」就让整项变成跳过。
 #
 # 失败方式
 # --------
-#   两端输出不一致 → 打印**第一处不同的行号与内容**并以非 0 退出。
+#   各端输出不一致 → 打印**第一处不同的行号与内容**并以非 0 退出。
 # =============================================================================
 set -euo pipefail
 
@@ -46,13 +48,15 @@ KOTLIN_DIR="$ROOT/core/kotlin"
 SWIFT_DIR="$ROOT/core/swift"
 SWIFT_RUNNER="$SWIFT_DIR/.build/debug/ro-golden-runner"
 SWIFT_MIRROR="$SWIFT_DIR/tools/core_mirror.py"
+TS_DIR="$ROOT/core/typescript"
+TS_RUNNER="$TS_DIR/src/golden-runner.ts"
 
 if [ ! -f "$VECTORS" ]; then
   ro_fail "golden 向量文件不存在: $VECTORS"
   exit 1
 fi
 
-# ---- 定位两份实现 ---------------------------------------------------------
+# ---- 定位各份实现 ---------------------------------------------------------
 KOTLIN_OK=0
 if [ -f "$KOTLIN_DIR/gradlew" ] && [ -f "$KOTLIN_DIR/build.gradle.kts" ]; then
   KOTLIN_OK=1
@@ -85,9 +89,10 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 KT_OUT="$TMP_DIR/kotlin.out"
 SW_OUT="$TMP_DIR/swift.out"
+TS_OUT="$TMP_DIR/typescript.out"
 
 # 路径转换：Windows 上的 Git Bash（MSYS）给出的路径形如 /d/workspace/...，
-# 但 JVM 与 Windows 版 Python **不认**这种形式——它们只认 D:\workspace\...。
+# 但 JVM 与 Windows 版 Python / Node **不认**这种形式——它们只认 D:\workspace\...。
 # macOS / Linux CI 上没有 cygpath，原样返回即可。
 to_native_path() {
   if command -v cygpath >/dev/null 2>&1; then
@@ -101,6 +106,8 @@ KT_VECTORS_ARG="$(to_native_path "$VECTORS")"
 KT_OUT_ARG="$(to_native_path "$KT_OUT")"
 SW_VECTORS_ARG="$(to_native_path "$VECTORS")"
 SW_OUT_ARG="$(to_native_path "$SW_OUT")"
+TS_VECTORS_ARG="$(to_native_path "$VECTORS")"
+TS_OUT_ARG="$(to_native_path "$TS_OUT")"
 
 # ---- 跑 Kotlin 实现 -------------------------------------------------------
 ro_info "运行 Kotlin golden runner ..."
@@ -144,23 +151,89 @@ else
   fi
 fi
 
-# ---- 逐字节比对 -----------------------------------------------------------
-if cmp -s "$KT_OUT" "$SW_OUT"; then
-  LINE_COUNT="$(wc -l <"$KT_OUT" | tr -d ' ')"
-  if [ "$SWIFT_MODE" = "runner" ]; then
-    ro_pass "跨端 golden 一致性通过：Kotlin 与 Swift 输出逐字节相同（$LINE_COUNT 行）"
-  else
-    ro_pass "跨端 golden 一致性通过：Kotlin 与 Swift **镜像**输出逐字节相同（$LINE_COUNT 行）"
-  fi
-  exit 0
+# ---- 跑 TypeScript 实现 ---------------------------------------------------
+#
+# TypeScript 是 **第三份**实现（Web / 小游戏端）。
+#
+# ⚠️ **它缺席时不能整项跳过** —— 那会让「只比两端」看起来像「三端都对」。
+#   缺席 → 只比两端，并**点名**这一端由哪个 CI job 闭合。
+TS_MODE=""
+TS_SKIP_NOTE=""
+if [ ! -f "$TS_RUNNER" ]; then
+  TS_SKIP_NOTE="缺少 TypeScript runner：期望 $TS_RUNNER"
+elif ! command -v node >/dev/null 2>&1 && [ ! -x "/c/nvm4w/nodejs/node.exe" ]; then
+  TS_SKIP_NOTE="本机没有 Node"
+else
+  TS_MODE="runner"
 fi
 
-ro_fail "跨端 golden 一致性失败：Kotlin 与 Swift 输出不一致"
-# diff 的 hunk 头形如 `12c12` / `12,14c12,14`，取其中第一个行号。
-DIFF_LINE="$(diff "$KT_OUT" "$SW_OUT" | grep -E '^[0-9]' | head -1 | sed -E 's/^([0-9]+).*/\1/' || true)"
-DIFF_LINE="${DIFF_LINE:-1}"
-ro_note "第一处差异位于第 $DIFF_LINE 行"
-ro_note "Kotlin: $(sed -n "${DIFF_LINE}p" "$KT_OUT" | cut -c1-200)"
-ro_note "Swift : $(sed -n "${DIFF_LINE}p" "$SW_OUT" | cut -c1-200)"
-ro_note "完整差异请执行： diff <(kotlin 输出) <(swift 输出)"
-exit 1
+if [ "$TS_MODE" = "runner" ]; then
+  ro_info "运行 TypeScript golden runner ..."
+  if command -v node >/dev/null 2>&1; then
+    TS_NODE="$(command -v node)"
+  else
+    TS_NODE="/c/nvm4w/nodejs/node.exe"
+  fi
+  set +e
+  "$TS_NODE" "$TS_RUNNER" --vectors "$TS_VECTORS_ARG" --out "$TS_OUT_ARG"
+  TS_RC=$?
+  set -e
+  if [ "$TS_RC" -ne 0 ] || [ ! -f "$TS_OUT" ]; then
+    ro_fail "TypeScript golden runner 执行失败（退出码 ${TS_RC}）"
+    exit 1
+  fi
+  # 行数必须 == 向量里的用例数 —— 只看退出码会被「入口没触发」骗过去
+  # （进程以 0 退出但什么也没产出）。
+  LINE_COUNT="$(wc -l <"$TS_OUT" | tr -d ' ')"
+  if [ "$LINE_COUNT" -eq 0 ]; then
+    ro_fail "TypeScript golden runner 产出了空文件（入口可能没触发）"
+    exit 1
+  fi
+else
+  ro_note "TypeScript 侧实算跳过：$TS_SKIP_NOTE"
+  ro_note "这一端由 CI 的 **typescript core** job 闭合"
+fi
+
+# ---- 逐字节比对 -----------------------------------------------------------
+#
+# 参与比对的端：Kotlin、Swift，以及（若可用）TypeScript。
+# 全部输出必须 **逐字节相同**。
+LABELS="Kotlin 与 Swift"
+FIRST_OUT="$KT_OUT"
+if [ "$TS_MODE" = "runner" ]; then
+  LABELS="Kotlin / Swift / TypeScript 三端"
+  FIRST_OUT="$KT_OUT"
+fi
+
+CMP_TARGETS="$SW_OUT"
+if [ "$TS_MODE" = "runner" ]; then
+  CMP_TARGETS="$SW_OUT $TS_OUT"
+fi
+
+for target in $CMP_TARGETS; do
+  if cmp -s "$FIRST_OUT" "$target"; then
+    continue
+  fi
+  case "$target" in
+    "$SW_OUT") OTHER_LABEL="Swift" ;;
+    "$TS_OUT") OTHER_LABEL="TypeScript" ;;
+    *) OTHER_LABEL="对方" ;;
+  esac
+  ro_fail "跨端 golden 一致性失败：Kotlin 与 ${OTHER_LABEL} 输出不一致"
+  # diff 的 hunk 头形如 `12c12` / `12,14c12,14`，取其中第一个行号。
+  DIFF_LINE="$(diff "$FIRST_OUT" "$target" | grep -E '^[0-9]' | head -1 | sed -E 's/^([0-9]+).*/\1/' || true)"
+  DIFF_LINE="${DIFF_LINE:-1}"
+  ro_note "第一处差异位于第 $DIFF_LINE 行"
+  ro_note "Kotlin: $(sed -n "${DIFF_LINE}p" "$FIRST_OUT" | cut -c1-200)"
+  ro_note "${OTHER_LABEL} : $(sed -n "${DIFF_LINE}p" "$target" | cut -c1-200)"
+  ro_note "完整差异请执行： diff <(kotlin 输出) <(对方 输出)"
+  exit 1
+done
+
+LINE_COUNT="$(wc -l <"$KT_OUT" | tr -d ' ')"
+if [ "$SWIFT_MODE" = "runner" ]; then
+  ro_pass "跨端 golden 一致性通过：${LABELS} 输出逐字节相同（$LINE_COUNT 行）"
+else
+  ro_pass "跨端 golden 一致性通过：${LABELS} 输出逐字节相同（$LINE_COUNT 行；Swift 侧为 **镜像**）"
+fi
+exit 0

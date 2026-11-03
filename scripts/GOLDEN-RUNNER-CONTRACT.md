@@ -28,9 +28,14 @@
 |---|---|---|
 | Kotlin | `./gradlew --quiet --console=plain goldenRun --args="--vectors <VECTORS> --out <OUT>"` | `core/kotlin` |
 | Swift | `./build/debug/ro-golden-runner --vectors <VECTORS> --out <OUT>` | `core/swift` |
-| TypeScript | `node dist/golden-runner.js --vectors <VECTORS> --out <OUT>` | `core/typescript` |
+| TypeScript | `node src/golden-runner.ts --vectors <VECTORS> --out <OUT>` | `core/typescript` |
 
-参数（两者一致）：
+> TypeScript 侧 **没有构建步骤** —— Node 从 22.18 起默认开启 **类型擦除**
+> （type stripping），`.ts` 可以直接跑。因此命令里是 `src/` 而不是 `dist/`。
+> 它的**运行时依赖为零**（`package.json` 的 `dependencies` 是空的），
+> devDependency 只有 `typescript` 与 `@types/node`（类型检查用）。
+
+参数（各端一致）：
 
 | 参数 | 含义 |
 |---|---|
@@ -38,6 +43,9 @@
 | `--out <path>` | 规范化输出的写入路径（文件不存在则创建，覆盖则覆写） |
 
 > 路径一律用**绝对路径**传入，避免工作目录差异导致找不到文件。
+>
+> ⚠️ 三端的 runner **都额外支持 `--latch-event`**（默认**关闭**）——
+> 它的用途见下面第 3 节的「闩锁口径」。
 
 ## 3. Runner 行为
 
@@ -51,11 +59,26 @@
    同理，`plan.entries` 的条目顺序必须**原样保留**（它是拓扑序，Core 不重排）。
 3. **对每个 vector 的每个 case**：
    - 按 `case.state` 构造 `RoState`；
-   - 把 `bit(case.event)` 置入 `triggered_mask`（宿主职责，Core 不做）；
+   - **闩锁口径**：`triggered_mask` **直接用 `case.state.triggered_mask` 的值**，
+     **不要**自己 OR 上 `bit(case.event)`；
    - 以 `case.event` / `case.now_ms` / `case.state` 调用自己的 Core 入口；
    - 收集返回的动作序列；
 4. 按下面第 4 节的格式写入 `--out`；
 5. 以退出码 `0` 结束。
+
+> **闩锁口径为什么不是「OR 上 `bit(event)`」**：
+> 冻结向量**已经把宿主的闩锁状态烘焙进 `case.state.triggered_mask`**，
+> 而有 **2 条**用例故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」
+> （`v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet`
+> 与 `v019_trigger_latch/before the first frame -> pending`）。
+> 若 runner 再无条件 OR 上 `bit(event)`，就会把「trigger 还没到」误当成「trigger 已到」，
+> 从而 **产出本不该产出的 INIT**，与 `expect` 不符。
+>
+> 参考实现（`ro/tools/gen_core_vectors.py`，冻结向量的生成者）**不设置这个位**，
+> 且它能复现全部 64 条用例 —— 所以三端一律 **默认按向量的 `triggered_mask` 原样使用**，
+> 把「是否由 runner 代劳置位」交给一个显式开关 `--latch-event`（**默认关闭**）。
+>
+> ⚠️ **各端口径必须一致**，否则 `scripts/check-golden.sh` 的逐字节比对会失败。
 
 > **Runner 不负责判定对错**。「期望值」由 `vectors.json` 里的 `expect` 负责；
 > runner 只负责如实输出「我的实现算出了什么」。比对由 CI 做。
@@ -91,10 +114,12 @@ v001_consent_gate/consent denied -> skip with reason consent_denied: 2,0,1
 
 ## 5. 一致性判定
 
-- CI 跑两端 runner，用 `diff`（字节级）比对两份输出；
+- CI 跑各端 runner，用 `diff`（字节级）比对各份输出；
 - 不一致 → CI 失败，并打印**第一处不同的行号与内容**；
-- 任何一端 runner 缺失 → CI 打印 SKIP 并通过（端上实现由并行工作流交付，
-  落地后无需改动 CI 即刻生效）。
+- **Kotlin 或 Swift** runner 缺失 → CI 打印 SKIP 并通过（端上实现由并行工作流交付，
+  落地后无需改动 CI 即刻生效）；
+- **TypeScript** runner 缺失 → 只少比一端（其余端照常比对），并打印说明
+  这一端由哪个 CI job 闭合 —— 不能因为「少一端」就让整项变成跳过。
 
 ## 6. 自检建议
 
@@ -104,4 +129,13 @@ v001_consent_gate/consent denied -> skip with reason consent_denied: 2,0,1
 scripts/check-golden.sh
 ```
 
-脚本会自动定位两端的 runner 并完成比对。
+脚本会自动定位各端的 runner 并完成比对。
+
+TypeScript 端还可以单独跑自己的那一份：
+
+```bash
+cd core/typescript
+node src/golden-runner.ts --vectors ../../golden/core/vectors.json --out /tmp/ts.out
+```
+
+它**必须**与 Kotlin / Swift 的输出逐字节相同（64 行）。
