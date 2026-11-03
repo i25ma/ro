@@ -245,6 +245,26 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
+        public int GetConsentTimeoutMs(long session)
+        {
+            AndroidJavaClass cls = GetBridgeClass();
+            if (cls == null || session == 0L)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return cls.CallStatic<int>(RoNativeNames.ConsentTimeoutMs, session);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError("[RO] consentTimeoutMs 失败: " + Describe("consentTimeoutMs", ex));
+                return 0;
+            }
+        }
+
+        /// <inheritdoc />
         public int GetInitBudgetMs(long session)
         {
             AndroidJavaClass cls = GetBridgeClass();

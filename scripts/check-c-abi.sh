@@ -56,6 +56,7 @@ HEADER="$ROOT/core/swift/include/ro_core.h"
 UNITY_HEADER="$ROOT/core/bindings/unity/Plugins/iOS/ro_core.h"
 UNITY_BRIDGE="$ROOT/core/bindings/unity/Plugins/iOS/RoUnityBridge.mm"
 SPEC_FILE="$ROOT/spec/core-abi.md"
+C_ABI_SPEC_FILE="$ROOT/spec/c-abi.md"
 
 if [ ! -f "$CHECKER" ]; then
   ro_fail "对账脚本不存在：$CHECKER"
@@ -64,7 +65,7 @@ fi
 
 # 缺任何一方 = 门禁失效 → 失败（**不** SKIP）。
 MISSING=""
-for f in "$HEADER" "$UNITY_HEADER" "$UNITY_BRIDGE" "$SPEC_FILE"; do
+for f in "$HEADER" "$UNITY_HEADER" "$UNITY_BRIDGE" "$SPEC_FILE" "$C_ABI_SPEC_FILE"; do
   if [ ! -f "$f" ]; then
     MISSING="$MISSING $(ro_rel "$f")"
   fi
@@ -91,4 +92,41 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 ro_pass "C ABI 四方对账通过（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ Unity 转发层）"
+
+# ---------------------------------------------------------------------------
+# 检查器自检：证明上面那组断言 **真的会红**
+# ---------------------------------------------------------------------------
+#
+# ⚠️ 为什么这一步 **不能省**：
+# 2026-11-04 之前，检查器里有 **一条** 版本断言，把
+# 「C ABI 版本」与「plan 契约版本」**强制相等** —— 两个互不相干的东西。
+# 后果：给 C ABI 加一个只读 getter → 也被迫升 plan 契约版本 →
+# plan.bin 的头变了 → 26 个冻结向量 + 三端全废。
+#
+# 现在拆成两条独立断言。而「拆开」这件事 **本身也必须被验证**，
+# 否则就只是「拆掉了一道门禁，却没补上门禁」——
+# 自检里 M11 / M12 两条用例专门盯这个：
+#   * M11：整族升 C ABI 版本 → plan 契约版本必须**仍然全绿**；
+#   * M12：整族升 plan 契约版本 → C ABI 版本必须**仍然全绿**。
+#
+# ⚠️ 自检调的是 **检查器**（`check_c_abi.py`），不是本脚本 ——
+# 所以不会形成「门禁 → 自检 → 门禁」的回边。
+SELFTEST="$ROOT/tools/selftest_c_abi.py"
+if [ ! -f "$SELFTEST" ]; then
+  ro_fail "C ABI 检查器自检脚本不存在：$(ro_rel "$SELFTEST")"
+  exit 1
+fi
+
+printf '\n--- C ABI 检查器自检（变异验证）---\n'
+set +e
+"$PY" "$SELFTEST" "$ROOT"
+SELFTEST_RC=$?
+set -e
+
+if [ "$SELFTEST_RC" -ne 0 ]; then
+  ro_fail "C ABI 检查器自检未通过 —— 上面那次「全绿」不可信"
+  exit 1
+fi
+
+ro_pass "C ABI 检查器自检通过（每条路径都验证过，且不误报）"
 exit 0

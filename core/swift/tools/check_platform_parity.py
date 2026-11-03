@@ -54,6 +54,108 @@ REPO_ROOT = os.path.dirname(os.path.dirname(PACKAGE_ROOT))   # repo root
 KOTLIN_ROOT = os.path.join(REPO_ROOT, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core")
 SWIFT_ROOT = os.path.join(PACKAGE_ROOT, "Sources")
 
+# 适配器 SPI 的「同意钩子」两端位置（**逐条对应**的那一个接口）。
+#
+# ⚠️ Kotlin 端这个接口**一直都在**（`adapters/adapter-api`），而 Swift 端
+#    **2026-11-03 才补上** —— 此前 Swift 的 SPI **连停用通道都没有**，
+#    `spec/gate-semantics.md` §5.4 那条承诺在 iOS 上根本无处落地。
+#    两端方法名一旦漂移，宿主那端只是 `as? RoConsentHook` 判一次 →
+#    **静默 no-op** → 没有任何机制会发现 → 所以在这里钉死。
+KOTLIN_HOOK_PATH = os.path.join(
+    REPO_ROOT, "adapters", "adapter-api", "src", "main", "kotlin",
+    "com", "ro", "adapter", "RoConsentHook.kt")
+SWIFT_HOOK_PATH = os.path.join(PACKAGE_ROOT, "Sources", "RoAdapter", "RoAdapter.swift")
+
+# 宿主层「同意等待计时器」两端位置（**逐条对应**的那一个组件）。
+#
+# ⚠️ `host` 包被排除在**类型级**对照之外（Swift 侧叫 `RoCoreHost`，切分方式不同），
+#    但这个计时器**必须**两端逐条对应：它是 `spec/gate-semantics.md` §5.5
+#    「同意超时」在端上的**唯一**实现。
+#    两端一旦漂移（少一个方法 / 改一个名字），那一端的超时就**永远不会发生**，
+#    而**没有任何机制会发现** —— 超时不改任何行为，只少一条 `ro.consent.state`
+#    事件 → 事后翻数据才知道少了什么。
+KOTLIN_WAIT_PATH = os.path.join(KOTLIN_ROOT, "host", "RoConsentWait.kt")
+SWIFT_WAIT_PATH = os.path.join(PACKAGE_ROOT, "Sources", "RoCoreHost", "RoConsentWait.swift")
+
+
+def _hook_methods(text, decl_pattern, method_pattern):
+    """抽出某个接口/协议声明体里的方法名集合；找不到声明 → `None`。"""
+    m = re.search(decl_pattern, text, re.S)
+    if not m:
+        return None
+    return sorted(set(re.findall(method_pattern, m.group(1))))
+
+
+def kotlin_hook_methods():
+    """Kotlin `RoConsentHook` 的方法名（空集合 = 判红，见调用处）。"""
+    if not os.path.isfile(KOTLIN_HOOK_PATH):
+        return None
+    with open(KOTLIN_HOOK_PATH, "r", encoding="utf-8", errors="replace") as fh:
+        return _hook_methods(fh.read(),
+                             r"interface\s+RoConsentHook\s*\{(.*?)\n\}",
+                             r"\bfun\s+(\w+)\s*\(")
+
+
+def swift_hook_methods():
+    """Swift `RoConsentHook` 协议的方法名（空集合 = 判红，见调用处）。"""
+    if not os.path.isfile(SWIFT_HOOK_PATH):
+        return None
+    with open(SWIFT_HOOK_PATH, "r", encoding="utf-8", errors="replace") as fh:
+        return _hook_methods(fh.read(),
+                             r"public\s+protocol\s+RoConsentHook[^{]*\{(.*?)\n\}",
+                             r"\bfunc\s+(\w+)\s*\(")
+
+
+def _read_text(path):
+    """读一个源文件；文件不存在 → `None`。"""
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def _public_api(text, method_re, prop_re):
+    """抽出**类体一级**的公开方法名与属性名。
+
+    · `private` 的成员不算；
+    · **函数体内的局部变量不算** —— `poll()` 里的 `val since = waitingSinceMs`
+      那种，**不是** API 的一部分（把它算进去 → 两端只要有一个写法不同就误报，
+      而比对一旦误报，人就会开始忽略它）；
+    · 所以按**花括号深度**分层：只取类体第一层（方法体在更深的一层）。
+    · 类声明行上的构造参数属性（Kotlin 的 `class X(val y: Int)`）单独捞出来。
+    """
+    # 先剥掉注释与字符串字面量 —— 否则注释里的 `{` 会把深度数错。
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r'"(?:[^"\\]|\\.)*"', '""', text)
+    methods, props = set(), set()
+    depth = 0
+    for line in text.splitlines():
+        is_class_line = depth == 0 and re.match(
+            r"\s*(?:public\s+|final\s+|open\s+|internal\s+)*class\s", line)
+        if depth == 1 or is_class_line:
+            if not re.search(r"\bprivate\b", line):
+                methods.update(re.findall(method_re, line))
+                props.update(re.findall(prop_re, line))
+        depth += line.count("{") - line.count("}")
+    return sorted(methods), sorted(props)
+
+
+def kotlin_wait_api():
+    """Kotlin `RoConsentWait` 的公开成员（方法名 + 属性名）。"""
+    text = _read_text(KOTLIN_WAIT_PATH)
+    if text is None:
+        return None
+    return _public_api(text, r"\bfun\s+(\w+)\s*\(", r"\bval\s+(\w+)\b")
+
+
+def swift_wait_api():
+    """Swift `RoConsentWait` 的公开成员（方法名 + 属性名）。"""
+    text = _read_text(SWIFT_WAIT_PATH)
+    if text is None:
+        return None
+    return _public_api(text, r"\bfunc\s+(\w+)\s*\(", r"\b(?:let|var)\s+(\w+)\b")
+
 # 明确 **不在组件移植范围** 的 Kotlin 包（附原因）。
 #
 # 这两个包在 Swift 侧有对应物，但 **切分方式不同**，不属于「组件层」：
@@ -257,6 +359,90 @@ def main():
     ok_count = sum(1 for r in rows if r[4] == "OK")
     print("对照结果：%d 个组件包、%d 个类型，其中 %d 个已对应、%d 个缺失。"
           % (matched_packages, len(rows), ok_count, len(rows) - ok_count))
+
+    # ---- 适配器 SPI 的「同意钩子」：两端必须逐条对应 --------------------------
+    #
+    # 为什么单独对照（不并进上面的类型对照）：
+    #   · 组件层的类型是「一一对应」的，但**适配器 SPI 两端本来就不同构**
+    #     （Kotlin 有 `RoContext` / `RoAdapterDeclaration` / `RoIosPlatformGuard`，
+    #     Swift 侧没有）→ 类型级对照在这里**不适用**；
+    #   · 但**同意钩子必须逐条对应**：它是宿主与适配器之间**唯一**的停用通道
+    #     （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+    #     两端方法名不一致 = 某一端的适配器**收不到**停用通知，
+    #     而**没有任何机制会发现**（宿主那端只是 `as? RoConsentHook` 判一次
+    #     → 不匹配就**静默 no-op**）。
+    kotlin_hook = kotlin_hook_methods()
+    swift_hook = swift_hook_methods()
+    if kotlin_hook is None:
+        missing.append("适配器 SPI：找不到 Kotlin 的 RoConsentHook（%s）"
+                       % os.path.relpath(KOTLIN_HOOK_PATH, REPO_ROOT).replace("\\", "/"))
+    elif not kotlin_hook:
+        missing.append("适配器 SPI：Kotlin 的 RoConsentHook **一个方法都没有**（空集合必须判红）")
+    if swift_hook is None:
+        missing.append("适配器 SPI：找不到 Swift 的 RoConsentHook（%s）"
+                       % os.path.relpath(SWIFT_HOOK_PATH, REPO_ROOT).replace("\\", "/"))
+    elif not swift_hook:
+        missing.append("适配器 SPI：Swift 的 RoConsentHook **一个方法都没有**（空集合必须判红）")
+    if kotlin_hook and swift_hook:
+        if kotlin_hook != swift_hook:
+            missing.append("适配器 SPI：同意钩子的方法两端不一致 —— Kotlin %s vs Swift %s"
+                           % (kotlin_hook, swift_hook))
+        else:
+            print("[一致] 适配器同意钩子（RoConsentHook）两端方法一一对应 → %s"
+                  % ", ".join(kotlin_hook))
+            # 负向对照：把 Swift 侧的一个钩子方法改名，再走**同一条**抽取路径。
+            # 比对判不出差异 → 这个检查本身就是坏的 → 当场判红。
+            hook_text = _read_text(SWIFT_HOOK_PATH) or ""
+            victim = swift_hook[0] if swift_hook else ""
+            mutated_hook = _hook_methods(
+                hook_text.replace("func %s(" % victim, "func %sMutated(" % victim),
+                r"public\s+protocol\s+RoConsentHook[^{]*\{(.*?)\n\}",
+                r"\bfunc\s+(\w+)\s*\(") if victim else None
+            if victim and mutated_hook == kotlin_hook:
+                missing.append(
+                    "适配器 SPI：**负向对照失败** —— 把 Swift 的 `%s` 改名后比对仍判为一致 → 检查本身坏了"
+                    % victim)
+            elif victim:
+                print("[自检] 同意钩子的比对能分辨漂移（改名后的负向样本被判为不一致）")
+
+    # ---- 宿主层「同意等待计时器」：两端必须逐条对应 --------------------------
+    #
+    # 为什么单独对照（`host` 包不在类型级对照范围内）：
+    #   它是 `spec/gate-semantics.md` §5.5「同意超时」在端上的**唯一**实现 ——
+    #   两端一旦漂移，那一端的超时**永远不会发生**，
+    #   而**没有任何机制会发现**（超时不改任何行为，只少一条 `ro.consent.state`）。
+    kotlin_wait = kotlin_wait_api()
+    swift_wait = swift_wait_api()
+    if kotlin_wait is None:
+        missing.append("同意等待计时器：找不到 Kotlin 的 RoConsentWait（%s）"
+                       % os.path.relpath(KOTLIN_WAIT_PATH, REPO_ROOT).replace("\\", "/"))
+    elif not kotlin_wait[0] and not kotlin_wait[1]:
+        missing.append("同意等待计时器：Kotlin 的 RoConsentWait **一个公开成员都没有**（空集合必须判红）")
+    if swift_wait is None:
+        missing.append("同意等待计时器：找不到 Swift 的 RoConsentWait（%s）"
+                       % os.path.relpath(SWIFT_WAIT_PATH, REPO_ROOT).replace("\\", "/"))
+    elif not swift_wait[0] and not swift_wait[1]:
+        missing.append("同意等待计时器：Swift 的 RoConsentWait **一个公开成员都没有**（空集合必须判红）")
+    if kotlin_wait and swift_wait:
+        if kotlin_wait != swift_wait:
+            missing.append("同意等待计时器：两端公开成员不一致 —— Kotlin %s vs Swift %s"
+                           % (kotlin_wait, swift_wait))
+        else:
+            print("[一致] 同意等待计时器（RoConsentWait）两端公开成员一一对应 → 方法 %s / 属性 %s"
+                  % (", ".join(kotlin_wait[0]), ", ".join(kotlin_wait[1])))
+            # 负向对照：把 Swift 侧的一个方法改名，再走**同一条**抽取 + 比对路径。
+            # 比对判不出差异 → 这个检查本身就是坏的 → 当场判红。
+            wait_text = _read_text(SWIFT_WAIT_PATH) or ""
+            victim = swift_wait[0][0] if swift_wait[0] else ""
+            mutated = _public_api(
+                wait_text.replace("func %s(" % victim, "func %sMutated(" % victim),
+                r"\bfunc\s+(\w+)\s*\(", r"\b(?:let|var)\s+(\w+)\b") if victim else None
+            if victim and mutated == kotlin_wait:
+                missing.append(
+                    "同意等待计时器：**负向对照失败** —— 把 Swift 的 `%s` 改名后比对仍判为一致 → 检查本身坏了"
+                    % victim)
+            elif victim:
+                print("[自检] 同意等待计时器的比对能分辨漂移（改名后的负向样本被判为不一致）")
 
     if missing:
         print("")

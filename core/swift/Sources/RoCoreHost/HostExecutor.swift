@@ -55,6 +55,17 @@ public final class HostExecutor {
     /// 记账用的锁（`execute` 可能从不同线程进来）。
     private let counterLock = NSLock()
 
+    /// **已成功初始化**的适配器实例（`sdk_id` → 实例）。
+    ///
+    /// 存在的唯一理由：**撤回同意**时要通知它们停用
+    /// （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+    /// 注册表的 `create()` **每次都返回新实例** → 不留住就找不到「那一个」。
+    private var initializedAdapters: [UInt32: RoAdapter] = [:]
+
+    /// 访问 `initializedAdapters` 的锁（通知可能来自任意线程：
+    /// 游戏在主线程回调同意变化，而 init 在工作线程上跑）。
+    private let adaptersLock = NSLock()
+
     /// 累计 init 耗时（毫秒）。
     private var totalInitMsValue: UInt64 = 0
 
@@ -103,12 +114,16 @@ public final class HostExecutor {
     ///   - actions: Core 产出的动作序列（顺序 = entries 顺序）。
     ///   - entries: 计划里的条目（用来查 timeout / priority / trigger）。
     ///   - adapterIds: 与 `entries` **同序** 的 `adapter_id`。
+    ///   - consentState: 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`），
+    ///     进 `ro.sdk.init.skipped` 的 `consent_state` 字段。
+    ///     Core 的三值测不出「撤回」，所以这里传的是**业务态字符串**。
     /// - Returns: 每个动作的执行结果。
     @discardableResult
     public func execute(
         _ actions: [RoAction],
         entries: [RoSdkEntry],
-        adapterIds: [UInt32] = []
+        adapterIds: [UInt32] = [],
+        consentState: String? = nil
     ) -> [Outcome] {
         var outcomes: [Outcome] = []
         outcomes.reserveCapacity(actions.count)
@@ -119,7 +134,7 @@ public final class HostExecutor {
                 telemetry?.emitSdkInitSkipped(
                     sdkId: action.sdkId,
                     reason: action.reason,
-                    consentState: nil
+                    consentState: consentState
                 )
                 outcomes.append(Outcome(sdkId: action.sdkId, result: "skipped"))
                 continue
@@ -270,7 +285,41 @@ public final class HostExecutor {
         )
         // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（只有成功才计入 sdk_count）。
         recordInitResult(elapsedMs: elapsed, succeeded: true)
+        // 留住这个适配器实例：**撤回同意时**要通知它停用
+        // （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+        // 注册表每次 `create` 都会给新实例 → 不留住就再也找不到「那一个」了。
+        adaptersLock.lock()
+        initializedAdapters[sdkId] = adapter
+        adaptersLock.unlock()
         return Outcome(sdkId: sdkId, result: "ok", durationMs: UInt32(elapsed))
+    }
+
+    /// 撤回同意：通知**已初始化**的适配器停用。
+    ///
+    /// `spec/gate-semantics.md` §5.4 第 2 步 · 不变量 **G-8**：
+    /// 「撤回之后，已初始化的 SDK 收到 `onConsentDenied()`」。
+    ///
+    /// ## 契约（`RoConsentHook`，**可选扩展**）
+    /// -----------------------------------------
+    ///   · 适配器**只做转发**，不自行判断同意状态（红线：不能出现第二个门闩）；
+    ///   · 没实现该钩子 → **no-op**，仍然合规（很多 SDK 根本没有停用 API）。
+    ///
+    /// ⚠️ Swift **没有异常**：钩子是非抛出的，所以这里不需要 try/catch
+    ///    （Kotlin 端那边要兜 `Throwable` —— 同一件事，两端各自的语言底线）。
+    ///
+    /// - Returns: 实际收到通知的适配器个数。
+    @discardableResult
+    public func notifyConsentDenied() -> Int {
+        adaptersLock.lock()
+        let adapters = Array(initializedAdapters.values)
+        adaptersLock.unlock()
+
+        var notified = 0
+        for case let adapter as RoConsentHook in adapters {
+            adapter.onConsentDenied()
+            notified += 1
+        }
+        return notified
     }
 
     /// 记一次 init 结果（遥测规范 §3.2.3 的 `total_init_ms` / `sdk_count`）。

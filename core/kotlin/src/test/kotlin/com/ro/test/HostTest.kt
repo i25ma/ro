@@ -3,6 +3,8 @@ package com.ro.test
 import com.ro.adapter.RoAdapter
 import com.ro.adapter.RoAdapterFactory
 import com.ro.adapter.RoAdapterRegistry
+import com.ro.adapter.RoConsentHook
+import com.ro.adapter.RoContext
 import com.ro.core.RoConsentState
 import com.ro.core.RoReason
 import com.ro.core.RoTrigger
@@ -264,6 +266,258 @@ fun hostSuite(r: TestRegistry) {
             Check.assertEquals(1, adapter.initCount, "同一个 SDK 不应被重复初始化")
         }
 
+        test("编排器：撤回同意 → 遥测 state=revoked + 已初始化的 SDK 收到 onConsentDenied()（G-7 / G-8）") {
+            val inited = ConsentHookAdapter(sdkId = 0)
+            val gated = ConsentHookAdapter(sdkId = 1)
+            val registry = FakeFactory(mapOf(0 to inited, 1 to gated))
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val telemetry = TelemetryClient(
+                session = SessionContext("session-2c", clock),
+                transport = transport,
+            )
+            val executor = HostExecutor(
+                adapterFactory = registry,
+                budget = BudgetExecutor(350),
+                clock = clock,
+                telemetry = telemetry,
+            )
+            // sdk0：不需要同意，首帧就初始化（验证「撤回后要停用它」）；
+            // sdk1：需要同意、且触发器是 manual（撤回时它还 pending）。
+            //
+            // ⚠️ **时序不能乱**（这一版踩过两次）：
+            //   Core 的判定顺序是 **同意检查 → 触发器检查**（core-abi §5.1 的 c 步
+            //   「合规优先，不再检查 trigger」）→ 所以**任何**需要同意的 SDK，
+            //   在**第一次事件**就会被跳过。于是：
+            //   · 若先首帧再撤回 → sdk1 在首帧时就被跳过（reason=consent_unknown），
+            //     而 `skipped_mask` 是**幂等**的 → 撤回后再评估**不产生第二条** skip 事件
+            //     → 「consent_state=revoked」永远验不到；
+            //   · 若一开始就撤回 → sdk1 在撤回那次事件里被跳过 → reason=consent_denied ✓
+            //     但 sdk0 就还没初始化过 → G-8 验不到。
+            // → 唯一能同时验到 G-7 与 G-8 的时序是：
+            //   ① 先同意（两个 SDK 都还 pending）→ ② 首帧（sdk0 初始化，sdk1 仍 pending）
+            //   → ③ 撤回（sdk0 收到停用通知；sdk1 此刻才第一次被评估 → skip + revoked）。
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.FIRST_FRAME),
+                    com.ro.core.RoSdkEntry(sdkId = 1, trigger = RoTrigger.MANUAL, requiresConsent = 1),
+                ),
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0, 1),
+                executor = executor,
+                telemetry = telemetry,
+                clock = clock,
+            )
+
+            // 1. 先同意 → 两个 SDK 都还 pending（sdk1 的触发器没到，sdk0 的也没到）。
+            orchestrator.onConsentChanged(RoConsentState.GRANTED)
+            Check.assertEquals(0, inited.initCount, "触发器没到时不得初始化")
+            Check.assertEquals(0, gated.initCount, "触发器没到时不得初始化")
+
+            // 2. 首帧 → sdk0 初始化；sdk1 的触发器（manual）还没到，仍然 pending。
+            orchestrator.onFirstFrame()
+            Check.assertEquals(1, inited.initCount, "sdk0 首帧必须初始化")
+            Check.assertEquals(0, gated.initCount, "sdk1 还没到触发器，不得初始化")
+
+            // 3. 撤回同意。
+            orchestrator.onConsentRevoked()
+
+            // G-8：已初始化的 SDK 必须收到停用通知；没初始化的**不该**收到。
+            Check.assertEquals(1, inited.deniedCount, "撤回后已初始化的 SDK 必须收到 onConsentDenied()")
+            Check.assertEquals(0, gated.deniedCount, "没初始化的 SDK 不该收到停用通知")
+
+            // 撤回**不是**门闩回升：executed_mask 必须保留（已初始化的不重复初始化）。
+            Check.assertEquals(0b1L, orchestrator.currentState().executedMask, "撤回后 executed_mask 必须保留")
+
+            // G-7：遥测的 state 必须记 revoked（**不是** denied —— Core 侧同义，遥测侧不同义）。
+            telemetry.flush(force = true)
+            val consentEvents = transport.sent.filter { it.type.eventType == "ro.consent.state" }
+            Check.assertTrue(consentEvents.isNotEmpty(), "撤回必须上报 ro.consent.state")
+            Check.assertEquals("revoked", consentEvents.last().payload.state, "state 必须记 revoked")
+
+            // G-7 的可观测行为：被门闩跳过的 SDK，consent_state 字段必须带 revoked。
+            //
+            // ⚠️ **不要在这里按具体 sdk_id 过滤** —— 边界断言 ②-B
+            //    （`assert-no-hardcoded-decisions.sh`）会把「按具体 sdk_id 分支」
+            //    判成**按 SDK 硬编码的排期决策**，而它扫的是 `core/` **全树**（**含测试**）。
+            //    本机真踩过（第一次跑门禁就被它抓住；连这段解释用的注释都被它一并抓住
+            //    —— 它只剥字符串字面量，**不剥反引号里的代码**）。
+            //    → 改成断言「整个流程只产生 **一条** skip 事件」：
+            //      既躲开了那条误伤，又**更强**（多一条就红）。
+            val skipped = transport.sent.filter { it.type.eventType == "ro.sdk.init.skipped" }
+            Check.assertEquals(1, skipped.size, "整个流程只应有一条 skip 事件（被门闩跳过的那个 SDK）")
+            Check.assertEquals("consent_denied", skipped[0].payload.reason, "reason 应当是 consent_denied")
+            Check.assertEquals(
+                "revoked",
+                skipped[0].payload.consentState,
+                "skip 事件的 consent_state 必须是 revoked",
+            )
+        }
+
+        test("编排器：同意等待超时 → 报一条 ro.consent.state（state=unknown / reason=consent_unknown）") {
+            val adapter = FakeAdapter(sdkId = 0)
+            val registry = FakeFactory(mapOf(0 to adapter))
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val telemetry = TelemetryClient(
+                session = SessionContext("session-2d", clock),
+                transport = transport,
+            )
+            val executor = HostExecutor(
+                adapterFactory = registry,
+                budget = BudgetExecutor(350),
+                clock = clock,
+                telemetry = telemetry,
+            )
+            // 一个**需要同意**的 SDK + 800ms 的等待上限。
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.CONSENT, requiresConsent = 1),
+                ),
+                consentTimeoutMs = 800,
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0),
+                executor = executor,
+                telemetry = telemetry,
+                clock = clock,
+            )
+
+            // 1. 第一次派发 → 开始等待同意（同意态仍是 unknown）。
+            orchestrator.onFirstFrame()
+            Check.assertEquals(0, adapter.initCount, "没同意时不得初始化")
+            telemetry.flush(force = true)
+            Check.assertEquals(
+                0,
+                transport.sent.count { it.type.eventType == "ro.consent.state" },
+                "还没到超时，不该有同意状态事件",
+            )
+
+            // 2. 差 1 毫秒 → 还没超时。
+            clock.advance(799)
+            orchestrator.tick()
+            telemetry.flush(force = true)
+            Check.assertEquals(
+                0,
+                transport.sent.count { it.type.eventType == "ro.consent.state" },
+                "未到上限时不得报超时",
+            )
+
+            // 3. 再过 1 毫秒 → 超时 → 报**一条**。
+            clock.advance(1)
+            orchestrator.tick()
+            telemetry.flush(force = true)
+            val consentEvents = transport.sent.filter { it.type.eventType == "ro.consent.state" }
+            Check.assertEquals(1, consentEvents.size, "超时必须上报且只上报一条 ro.consent.state")
+            Check.assertEquals("unknown", consentEvents[0].payload.state, "state 必须记 unknown")
+            Check.assertEquals("att", consentEvents[0].payload.source, "source 必须记实际等待的来源")
+            Check.assertEquals(
+                "consent_unknown",
+                consentEvents[0].payload.reason,
+                "reason 必须记 consent_unknown（超时在遥测里就是 unknown）",
+            )
+
+            // 4. 超时**不改** Core 的同意值（G-4），也**不重复**上报。
+            Check.assertEquals(
+                RoConsentState.UNKNOWN,
+                orchestrator.currentState().consentState,
+                "超时后 Core 收到的仍必须是 unknown(0)",
+            )
+            clock.advance(5_000)
+            orchestrator.tick()
+            telemetry.flush(force = true)
+            Check.assertEquals(
+                1,
+                transport.sent.count { it.type.eventType == "ro.consent.state" },
+                "超时只能发生一次",
+            )
+        }
+
+        test("编排器：同意在超时前到达 → 不报超时（等待结束）") {
+            val adapter = FakeAdapter(sdkId = 0)
+            val registry = FakeFactory(mapOf(0 to adapter))
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val telemetry = TelemetryClient(
+                session = SessionContext("session-2e", clock),
+                transport = transport,
+            )
+            val executor = HostExecutor(
+                adapterFactory = registry,
+                budget = BudgetExecutor(350),
+                clock = clock,
+                telemetry = telemetry,
+            )
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.CONSENT, requiresConsent = 1),
+                ),
+                consentTimeoutMs = 800,
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0),
+                executor = executor,
+                telemetry = telemetry,
+                clock = clock,
+            )
+
+            orchestrator.onFirstFrame()   // 开始等待
+            clock.advance(100)
+            orchestrator.onConsentChanged(RoConsentState.GRANTED)   // 有答案了 → 等待结束
+
+            clock.advance(5_000)
+            orchestrator.tick()
+            telemetry.flush(force = true)
+            val consentEvents = transport.sent.filter { it.type.eventType == "ro.consent.state" }
+            Check.assertEquals(1, consentEvents.size, "只有「同意」这一条状态事件，不该有超时事件")
+            Check.assertEquals("granted", consentEvents[0].payload.state, "state 必须是 granted")
+            Check.assertNull(consentEvents[0].payload.reason, "同意事件不该带 reason")
+        }
+
+        test("编排器：consent.timeoutMs = 0 → 不计时（没有「等」这回事）") {
+            val adapter = FakeAdapter(sdkId = 0)
+            val registry = FakeFactory(mapOf(0 to adapter))
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val telemetry = TelemetryClient(
+                session = SessionContext("session-2f", clock),
+                transport = transport,
+            )
+            val executor = HostExecutor(
+                adapterFactory = registry,
+                budget = BudgetExecutor(350),
+                clock = clock,
+                telemetry = telemetry,
+            )
+            // consentTimeoutMs 缺省就是 0 = 不等待（与 conditionTimeoutMs 同约定）。
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.CONSENT, requiresConsent = 1),
+                ),
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0),
+                executor = executor,
+                telemetry = telemetry,
+                clock = clock,
+            )
+
+            orchestrator.onFirstFrame()
+            clock.advance(60_000)
+            orchestrator.tick()
+            telemetry.flush(force = true)
+            Check.assertEquals(
+                0,
+                transport.sent.count { it.type.eventType == "ro.consent.state" },
+                "不计时时不得报超时",
+            )
+        }
+
         test("编排器：plan 缺失（降级）→ 什么都不做，也不崩溃") {
             val clock = FakeClock()
             val executor = HostExecutor(
@@ -396,6 +650,41 @@ class FakeFactory(private val adapters: Map<Int, RoAdapter>) : RoAdapterFactory 
     override fun create(sdkId: Int, adapterId: Int): RoAdapter? {
         val adapter = adapters[adapterId] ?: return null
         return if (adapter.sdkId == sdkId) adapter else null
+    }
+}
+
+/**
+ * 一个**实现了同意钩子**的假适配器（撤回时要被通知停用 · `spec/gate-semantics.md` §5.4）。
+ *
+ * 为什么单独一个类：`FakeAdapter` 只实现 `RoAdapter`（init），
+ * 而 G-8 要验的是**撤回后宿主会调 `onConsentDenied()`** → 必须实现 `RoConsentHook`。
+ */
+class ConsentHookAdapter(override val sdkId: Int) : RoAdapter, RoConsentHook {
+
+    override val requiresMainThread: Boolean = false
+
+    /** 被初始化的次数。 */
+    var initCount: Int = 0
+        private set
+
+    /** 收到 `onConsentGranted()` 的次数。 */
+    var grantedCount: Int = 0
+        private set
+
+    /** 收到 `onConsentDenied()` 的次数（撤回 / 拒绝各算一次）。 */
+    var deniedCount: Int = 0
+        private set
+
+    override fun init(context: RoContext, timeoutMs: Int) {
+        initCount++
+    }
+
+    override fun onConsentGranted() {
+        grantedCount++
+    }
+
+    override fun onConsentDenied() {
+        deniedCount++
     }
 }
 

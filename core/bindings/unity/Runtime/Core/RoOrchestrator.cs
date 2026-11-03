@@ -194,6 +194,34 @@ namespace RoUnity.Core
             }
         }
 
+        /// <summary>
+        /// 同意等待超时（毫秒）；<c>0</c> = **不计时**。
+        /// </summary>
+        /// <remarks>
+        /// 供宿主实现「同意等待计时器」用（<c>gate-semantics.md</c> §5.5）：
+        /// C# 侧的 plan 数据 **全部来自原生桥**（它不自己解析 <c>plan.bin</c>），
+        /// 所以「同意还没到，等到什么时候为止」这个上限 **只能**从原生侧取。
+        /// <para>
+        /// 降级（<c>degraded</c>）或没有会话时返回 <c>0</c> ——
+        /// 降级路径是「全部手动初始化」，此时 **没有等待可超时**。
+        /// </para>
+        /// </remarks>
+        public int ConsentTimeoutMs
+        {
+            get
+            {
+                lock (gate)
+                {
+                    if (degraded || session == 0)
+                    {
+                        return 0;
+                    }
+
+                    return bridge.GetConsentTimeoutMs(session);
+                }
+            }
+        }
+
         // ------------------------------------------------------------------ 装配
 
         /// <summary>

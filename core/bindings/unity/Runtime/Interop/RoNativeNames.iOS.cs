@@ -45,6 +45,9 @@ namespace RoUnity.Interop
         /// <summary>取同意模式。</summary>
         internal const string ConsentMode = "ro_unity_consent_mode";
 
+        /// <summary>取同意等待超时（毫秒；0 = 不计时）。</summary>
+        internal const string ConsentTimeoutMs = "ro_unity_consent_timeout";
+
         /// <summary>取 init 预算。</summary>
         internal const string InitBudgetMs = "ro_unity_init_budget_ms";
 

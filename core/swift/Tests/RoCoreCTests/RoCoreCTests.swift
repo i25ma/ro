@@ -3,6 +3,7 @@ import XCTest
 import RoCore
 import RoCoreHost
 import RoCoreC
+import RoDigest
 
 /// C ABI 壳（`spec/c-abi.md`）的 **契约测试**。
 ///
@@ -31,11 +32,91 @@ final class RoCoreCTests: XCTestCase {
         }
     }
 
+    // MARK: - 构造 plan.bin 的辅助（最小可用版本）
+
+    private func u32Bytes(_ value: UInt32) -> [UInt8] {
+        [
+            UInt8(value & 0xFF),
+            UInt8((value >> 8) & 0xFF),
+            UInt8((value >> 16) & 0xFF),
+            UInt8((value >> 24) & 0xFF),
+        ]
+    }
+
+    private func u16Bytes(_ value: UInt16) -> [UInt8] {
+        [UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)]
+    }
+
+    /// 造一份 **最小可用** 的 plan.bin（1 个 entry、无动态覆盖）。
+    ///
+    /// ⚠️ `RoCoreHostTests` 里有一份几乎一样的构造器 ——
+    /// SwiftPM 的 **两个 test target 之间不能共享代码**（除非把它提成库 target），
+    /// 而把测试专用的构造器塞进生产库是更糟的选择。
+    /// 所以这里只造 **够用** 的最小版本。
+    ///
+    /// - Parameter consentTimeoutMs: 静态段里的 `consent_timeout_ms`。
+    private func makeMinimalPlanBin(consentTimeoutMs: UInt32) -> [UInt8] {
+        // ── 静态段：10 个 u32 头 + 1 个 entry（11 个 u32）──────────────────
+        var staticSegment: [UInt8] = []
+        staticSegment += u32Bytes(1)                // entry_count
+        staticSegment += u32Bytes(0)                // consent_mode（att）
+        staticSegment += u32Bytes(consentTimeoutMs) // consent_timeout_ms
+        staticSegment += u32Bytes(1)                // on_timeout_deny
+        staticSegment += u32Bytes(0)                // on_deny
+        staticSegment += u32Bytes(0)                // on_revoke
+        staticSegment += u32Bytes(1200)             // budget_cold_start_p95_ms
+        staticSegment += u32Bytes(350)              // budget_init_ms
+        staticSegment += u32Bytes(120)              // budget_size_kb
+        staticSegment += u32Bytes(300)              // budget_init_timeout_ms
+
+        staticSegment += u32Bytes(0)                // sdk_id
+        staticSegment += u32Bytes(0)                // adapter_id
+        staticSegment += u32Bytes(100)              // priority
+        staticSegment += u32Bytes(1)                // trigger（firstFrame）
+        staticSegment += u32Bytes(0)                // requires_mask
+        staticSegment += u32Bytes(0)                // on_main_thread
+        staticSegment += u32Bytes(200)              // timeout_ms
+        staticSegment += u32Bytes(0)                // condition_timeout_ms
+        staticSegment += u32Bytes(0)                // on_condition_timeout
+        staticSegment += u32Bytes(0)                // deps_mask
+        staticSegment += u32Bytes(1)                // flags（enabled）
+
+        // ── 动态段：0 条覆盖 ───────────────────────────────────────────────
+        var dynamicSegment: [UInt8] = []
+        dynamicSegment += u32Bytes(0)
+
+        // ── header（96 字节）───────────────────────────────────────────────
+        var header: [UInt8] = []
+        header += [0x52, 0x4F, 0x50, 0x4C]           // magic "ROPL"
+        header += u16Bytes(1)                        // format_version
+        header += u16Bytes(3)                        // core_abi_version（plan 契约版本）
+        header += u32Bytes(0)                        // flags
+        header += u32Bytes(96)                       // static_offset
+        header += u32Bytes(UInt32(staticSegment.count))
+        header += u32Bytes(UInt32(96 + staticSegment.count))
+        header += u32Bytes(UInt32(dynamicSegment.count))
+        header += [UInt8](repeating: 0xAB, count: 16) // plan_id
+        header += Sha256.hash(staticSegment)         // static_hash
+        header += [UInt8](repeating: 0, count: 20)   // reserved
+
+        XCTAssertEqual(header.count, 96, "header 必须是 96 字节")
+
+        var bytes = header
+        bytes += staticSegment
+        bytes += dynamicSegment
+        return bytes
+    }
+
     // MARK: - 版本
 
-    /// ABI 版本号必须是 3（与 `spec/core-abi.md` 的 `core_abi_version` 一致）。
-    func testAbiVersionIsThree() {
-        XCTAssertEqual(roCoreAbiVersion(), 3)
+    /// C ABI 版本号必须是 **4**。
+    ///
+    /// ⚠️ 它 **不再** 与 `spec/core-abi.md` 的 `core_abi_version`（= 3）同值 ——
+    /// 两者是 **两个版本号**：那个管 plan.bin 的逻辑契约，这个管 C 函数签名。
+    /// 2026-11-04 起 C ABI 加了 `ro_core_session_consent_timeout`（只读 getter），
+    /// 只升 C ABI 版本，plan 契约与冻结向量 **不动**。
+    func testAbiVersionIsFour() {
+        XCTAssertEqual(roCoreAbiVersion(), 4)
     }
 
     // MARK: - 建会话的失败路径
@@ -80,6 +161,7 @@ final class RoCoreCTests: XCTestCase {
         XCTAssertEqual(roCoreSessionEntryCount(unknown), -1)
         XCTAssertEqual(roCoreSessionConsentMode(unknown), 2)
         XCTAssertEqual(roCoreSessionInitBudgetMs(unknown), 0)
+        XCTAssertEqual(roCoreSessionConsentTimeout(unknown), 0)
         XCTAssertEqual(roCoreLastError(unknown, nil, 0), -1)
     }
 
@@ -121,6 +203,32 @@ final class RoCoreCTests: XCTestCase {
     /// 缓冲为空 / 容量非正 → `-1`。
     func testLastErrorRejectsInvalidBuffer() {
         XCTAssertEqual(roCoreLastError(0, nil, 16), -1)
+    }
+
+    // MARK: - 同意等待超时（新增的只读 getter）
+
+    /// 同意等待上限必须 **从 plan 里读出来**（不是写死的常量）。
+    func testConsentTimeoutIsReadFromPlan() {
+        let handle = createSession(makeMinimalPlanBin(consentTimeoutMs: 800))
+        XCTAssertNotEqual(handle, 0, "最小 plan.bin 应该能建出会话")
+        defer { roCoreSessionDestroy(handle) }
+        XCTAssertEqual(roCoreSessionConsentTimeout(handle), 800)
+    }
+
+    /// `0` = **不计时**（与 `condition_timeout_ms` 同约定）。
+    func testConsentTimeoutZeroMeansNoTimer() {
+        let handle = createSession(makeMinimalPlanBin(consentTimeoutMs: 0))
+        XCTAssertNotEqual(handle, 0, "最小 plan.bin 应该能建出会话")
+        defer { roCoreSessionDestroy(handle) }
+        XCTAssertEqual(roCoreSessionConsentTimeout(handle), 0)
+    }
+
+    /// 会话销毁后 → 未知句柄 → `0`（**不计时**，不是负数）。
+    func testConsentTimeoutAfterDestroyIsZero() {
+        let handle = createSession(makeMinimalPlanBin(consentTimeoutMs: 800))
+        XCTAssertNotEqual(handle, 0, "最小 plan.bin 应该能建出会话")
+        roCoreSessionDestroy(handle)
+        XCTAssertEqual(roCoreSessionConsentTimeout(handle), 0)
     }
 
     // MARK: - 形状常量

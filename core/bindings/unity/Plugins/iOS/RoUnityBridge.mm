@@ -225,4 +225,17 @@ const char *ro_unity_last_error(void) {
     }
 }
 
+/// 取同意等待超时（毫秒）。
+///
+/// 供 C# 宿主实现「同意等待计时器」用（`spec/gate-semantics.md` §5.5）：
+/// C# 侧的 plan 数据 **全部来自原生桥**（它不自己解析 plan.bin），
+/// 所以「同意还没到，等到什么时候为止」这个上限 **只能**从这里取。
+///
+/// 未知句柄 → `0`（**不计时**，与 `condition_timeout_ms` 的 `0` 同约定）。
+int32_t ro_unity_consent_timeout(int64_t handle) {
+    @autoreleasepool {
+        return ro_core_session_consent_timeout(handle);
+    }
+}
+
 }  // extern "C"

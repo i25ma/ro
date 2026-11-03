@@ -85,6 +85,21 @@ namespace RoUnity.Core
         /// <summary>取同意模式（0=att 1=cmp 2=manual）。</summary>
         int GetConsentMode(long session);
 
+        /// <summary>
+        /// 取同意等待超时（毫秒）。
+        /// </summary>
+        /// <remarks>
+        /// 供宿主实现「同意等待计时器」用（<c>gate-semantics.md</c> §5.5）：
+        /// C# 侧的 plan 数据 **全部来自原生桥**（它不自己解析 <c>plan.bin</c>），
+        /// 所以「同意还没到，等到什么时候为止」这个上限 **只能**从这里取。
+        /// <para>
+        /// <c>0</c> = **不计时**（与 <c>condition_timeout_ms</c> 同约定）。
+        /// </para>
+        /// </remarks>
+        /// <param name="session">会话句柄。</param>
+        /// <returns>等待上限（毫秒）；未知句柄返回 <c>0</c>。</returns>
+        int GetConsentTimeoutMs(long session);
+
         /// <summary>取 init 总预算（毫秒）。</summary>
         int GetInitBudgetMs(long session);
     }

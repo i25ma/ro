@@ -82,6 +82,9 @@ namespace RoUnity.Interop
         [DllImport("__Internal", EntryPoint = "ro_unity_consent_mode")]
         private static extern int NativeConsentMode(long session);
 
+        [DllImport("__Internal", EntryPoint = "ro_unity_consent_timeout")]
+        private static extern int NativeConsentTimeoutMs(long session);
+
         [DllImport("__Internal", EntryPoint = "ro_unity_init_budget_ms")]
         private static extern int NativeInitBudgetMs(long session);
 
@@ -269,6 +272,25 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
+        public int GetConsentTimeoutMs(long session)
+        {
+            if (session == 0L)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return NativeConsentTimeoutMs(session);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] ro_unity_consent_timeout 失败: " + Describe("consentTimeoutMs", ex));
+                return 0;
+            }
+        }
+
+        /// <inheritdoc />
         public int GetInitBudgetMs(long session)
         {
             if (session == 0L)
@@ -315,38 +337,47 @@ namespace RoUnity.Interop
     /// ## 为什么不可用
     ///
     /// iOS 的原生侧是 Swift，而 Unity 只能通过 **C ABI**（<c>ro_core_*</c>）调到 Swift。
-    /// 而那套 C ABI 是 **冻结的公开合同**：
+    /// 而那套 C ABI 是 **冻结的公开合同**：改了它，客户的旧工程就会在链接期炸。
     ///
-    /// 1. `spec/c-abi.md` §11 写死：「新增函数（追加在末尾）→ <c>RO_CORE_ABI_VERSION</c> **+1**」；
-    /// 2. `scripts/check-c-abi.sh` 又要求 `RO_CORE_ABI_VERSION` ==
-    ///    Swift 导出 == `spec/core-abi.md` 的 <c>core_abi_version</c> ——
-    ///    **两个版本号被门禁绑在了一起**；
-    /// 3. 而 <c>core_abi_version</c> **就写在 plan.bin 的头里**
-    ///    （`spec/plan-layout.md` §2）—— 升它就等于改 plan.bin 的字节，
-    ///    于是 `golden/build/` 的冻结向量全部作废。
+    /// 1. <c>spec/c-abi.md</c> §11 写死：「新增函数（追加在末尾）→ <c>RO_CORE_ABI_VERSION</c> **+1**」；
+    /// 2. <c>scripts/check-c-abi.sh</c> 把 <c>RO_CORE_ABI_VERSION</c> 与 Swift 导出、
+    ///    C 头、<c>spec/c-abi.md</c> **四方对账**；
+    /// 3. 宿主（<c>RoUnityBridge.mm</c>）在 **建会话前** 核对版本号，
+    ///    **不一致就拒绝建会话**。
     ///
-    /// 也就是说：**接 iOS 的遥测链路 = 动冻结向量**，这不是本轮能做的。
+    /// ### ⚠️ 2026-11-04 订正：扩 C ABI **不会**作废冻结向量
     ///
-    /// ## 因此本类的行为是
+    /// 此前这里写着「扩 C ABI 必须让 <c>RO_CORE_ABI_VERSION</c> +1，
+    /// 而它会改动 plan.bin 头里的 <c>core_abi_version</c> → 冻结向量失效」——
+    /// **那一句是错的**。<c>RO_CORE_ABI_VERSION</c>（C 函数签名）与
+    /// <c>core_abi_version</c>（plan.bin 的逻辑契约）是 **两个版本号**，
+    /// **各自独立演进**；门禁曾把两者 **强制相等**，
+    /// 那才是「扩 C ABI 被迫作废冻结向量」的真正原因。
+    /// 现在门禁已 **拆成两条独立断言**，扩 C ABI 只升 C ABI 版本，
+    /// plan.bin 与 <c>golden/</c> 的冻结向量 **一个字都不动**。
+    ///
+    /// 先例：<c>ro_core_session_consent_timeout</c>（2026-11-04 加）
+    /// 只让 <c>RO_CORE_ABI_VERSION</c> 3 → 4。
+    ///
+    /// ### 因此本类的行为是
     ///
     /// * <see cref="IsAvailable"/> 恒为 <c>false</c>；
     /// * <see cref="Install"/> 恒返回 <c>false</c>（**遥测保持关闭**）；
     /// * 其余方法全是空操作。
     ///
-    /// ## 关闭 iOS 这条缺口的最小动作
+    /// ### 关闭 iOS 这条缺口的最小动作
     ///
-    /// 给 <c>ro_core_*</c> 追加一组遥测符号，并把
-    /// <c>RO_CORE_ABI_VERSION</c> 与 <c>core_abi_version</c> **一起** 升到 4
-    /// （连带更新 <c>golden/build/</c> 与 <c>spec/core-abi.md</c>），
-    /// 或者 —— 更省事 —— 把遥测符号放进 **另一族** C ABI（自己的版本号），
-    /// 让 <c>core_abi_version</c> 保持 3。
+    /// 给 <c>ro_core_*</c> **追加**一组遥测符号（只读 getter 的形状，
+    /// 照 <c>ro_core_session_consent_timeout</c> 抄），
+    /// 让 <c>RO_CORE_ABI_VERSION</c> +1，**不动** <c>core_abi_version</c>。
     /// </remarks>
     internal sealed class IosTelemetryForwarder : IRoTelemetryForwarder
     {
         /// <summary>统一的原因（宿主能直接看到「为什么没数据」）。</summary>
         private const string Reason =
-            "iOS 的遥测链路尚未接通：ro_core_* C ABI 是冻结的公开合同，"
-            + "接遥测需要升 ABI 版本并作废 golden/build 的冻结向量";
+            "iOS 的遥测链路尚未接通：ro_core_* C ABI 里还没有遥测符号，"
+            + "接遥测需要追加 C ABI 导出并升 RO_CORE_ABI_VERSION"
+            + "（plan 契约版本与冻结向量不受影响）";
 
         /// <inheritdoc />
         public bool IsAvailable

@@ -2,12 +2,14 @@ package com.ro.core.host
 
 import com.ro.adapter.RoAdapter
 import com.ro.adapter.RoAdapterFactory
+import com.ro.adapter.RoConsentHook
 import com.ro.adapter.RoContext
 import com.ro.core.RoReason
 import com.ro.core.RoSdkEntry
 import com.ro.core.telemetry.RoClock
 import com.ro.core.telemetry.TelemetryClient
 import com.ro.core.telemetry.TelemetryNames
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -86,6 +88,18 @@ class HostExecutor(
     var succeededInitCount: Int = 0
         private set
 
+    /**
+     * **已成功初始化**的适配器实例（`sdk_id` → 实例）。
+     *
+     * 存在的唯一理由：**撤回同意**时要通知它们停用
+     * （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+     * 工厂的 `create()` **每次都返回新实例** → 不留住就找不到「那一个」。
+     *
+     * 用 `ConcurrentHashMap` 而不是 `mutableMapOf`：通知可能来自任意线程
+     * （游戏在主线程回调同意变化，而 init 在工作线程上跑）。
+     */
+    private val initializedAdapters = ConcurrentHashMap<Int, RoAdapter>()
+
     /** 一次 init 的结果。 */
     enum class InitOutcome {
         /** 成功。 */
@@ -154,6 +168,10 @@ class HostExecutor(
                     telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_OK)
                     recordInitResult(elapsed, true)
                     budget.record(elapsed)
+                    // 留住这个适配器实例：**撤回同意时**要通知它停用
+                    // （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+                    // 工厂每次 `create` 都会给新实例 → 不留住就再也找不到「那一个」了。
+                    initializedAdapters[sdkId] = adapter
                     InitOutcome.OK
                 }
                 RunResult.TIMEOUT -> {
@@ -212,6 +230,42 @@ class HostExecutor(
         if (opened) {
             telemetry?.circuitOpen(sdkId, healthGuard.failureCount(sdkId), "java")
         }
+    }
+
+    /**
+     * 撤回同意：通知**已初始化**的适配器停用。
+     *
+     * `spec/gate-semantics.md` §5.4 第 2 步 · 不变量 **G-8**：
+     * 「撤回之后，已初始化的 SDK 收到 `onConsentDenied()`」。
+     *
+     * ## 契约（`RoConsentHook`，**可选扩展**）
+     * -----------------------------------------
+     *   · 适配器**只做转发**，不自行判断同意状态（红线：不能出现第二个门闩）；
+     *   · 没实现该钩子 → **no-op**，仍然合规（很多 SDK 根本没有停用 API）。
+     *
+     * ## 为什么要留住适配器实例
+     * --------------------------
+     * 工厂的 `create(sdkId, adapterId)` **每次都返回新实例** →
+     * 不留住「初始化时那个」，撤回时就**找不到该通知谁**。
+     * 所以这里留一份**成功初始化**的实例表（失败的 / 没初始化的不在表里 ——
+     * 「已初始化」是 §5.4 的原话）。
+     *
+     * ⚠️ **适配器抛异常不许把游戏带崩** —— 与 init 路径同一条底线。
+     *
+     * @return 实际收到通知的适配器个数。
+     */
+    fun notifyConsentDenied(): Int {
+        var notified = 0
+        for ((_sdkId, adapter) in initializedAdapters) {
+            val hook = adapter as? RoConsentHook ?: continue
+            try {
+                hook.onConsentDenied()
+                notified++
+            } catch (t: Throwable) {
+                // 适配器自己炸了也不许影响宿主（与 init 路径同一条底线）。
+            }
+        }
+        return notified
     }
 
     /**

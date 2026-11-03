@@ -123,14 +123,31 @@ jobs:
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: swift build
+      # Swift 整包编译 + **全量**测试。
+      #
+      # 这道门禁**取代**了原先的 `swift build` + `swift test` 两步（不重复跑一遍
+      # `swift test` —— 每次推送都烧额度，能少跑一遍就少跑一遍）：
+      #
+      #   · `swift test` 的**退出码 0 不等于它跑了测试** —— 本仓用 XCTest，
+      #     而输出末尾那行「Test run with 0 tests in 0 suites」是 **swift-testing**
+      #     框架的汇总（它没有用例），**不是** XCTest 的总数。
+      #     只看退出码 → 「0 个测试也通过」的空转结论。门禁从 XCTest 的
+      #     `Executed N tests` 取真实数字，**断言 > 0**，空转必须报红；
+      #     两条独立算法（聚合行 / 逐条用例行）必须**相等**。
+      #
+      #   · 门禁还会断言 **`ci.yml` 里恰好一处**调用了它 —— 接线断了没人会注意到，
+      #     而「CI 也跑同样的断言」这一半正是这道门禁存在的理由。
+      #
+      #   · 门禁自带**判定器自检**（四个极小的假 SwiftPM 包：正常 / 编译错 /
+      #     空转 / 断言失败）→ 证明「全绿」不是判定器坏了的空壳。
+      #
+      # `RO_SWIFT_REQUIRED=1`：runner 上没有 Swift 工具链按**失败**处理
+      # （macOS runner 一定带 Swift → 缺了就是 runner 的问题，不是环境限制）。
+      - name: Swift 整包编译 + 全量测试（空转必须报红）+ 判定器自检
         if: steps.probe.outputs.present == 'true'
-        working-directory: core/swift
-        run: swift build
-      - name: swift test
-        if: steps.probe.outputs.present == 'true'
-        working-directory: core/swift
-        run: swift test
+        env:
+          RO_SWIFT_REQUIRED: '1'
+        run: bash scripts/check-swift-build.sh
       - name: event_id 跨端一致性（冻结向量 ↔ Swift 实算）
         if: steps.probe.outputs.present == 'true'
         run: bash scripts/check-event-id.sh --only swift
@@ -195,6 +212,18 @@ jobs:
       # 行尾与跟踪状态判索引；**空转不算通过**。
       - name: 字节卫生（编码 / 行尾 / 末尾换行 / 索引一致性）+ 守卫自检
         run: bash scripts/check-byte-hygiene.sh
+      # Phase 1 台账的结构自检。
+      #
+      # ⚠️ 这不是「文档洁癖」—— 任务矩阵是 Phase 1 的**唯一台账**，
+      #    而它是**手写的** Markdown 表格：手写的东西会漂，而且**没人会发现**
+      #    （表格看起来还是那么齐整）。
+      #    三类「看起来没问题、实际上错了」的缺陷：
+      #    ① 「分布」行与 47 行状态各写各的；
+      #    ② 单元格里塞了硬换行 → GFM **当场关掉整张表**（后半张表在 GitHub 上
+      #       渲染成裸文本 —— 2026-11-03 实踩过 T3.1）；
+      #    ③ 单元格里出现未转义的 `|` → 状态列被挤到第二列。
+      - name: 任务矩阵结构（分布行逐行一致 / 无表格断裂）+ 检查器自检
+        run: bash scripts/check-task-matrix.sh
       - name: 规范一致性（错误码 / 枚举表 / golden vectors）
         run: bash scripts/check-spec-consistency.sh
       - name: Swift 侧静态自洽（模块依赖 / 分隔符 / 跨端组件对等）

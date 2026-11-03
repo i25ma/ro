@@ -34,6 +34,23 @@ public final class RoOrchestrator {
     /// 运行期状态（**宿主持有**，Core 只读）。
     private var state = RoState()
 
+    /// 宿主级同意**业务态**（`RoHostConsentState`）——Core 侧测不出「撤回」，
+    /// 那是宿主的账（`spec/gate-semantics.md` §7）。
+    ///
+    /// 它决定两件事：遥测 `state` 字段报什么、skip 事件的 `consent_state` 报什么。
+    private var consentBusiness: RoHostConsentState = .unknown
+
+    /// 「等待同意表态」的计时器（`spec/gate-semantics.md` §5.5）。
+    ///
+    /// 超时上限来自计划的 `consent.timeoutMs`；`0` = **不计时**。
+    private let consentWait: RoConsentWait
+
+    /// 计划里是否存在**启用的**、声明了 `requires: [consent]` 的 SDK。
+    ///
+    /// 没有它就**不值得等**：没有 SDK 需要同意 → 同意来不来都无所谓 → 不计时。
+    /// `enabled = false` 的 SDK 根本不进编排（core-abi.md §5.1 的 a 步），同样不值得等。
+    private let hasConsentGatedSdk: Bool
+
     private let executor: HostExecutor
     private let budget: BudgetExecutor
     private let telemetry: RoTelemetry?
@@ -58,6 +75,8 @@ public final class RoOrchestrator {
         self.telemetry = telemetry
         self.clock = clock
         self.loadError = loadError
+        self.consentWait = RoConsentWait(timeoutMs: Int(plan?.consentTimeoutMs ?? 0))
+        self.hasConsentGatedSdk = plan?.entries.contains { $0.requiresConsent != 0 && $0.isEnabled } ?? false
     }
 
     // MARK: - 装配（含 fail-safe 降级）
@@ -198,16 +217,62 @@ public final class RoOrchestrator {
         lock.lock()
         let wasBlocked = self.state.consentState != RoConsentState.granted.rawValue
         self.state.consentState = state.rawValue
+        consentBusiness = RoHostConsentState.fromCoreValue(state.rawValue)
+        // 同意已经有答案 → 等待结束（§5.5）：此后不再计时，也不会再报「超时」。
+        // ⚠️ 报 `unknown` **不算**答案 —— 那正是「还在等」的意思。
+        if consentBusiness != .unknown {
+            consentWait.settle()
+        }
         if wasBlocked && state == RoConsentState.granted {
             // 门闩回升：清空整个 skipped_mask（core-abi.md §5.2.1）。
             self.state.skippedMask = 0
         }
         lock.unlock()
         telemetry?.emitConsentState(
-            state: consentStateName(state),
+            state: consentBusiness.telemetryName,
             source: source,
             reason: nil
         )
+        handle(event: .consentChanged)
+    }
+
+    /// **用户撤回同意**（`spec/gate-semantics.md` §2.1 的 revoked · §5.4 · 不变量 G-7 / G-8）。
+    ///
+    /// ## 它与「拒绝」差在哪
+    /// ---------------------
+    /// | | 拒绝（denied） | **撤回（revoked）** |
+    /// |---|---|---|
+    /// | Core 输入 | `denied(2)` | `denied(2)`（**同义**，§2.3） |
+    /// | Core 动作 | skip，reason 1 | skip，reason 1（**一样**） |
+    /// | 遥测 `state` | `denied` | **`revoked`**（G-7） |
+    /// | 已初始化的 SDK | 没什么可停的（本来就没初始化） | **要停**（G-8：收到 `onConsentDenied()`） |
+    /// | 门闩回升 | 有（之后同意 → 清 `skippedMask`） | **没有**（撤回不是同意） |
+    ///
+    /// ## 动作顺序（为什么是这个顺序）
+    /// --------------------------------
+    /// 1. 先把业务态记成 `revoked`、Core 值置 `denied(2)`；
+    /// 2. 再上报遥测 `ro.consent.state`（`state=revoked`）；
+    /// 3. 再**停用已初始化的 SDK**（G-8）；
+    /// 4. 最后才派发 `consentChanged` → Core 重新评估 → 未初始化的 SDK 被 skip，
+    ///    这些 skip 事件的 `consent_state` 字段带 **`revoked`**。
+    ///
+    /// 顺序反了会怎样：先派发再记业务态 → skip 事件会带成 `denied`（G-7 的后半段落空），
+    /// 而且「已初始化」这件事还没发生 → G-8 的通知也发不出去。
+    public func onConsentRevoked() {
+        let source = consentSourceName()
+        lock.lock()
+        consentBusiness = .revoked
+        state.consentState = RoHostConsentState.revoked.coreValue
+        lock.unlock()
+        // 撤回也是答案 → 等待结束（§5.5）。
+        consentWait.settle()
+        telemetry?.emitConsentState(
+            state: RoHostConsentState.revoked.telemetryName,
+            source: source,
+            reason: nil
+        )
+        // G-8：撤回 → **停用已初始化的 SDK**（适配器只做转发，见 §5.4 第 3 条）。
+        executor.notifyConsentDenied()
         handle(event: .consentChanged)
     }
 
@@ -243,6 +308,20 @@ public final class RoOrchestrator {
     /// - RO **不做分桶**，也 **不缓存** 分桶结果。
     public func setVariantProvider(_ provider: @escaping () -> String?) {
         telemetry?.setVariantProvider(provider)
+    }
+
+    /// **推进同意等待计时**（`spec/gate-semantics.md` §5.5）。
+    ///
+    /// ## 为什么需要宿主来调
+    ///
+    /// Core 不读时钟（core-abi.md §1），而「宿主从什么时候开始等同意」只有宿主知道
+    /// → 超时只能由宿主发现。
+    ///
+    /// **不调用也能工作**：每次派发事件（首帧 / 空闲 / 手动 / 同意变化）都会顺带检查一次。
+    /// 但宿主若在等待期间**不再派发任何事件**，就永远发现不了超时 →
+    /// 想及时上报，就得定期调它（与 `RoLoginCoordinator.tick()` 同一个道理）。
+    public func tick() {
+        consentWaitTick()
     }
 
     /// 当前运行期状态的快照（宿主自己也会持有这份状态）。
@@ -294,8 +373,43 @@ public final class RoOrchestrator {
 
     // MARK: - 内部
 
+    /// 同意等待的计时推进（`spec/gate-semantics.md` §5.5）。
+    ///
+    /// - **什么时候开始等**：第一次派发事件时，且计划里真的有**启用的**
+    ///   `requires: [consent]` 的 SDK，且同意态仍是 `unknown`。
+    ///   同意早就有了答案 → 没有「等」这回事 → 不计时、不报超时。
+    /// - **超时了怎么办**：上报**一条** `ro.consent.state`
+    ///   （`state=unknown` / `source=<att|cmp|manual>` / `reason=consent_unknown`）。
+    ///   **不改** Core 的同意值、**不碰** `skippedMask`、**不**重新派发 ——
+    ///   超时前后的 Core 判定输入完全一样（理由见 `RoConsentWait`）。
+    private func consentWaitTick() {
+        guard consentWait.timeoutMs > 0 else { return }
+        guard currentConsentBusinessName() == RoHostConsentState.unknown.telemetryName else { return }
+        let now = monotonicNowMs()
+        if !consentWait.isWaiting {
+            guard hasConsentGatedSdk else { return }
+            consentWait.begin(nowMs: now)
+            return
+        }
+        if consentWait.poll(nowMs: now) {
+            telemetry?.emitConsentState(
+                state: RoHostConsentState.unknown.telemetryName,
+                source: consentSourceName(),
+                reason: "consent_unknown"
+            )
+        }
+    }
+
+    /// 单调时钟（毫秒），带溢出保护。
+    private func monotonicNowMs() -> Int64 {
+        let raw = clock.monotonicMs
+        return raw <= UInt64(Int64.max) ? Int64(raw) : Int64.max
+    }
+
     /// 处理一个事件：置位 trigger → 调 Core → 更新掩码 → 执行动作。
     private func handle(event: RoEvent) {
+        // 同意等待的计时（§5.5）：每次派发都顺带检查一次超时。
+        consentWaitTick()
         lock.lock()
         // ① 宿主职责：把 bit(event) 置入 triggered_mask（**在调用 Core 之前**，core-abi §5.2）。
         state.triggeredMask |= RoCore.triggerBit(event.rawValue)
@@ -333,10 +447,15 @@ public final class RoOrchestrator {
         // > init 的**记账**（`total_init_ms` / `sdk_count`）在 `HostExecutor` 里，
         // > 与上报出去的 `duration_ms` **同一个数** —— 宿主不另算一份
         // > （两个真源迟早漂移，见遥测规范 §3.2.3）。
+        //
+        // > `consentState` 传的是**宿主级业务态**（`granted` / `denied` / `revoked` /
+        // > `unknown`）—— Core 的三值测不出「撤回」，而 skip 事件必须报得出
+        // > （`spec/gate-semantics.md` §4 的表：revoked → `consent_state=revoked`）。
         executor.execute(
             actions,
             entries: currentPlan?.entries ?? [],
-            adapterIds: currentAdapterIds
+            adapterIds: currentAdapterIds,
+            consentState: currentConsentBusinessName()
         )
     }
 
@@ -368,6 +487,16 @@ public final class RoOrchestrator {
         case .granted: return "granted"
         case .denied: return "denied"
         }
+    }
+
+    /// 宿主级同意**业务态**的**当前值**（读锁保护）。
+    ///
+    /// ⚠️ 为什么单独取快照：skip 事件要在**锁外**上报（上报会走传输层），
+    ///    而业务态会被 `onConsentChanged` / `onConsentRevoked` 改。
+    private func currentConsentBusinessName() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return consentBusiness.telemetryName
     }
 
     /// 同意来源（`att` / `cmp` / `manual`），取自计划的 `consent_mode`。

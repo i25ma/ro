@@ -157,6 +157,12 @@ namespace RoUnity.Tests
         }
 
         /// <inheritdoc />
+        public int GetConsentTimeoutMs(long session)
+        {
+            return 800;
+        }
+
+        /// <inheritdoc />
         public int GetInitBudgetMs(long session)
         {
             return 350;

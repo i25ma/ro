@@ -37,10 +37,20 @@
 
 /// C ABI 版本号。
 ///
-/// 与 `spec/core-abi.md` 的 `core_abi_version` **同值**（都是 3），
-/// 但 **不是同一个东西**：那个管 plan.bin 的 **逻辑契约**，
-/// 这个管 **本文件的函数签名**。两者恰好都是 3。
-#define RO_CORE_ABI_VERSION 3
+/// 管的是 **本文件的函数签名**（函数集合 + 每个签名的形状）。
+///
+/// ⚠️ 与 `spec/core-abi.md` 的 `core_abi_version`（= 3）是 **两个版本号**，
+/// **各自独立演进**：
+///
+/// | 改了什么 | 升哪个 | 连带后果 |
+/// |---|---|---|
+/// | C ABI（新增函数 / 改签名） | **本宏** | plan.bin **不动**，冻结向量 **不动** |
+/// | 调度行为（枚举 / `RoState` / 算法） | `core_abi_version` | plan.bin 头变，冻结向量 **全失效** |
+///
+/// 两者曾经「恰好都是 3」，那是 **巧合**，不是约定 ——
+/// 门禁曾把两者强制相等，于是「加一个只读 getter」也被迫升 plan 契约版本、
+/// 作废全部冻结向量。2026-11-04 起门禁把两者 **拆成两条独立断言**。
+#define RO_CORE_ABI_VERSION 4
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,7 +58,7 @@ extern "C" {
 
 /// 取 C ABI 版本号（运行时版本协商）。
 ///
-/// - Returns: 版本号（当前是 `RO_CORE_ABI_VERSION`，即 3）。
+/// - Returns: 版本号（当前是 `RO_CORE_ABI_VERSION`，即 4）。
 int32_t ro_core_abi_version(void);
 
 /// 解码 plan.bin 并建立会话。
@@ -146,6 +156,20 @@ int32_t ro_core_session_init_budget_ms(int64_t session);
 ///   - capacity: `outBytes` 的字节数；`<= 0` → 返回 `-1`。
 /// - Returns: 写入的文本字节数（**不含** NUL）；`-1` = 失败。
 int32_t ro_core_last_error(int64_t session, uint8_t *outBytes, int32_t capacity);
+
+/// 取同意等待超时（毫秒）。
+///
+/// 供宿主实现「同意等待计时器」用（`spec/gate-semantics.md` §5.5）：
+/// 宿主的 plan 数据 **全部来自原生桥**（它不自己解析 plan.bin），
+/// 所以「同意还没到，等到什么时候为止」这个上限 **只能**从这里取。
+///
+/// - Parameters:
+///   - session: 会话句柄；未知句柄 → 返回 `0`（**不计时**）。
+/// - Returns: 同意等待上限（毫秒）；`0` = **不计时**
+///   （与 `condition_timeout_ms` 的 `0` 同约定）。
+/// - Note: 值域是 `u32`；**超过 `INT32_MAX` 的按 `INT32_MAX` 截断**（不取模）——
+///   取模会得到负数，而负数在宿主侧表示「不计时」，那是 **静默的语义反转**。
+int32_t ro_core_session_consent_timeout(int64_t session);
 
 #ifdef __cplusplus
 }

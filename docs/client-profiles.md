@@ -166,7 +166,7 @@ coordinator.onLoginChanged(RoLoginState.LOGGED_IN)
 |---|---|
 | **来源** | `ATTrackingManager.requestTrackingAuthorization` 的回调 |
 | **RO 需要宿主提供** | 授权结果（`.authorized` → `granted`；其余 → `denied`） |
-| **调用** | `ROOrchestrator.shared.onConsentChanged(state: RoConsentState)`（Swift）／ Android 侧对应 `RoOrchestrator.onConsentChanged(consentState: Int)` |
+| **调用** | `RoCoreHost.RoOrchestrator.onConsentChanged(state: RoConsentState)`（Swift）／ Android 侧对应 `com.ro.core.host.RoOrchestrator.onConsentChanged(consentState: Int)` |
 | **RO 不需要** | IDFA、归因回执、任何 ATT 的原始 payload |
 | **忘记上报的后果** | `consent_state` 停在 `unknown` → `requires: [consent]` 的 SDK **全部被跳过**（reason `consent_unknown`）；表现为「归因 SDK 永远不跑」 |
 
@@ -179,7 +179,7 @@ coordinator.onLoginChanged(RoLoginState.LOGGED_IN)
 |---|---|
 | **来源** | Google UMP 或自研 CMP 的同意回调 |
 | **RO 需要宿主提供** | 同意结果（`granted` / `denied`） |
-| **调用** | `RoOrchestrator.instance.setConsent(consentState)`（等价于 `onConsentChanged`）；或经 `RoTriggers.onConsentChanged(consentState)` |
+| **调用** | `com.ro.core.host.RoOrchestrator.setConsent(consentState)`（等价于 `onConsentChanged`）；或经 `RoTriggers.onConsentChanged(consentState)` |
 | **RO 不需要** | CMP 的 IAB TCF 字符串、同意字符串的原文 |
 | **忘记上报的后果** | 同上：`unknown` → 追踪类 SDK **全部被跳过** |
 
@@ -189,16 +189,36 @@ coordinator.onLoginChanged(RoLoginState.LOGGED_IN)
 |---|---|
 | **来源** | 游戏设置页的开关 |
 | **RO 需要宿主提供** | 开关状态 |
-| **调用** | `RoOrchestrator.instance.onConsentChanged(RoConsentState.GRANTED / DENIED)` |
+| **调用** | `com.ro.core.host.RoOrchestrator.onConsentChanged(consentState: Int)`（`RoConsentState.GRANTED` / `RoConsentState.DENIED`） |
 | **RO 不需要** | 开关的 UI、默认值、存储位置 |
 | **忘记上报的后果** | 同上 |
+
+> ⚠️ **「撤回」不是「拒绝」，走另一个入口**
+> --------------------------------------------------------
+> 设置页里「用户把已经给过的同意收回」= **revoked**，**不是** denied
+> （[`spec/gate-semantics.md`](../spec/gate-semantics.md) §5.4）：
+>
+> | | 拒绝（denied） | **撤回（revoked）** |
+> |---|---|---|
+> | Core 侧 | `denied(2)` | `denied(2)`（**同义**） |
+> | 遥测 `state` | `denied` | **`revoked`** |
+> | 已初始化的 SDK | 没什么可停的 | **要停**（适配器收到 `onConsentDenied()`） |
+>
+> **调用**：`com.ro.core.host.RoOrchestrator.onConsentRevoked()`（Kotlin）
+> ／ `RoCoreHost.RoOrchestrator.onConsentRevoked()`（Swift）。
+>
+> 拿「拒绝」冒充撤回 → **已初始化的 SDK 不会被停用**（合规事故），
+> 而且事后归因会把「撤回」算成「拒绝」。
+>
+> ⚠️ **Unity（C#）宿主暂时没有这个入口** —— C ABI 的 `consent_state` 只有三值，
+> 「撤回」在那一层**无法表达** → 等 C ABI 的合同决定。
 
 ### 4.4 「请求同意」的方向
 
 RO 可以 **发起** 请求（但不能自己弹窗）：
 
 ```kotlin
-RoOrchestrator.instance.requestConsent()   // 调用宿主注入的 consentRequester 钩子
+com.ro.core.host.RoOrchestrator.requestConsent()   // 调用宿主注入的 consentRequester 钩子
 ```
 
 未注入钩子时 **什么都不做**（不崩溃）。

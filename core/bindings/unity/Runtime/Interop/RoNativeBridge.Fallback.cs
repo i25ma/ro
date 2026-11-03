@@ -86,6 +86,12 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
+        public int GetConsentTimeoutMs(long session)
+        {
+            return 0;
+        }
+
+        /// <inheritdoc />
         public int GetInitBudgetMs(long session)
         {
             return 0;

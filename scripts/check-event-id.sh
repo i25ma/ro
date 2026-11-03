@@ -206,7 +206,9 @@ run_phase_kotlin() {
 }
 
 run_phase_swift() {
-  # ⚠️ 本机（Windows）**没有 Swift 编译器**，这一环只能由 macOS CI 的 `swift test` 闭合。
+  # ⚠️ 写这段时本机（Windows）**没有** Swift 编译器，这一环只能由 macOS CI 的
+  #    `swift test` 闭合。**本机现在有 Swift 工具链了**（Swift 6.4.1）→
+  #    这一环**本机就能跑**（下面 `command -v swift` 找得到就会跑）。
   #    这里**不**用 Python 镜像顶替 —— 镜像就是参考实现本身，拿它证明 Swift 等于没证明。
   if ! command -v swift >/dev/null 2>&1; then
     echo "SWIFT_PHASE=skip" >>"$PHASE_STATE"

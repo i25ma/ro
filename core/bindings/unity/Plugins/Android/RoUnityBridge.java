@@ -84,16 +84,20 @@ public final class RoUnityBridge {
         final String planId;
         /** 同意模式。 */
         final int consentMode;
+        /** 同意等待超时（毫秒）；0 = 不计时。 */
+        final int consentTimeoutMs;
         /** init 总预算（毫秒）。 */
         final int initBudgetMs;
         /** 可复用的动作输出缓冲。 */
         final RoActionBuffer buffer = new RoActionBuffer(MAX_ACTIONS);
 
-        Session(RoPlan plan, int[] adapterIds, String planId, int consentMode, int initBudgetMs) {
+        Session(RoPlan plan, int[] adapterIds, String planId, int consentMode,
+                int consentTimeoutMs, int initBudgetMs) {
             this.plan = plan;
             this.adapterIds = adapterIds;
             this.planId = planId;
             this.consentMode = consentMode;
+            this.consentTimeoutMs = consentTimeoutMs;
             this.initBudgetMs = initBudgetMs;
         }
     }
@@ -128,6 +132,7 @@ public final class RoUnityBridge {
                     loaded.getAdapterIds(),
                     loaded.getPlanId(),
                     loaded.getPlan().getConsentMode(),
+                    loaded.getPlan().getConsentTimeoutMs(),
                     loaded.getPlan().getInitBudgetMs());
             SESSIONS.put(Long.valueOf(handle), session);
             lastError = "";
@@ -352,6 +357,32 @@ public final class RoUnityBridge {
         } catch (Throwable t) {
             lastError = "consentMode failed: " + t.getClass().getName() + ": " + t.getMessage();
             return 2;
+        }
+    }
+
+    /**
+     * 取同意等待超时（毫秒）。
+     *
+     * 供 C# 宿主实现「同意等待计时器」用（{@code spec/gate-semantics.md} §5.5）：
+     * C# 侧的 plan 数据全部来自原生桥，它不自己解析 {@code plan.bin}，
+     * 所以「同意还没到，等到什么时候为止」这个上限只能从这里取。
+     *
+     * @param handle 会话句柄
+     * @return 等待上限毫秒数；未知句柄返回 0（不计时，与 {@code condition_timeout_ms} 同约定）
+     */
+    public static int consentTimeoutMs(long handle) {
+        try {
+            if (handle == 0L) {
+                return 0;
+            }
+            Session session = SESSIONS.get(Long.valueOf(handle));
+            if (session == null) {
+                return 0;
+            }
+            return session.consentTimeoutMs;
+        } catch (Throwable t) {
+            lastError = "consentTimeoutMs failed: " + t.getClass().getName() + ": " + t.getMessage();
+            return 0;
         }
     }
 

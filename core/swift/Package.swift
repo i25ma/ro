@@ -120,7 +120,10 @@ let package = Package(
         // 所以这个 target 也依赖 `RoCoreHost` / `RoCore` / `RoAdapter`。
         .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry", "RoDigest", "RoCore", "RoAdapter", "RoCoreHost"]),
         .testTarget(name: "RoCoreHostTests", dependencies: ["RoCore", "RoAdapter", "RoTelemetry", "RoCoreHost", "RoDigest"]),
-        .testTarget(name: "RoCoreCTests", dependencies: ["RoCoreC", "RoCoreHost", "RoCore"]),
+        // `RoDigest` 是 plan.bin 的 `static_hash` 校验所需（SHA-256）——
+        // 没有它就没法在测试里造出一份 **合法** 的 plan.bin，
+        // 于是 C ABI 的 **成功路径**（建会话 → 读字段）就永远测不到。
+        .testTarget(name: "RoCoreCTests", dependencies: ["RoCoreC", "RoCoreHost", "RoCore", "RoDigest"]),
         // 触发源测试要构造编排器，而编排器的执行器需要 **遥测子系统的双时钟**
         // （`RoClock` 属于 `RoTelemetry`，spec §4.1 规定时钟基准唯一归属遥测子系统）
         // → 这个 target 也必须显式依赖 `RoTelemetry`，否则 `RoClock` 不在作用域里。

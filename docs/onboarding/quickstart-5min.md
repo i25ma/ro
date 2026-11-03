@@ -7,6 +7,21 @@
 - **前置条件**：能构建出 release 包的 Android / iOS 工程；已接入至少一个第三方 SDK
 - **耗时**：约 30–60 分钟（其中**真机验证**另需一台设备）
 
+> ⚠️ **本文件写的是 v1 的对外门面，当前仓库还不是那个版本**
+> --------------------------------------------------------------
+> 下面第 1、2、6、8 节的命令与配置**现在就能用**
+> （`ro-cli validate` / `build` / `bypass-scan` 都是仓里真实存在的子命令）。
+>
+> 但第 3、4 节里的 `RoOrchestrator.instance` / `ROOrchestrator.shared` /
+> `install()` / `onConsent()` 是 **v1 对外门面**的形态，
+> 而**本仓库当前版本是 `0.1.0`——那一层门面还没提供**：
+> 仓里现在只有**内部宿主 API**（Kotlin `com.ro.core.host.RoOrchestrator` /
+> Swift `RoCoreHost.RoOrchestrator`，**构造 + 事件回调**，没有单例、没有 `install()`）。
+>
+> → 照着第 3、4 节写代码前，**先确认你手上的版本**；
+> 拿不准就以 [`spec/`](../../spec/) 下的合同为准。
+> （Unity 那一路的接入指南 [`unity.md`](unity.md) 用的是**仓里真实存在的** C# API。）
+
 ---
 
 ## 0. 你将要做什么（30 秒）
@@ -191,9 +206,28 @@ RoOrchestrator.instance.onConsent(if (granted) RoConsent.GRANTED else RoConsent.
 
 ### 用户撤回同意
 
+⚠️ **「拒绝」与「撤回」是两件不同的事**（[`spec/gate-semantics.md`](../../spec/gate-semantics.md) §5.4）：
+
+| | **拒绝**（denied） | **撤回**（revoked） |
+|---|---|---|
+| 含义 | 用户**一开始就没同意** | **同意过，之后又收回了** |
+| Core 侧 | `denied(2)` | `denied(2)`（**同义**，Core 不区分） |
+| 遥测 `state` | `denied` | **`revoked`**（归因上不能混） |
+| 已初始化的 SDK | 没什么可停的（本来就没初始化） | **要停**（适配器收到 `onConsentDenied()`） |
+| 门闩回升 | 有（之后同意 → 清 `skipped_mask`） | **没有**（撤回不是同意） |
+
 ```kotlin
-RoOrchestrator.instance.onConsent(RoConsent.DENIED)   // 立即停用追踪类 SDK，无需重启
+// 拒绝：用户一开始就没同意
+RoOrchestrator.instance.onConsent(RoConsent.DENIED)
+
+// 撤回：同意过之后又收回 → **走独立入口**
+RoOrchestrator.instance.onConsentRevoked()
 ```
+
+> **撤回必须走独立入口**：只有宿主知道「这是撤回」，
+> 才能（①）停掉**已经初始化**的追踪类 SDK、（②）在遥测里记 `revoked` 而不是 `denied`。
+> 拿「拒绝」冒充撤回 → **已初始化的 SDK 不会被停用**（合规事故），
+> 而且事后归因会把「撤回」算成「拒绝」。
 
 ---
 
@@ -267,7 +301,7 @@ ro-cli bypass-scan path/to/your/project
 | `consent` | RO | 不用管——第 4 步喂了同意结果就会触发 |
 | `firstFrame` | RO | 不用管——Android 用 Choreographer 首个 vsync，iOS 用 CADisplayLink 首个 vsync |
 | `idle` | RO | 不用管——宿主空闲时触发，不占主线程 |
-| `manual` | **你** | 业务想立刻初始化某个 SDK 时：<br>`RoOrchestrator.instance.init(sdkId = SdkId.MAX, gate = RoOrchestrator.instance.gate)` |
+| `manual` | **你** | 业务想立刻初始化「手动那一批」SDK 时：<br>`RoOrchestrator.onManual()`（触发计划里 `trigger: manual` 的那些 SDK；**按单个 sdk_id 手动初始化**的接口目前**还没有**） |
 
 > `manual` 也**必须走 RO**，不要自己去调 SDK 的 init——那还是绕过。
 

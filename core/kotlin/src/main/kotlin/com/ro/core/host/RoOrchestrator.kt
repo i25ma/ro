@@ -2,6 +2,7 @@ package com.ro.core.host
 
 import com.ro.core.RoActionType
 import com.ro.core.RoActionBuffer
+import com.ro.core.RoConsentMode
 import com.ro.core.RoConsentState
 import com.ro.core.RoCore
 import com.ro.core.RoEvent
@@ -49,6 +50,30 @@ class RoOrchestrator(
     /** 当前状态（宿主持有，Core 只读）。 */
     private var state: RoState = RoState()
 
+    /**
+     * 宿主级同意**业务态**（`RoHostConsentState`）——Core 侧测不出「撤回」，
+     * 那是宿主的账（`spec/gate-semantics.md` §7）。
+     *
+     * 它决定两件事：遥测 `state` 字段报什么、skip 事件的 `consent_state` 报什么。
+     */
+    private var consentBusiness: RoHostConsentState = RoHostConsentState.UNKNOWN
+
+    /**
+     * 「等待同意表态」的计时器（`spec/gate-semantics.md` §5.5）。
+     *
+     * 超时上限来自计划的 `consent.timeoutMs`；`0` = **不计时**。
+     */
+    private val consentWait = RoConsentWait(plan?.consentTimeoutMs ?: 0)
+
+    /**
+     * 计划里是否存在**启用的**、声明了 `requires: [consent]` 的 SDK。
+     *
+     * 没有它就**不值得等**：没有 SDK 需要同意 → 同意来不来都无所谓 → 不计时。
+     * `enabled: false` 的 SDK 根本不进编排（core-abi.md §5.1 的 a 步），同样不值得等。
+     */
+    private val hasConsentGatedSdk: Boolean =
+        plan?.entries?.any { it.requiresConsent != 0 && it.isEnabled } == true
+
     /** 复用的动作缓冲（Core 的零分配输出通道）。 */
     private val actionBuffer = RoActionBuffer(RoCore.MAX_ENTRIES)
 
@@ -93,14 +118,64 @@ class RoOrchestrator(
      * 详见 core-abi.md §5.2.1。
      *
      * `executed_mask` **不受影响**——已初始化过的 SDK 仍不会二次初始化。
+     *
+     * ⚠️ **「拒绝」与「撤回」不是一回事**：本入口只表达 Core 的三值，
+     *    它**无法**表达 revoked —— 撤回要走 [onConsentRevoked]。
      */
     fun onConsentChanged(consentState: Int) {
         val wasBlocked = state.consentState != RoConsentState.GRANTED
         state = state.copy(consentState = consentState)
+        consentBusiness = RoHostConsentState.fromCoreValue(consentState)
+        // 同意已经有答案 → 等待结束（§5.5）：此后不再计时，也不会再报「超时」。
+        // ⚠️ 报 `unknown` **不算**答案 —— 那正是「还在等」的意思。
+        if (consentBusiness != RoHostConsentState.UNKNOWN) consentWait.settle()
         if (wasBlocked && consentState == RoConsentState.GRANTED) {
             state = state.copy(skippedMask = 0L)
         }
-        telemetry?.consentState(consentState, plan?.consentMode ?: 0)
+        telemetry?.consentState(
+            consentState,
+            plan?.consentMode ?: 0,
+            businessState = consentBusiness.telemetryName,
+        )
+        dispatch(RoEvent.CONSENT_CHANGED)
+    }
+
+    /**
+     * **用户撤回同意**（`spec/gate-semantics.md` §2.1 的 revoked · §5.4 · 不变量 G-7 / G-8）。
+     *
+     * ## 它与「拒绝」差在哪
+     * ---------------------
+     * | | 拒绝（denied） | **撤回（revoked）** |
+     * |---|---|---|
+     * | Core 输入 | `denied(2)` | `denied(2)`（**同义**，§2.3） |
+     * | Core 动作 | skip，reason 1 | skip，reason 1（**一样**） |
+     * | 遥测 `state` | `denied` | **`revoked`**（G-7） |
+     * | 已初始化的 SDK | 没什么可停的（本来就没初始化） | **要停**（G-8：收到 `onConsentDenied()`） |
+     * | 门闩回升 | 有（之后同意 → 清 `skipped_mask`） | **没有**（撤回不是同意） |
+     *
+     * ## 动作顺序（为什么是这个顺序）
+     * --------------------------------
+     * 1. 先把业务态记成 `revoked`、Core 值置 `denied(2)`；
+     * 2. 再上报遥测 `ro.consent.state`（`state=revoked`）；
+     * 3. 再**停用已初始化的 SDK**（G-8）；
+     * 4. 最后才派发 `CONSENT_CHANGED` → Core 重新评估 → 未初始化的 SDK 被 skip，
+     *    这些 skip 事件的 `consent_state` 字段带 **`revoked`**。
+     *
+     * 顺序反了会怎样：先派发再记业务态 → skip 事件会带成 `denied`（G-7 的后半段落空），
+     * 而且「已初始化」这件事还没发生 → G-8 的通知也发不出去。
+     */
+    fun onConsentRevoked() {
+        consentBusiness = RoHostConsentState.REVOKED
+        state = state.copy(consentState = RoHostConsentState.REVOKED.coreValue)
+        // 撤回也是答案 → 等待结束（§5.5）。
+        consentWait.settle()
+        telemetry?.consentState(
+            RoHostConsentState.REVOKED.coreValue,
+            plan?.consentMode ?: 0,
+            businessState = RoHostConsentState.REVOKED.telemetryName,
+        )
+        // G-8：撤回 → **停用已初始化的 SDK**（适配器只做转发，见 §5.4 第 3 条）。
+        executor.notifyConsentDenied()
         dispatch(RoEvent.CONSENT_CHANGED)
     }
 
@@ -123,6 +198,22 @@ class RoOrchestrator(
      */
     fun requestConsent() {
         consentRequester?.invoke()
+    }
+
+    /**
+     * **推进同意等待计时**（`spec/gate-semantics.md` §5.5）。
+     *
+     * ## 为什么需要宿主来调
+     *
+     * Core 不读时钟（core-abi.md §1），而「宿主从什么时候开始等同意」只有宿主知道
+     * → 超时只能由宿主发现。
+     *
+     * **不调用也能工作**：每次派发事件（首帧 / 空闲 / 手动 / 同意变化）都会顺带检查一次。
+     * 但宿主若在等待期间**不再派发任何事件**，就永远发现不了超时 →
+     * 想及时上报，就得定期调它（与 `RoLoginCoordinator.tick()` 同一个道理）。
+     */
+    fun tick() {
+        consentWaitTick()
     }
 
     /**
@@ -200,8 +291,40 @@ class RoOrchestrator(
 
     // ------------------------------------------------------------------ 内部
 
+    /**
+     * 同意等待的计时推进（`spec/gate-semantics.md` §5.5）。
+     *
+     * - **什么时候开始等**：第一次派发事件时，且计划里真的有**启用的**
+     *   `requires: [consent]` 的 SDK，且同意态仍是 `unknown`。
+     *   同意早就有了答案 → 没有「等」这回事 → 不计时、不报超时。
+     * - **超时了怎么办**：上报**一条** `ro.consent.state`
+     *   （`state=unknown` / `source=<att|cmp|manual>` / `reason=consent_unknown`）。
+     *   **不改** Core 的同意值、**不碰** `skipped_mask`、**不**重新派发 ——
+     *   超时前后的 Core 判定输入完全一样（理由见 [RoConsentWait]）。
+     */
+    private fun consentWaitTick() {
+        if (consentWait.timeoutMs <= 0) return
+        if (consentBusiness != RoHostConsentState.UNKNOWN) return
+        val now = clock.monoMs()
+        if (!consentWait.isWaiting) {
+            if (!hasConsentGatedSdk) return
+            consentWait.begin(now)
+            return
+        }
+        if (consentWait.poll(now)) {
+            telemetry?.consentState(
+                RoConsentState.UNKNOWN,
+                plan?.consentMode ?: RoConsentMode.ATT,
+                reason = "consent_unknown",
+                businessState = RoHostConsentState.UNKNOWN.telemetryName,
+            )
+        }
+    }
+
     private fun dispatch(event: Int) {
         val plan = plan ?: return // fail-safe 降级：全部手动初始化
+        // 同意等待的计时（§5.5）：每次派发都顺带检查一次超时。
+        consentWaitTick()
         // 宿主职责（core-abi.md §5.2）：调用 Core **之前**把 bit(event) 置入 triggered_mask。
         state = state.copy(triggeredMask = state.triggeredMask or (1 shl event))
 
@@ -220,7 +343,12 @@ class RoOrchestrator(
                 }
                 RoActionType.SKIP_SDK -> {
                     state = state.copy(skippedMask = state.skippedMask or (1L shl sdkId))
-                    telemetry?.sdkInitSkipped(sdkId, reason, state.consentState)
+                    telemetry?.sdkInitSkipped(
+                        sdkId,
+                        reason,
+                        state.consentState,
+                        businessState = consentBusiness.telemetryName,
+                    )
                 }
                 else -> Unit // Core 只产出 init / skip 两种动作
             }

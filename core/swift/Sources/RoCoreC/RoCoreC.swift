@@ -201,14 +201,15 @@ private final class RoCoreCSessionStore {
 
 /// 取 C ABI 的版本号（**运行时版本协商**）。
 ///
-/// 与 `spec/core-abi.md` 的 `core_abi_version` **同值**（都是 3），
-/// 但 **不是同一个东西**：那个管的是 plan.bin 的 **逻辑契约**，
-/// 这个管的是 **本文件导出的 C 函数签名**。
+/// 管的是 **本文件导出的 C 函数签名**。
+///
+/// ⚠️ 与 `spec/core-abi.md` 的 `core_abi_version`（= 3）是 **两个版本号**，
+/// **各自独立演进**：加一个只读 getter 只升 **本版本**，plan.bin 与冻结向量 **不动**。
 ///
 /// 宿主（Unity 的 `.mm`）在建立会话前会核对它：不一致就 **拒绝建会话**。
 @_cdecl("ro_core_abi_version")
 public func roCoreAbiVersion() -> Int32 {
-    return 3
+    return 4
 }
 
 /// 解码 plan.bin 并建立会话。
@@ -461,4 +462,29 @@ public func roCoreLastError(
     }
     out[count] = 0
     return Int32(count)
+}
+
+/// 取同意等待超时（毫秒）。
+///
+/// 供宿主实现「同意等待计时器」用（`spec/gate-semantics.md` §5.5）：
+/// 宿主的 plan 数据 **全部来自原生桥**（它不自己解析 plan.bin），
+/// 所以「同意还没到，等到什么时候为止」这个上限 **只能**从这里取。
+///
+/// - Parameters:
+///   - session: 会话句柄；未知句柄 → 返回 `0`（**不计时**）。
+/// - Returns: 同意等待上限（毫秒）；`0` = **不计时**
+///   （与 `condition_timeout_ms` 的 `0` 同约定）。
+///
+/// - Note: 值域是 `u32`；**超过 `Int32.max` 的按 `Int32.max` 截断**（不取模）——
+///   取模会得到负数，而负数在宿主侧表示「不计时」，那是 **静默的语义反转**。
+@_cdecl("ro_core_session_consent_timeout")
+public func roCoreSessionConsentTimeout(_ session: Int64) -> Int32 {
+    guard let current = RoCoreCSessionStore.shared.session(session) else {
+        return 0
+    }
+    let timeout = current.plan.consentTimeoutMs
+    if timeout > UInt32(Int32.max) {
+        return Int32.max
+    }
+    return Int32(timeout)
 }

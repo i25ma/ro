@@ -11,6 +11,21 @@
 
 ### 变更
 
+- **C ABI 新增 `ro_core_session_consent_timeout`**（`RO_CORE_ABI_VERSION` 3 → **4**）：
+  返回 plan 里的 `consent_timeout_ms`（`0` = **不计时**），未知句柄 → `0`。
+  - **它解决什么**：Unity 的 C# 侧 plan 数据 **全部来自原生桥**
+    （它不自己解析 `plan.bin`）→ 宿主实现「同意等待计时器」时
+    **拿不到等待上限**。Kotlin / Swift 端能直接读 `plan`，不需要这一条；
+    **Unity 需要**。
+  - **全链已通**：Swift `@_cdecl` 导出 → C 头（真源 + Unity 副本 **逐字节相同**）→
+    `RoUnityBridge.mm` 的 `ro_unity_consent_timeout` → C# 名字表 /
+    `IRoCoreBridge.GetConsentTimeoutMs` / `RoOrchestrator.ConsentTimeoutMs`；
+    Android 侧是 `RoUnityBridge.java` 的 `consentTimeoutMs(long)`。
+  - ⚠️ **冻结向量未失效**：plan 契约版本 `core_abi_version` **保持 3**。
+    `RO_CORE_ABI_VERSION` 与 `core_abi_version` 是 **两个版本号**，
+    门禁已 **拆成两条独立断言**（见 `tools/selftest_c_abi.py`）。
+  - **C# 侧的计时器本体还没写**（本机无 .NET / Unity 工具链 → 无法本地编译），
+    只能由 Unity CI 收口。
 - **iOS 桥不再依赖 Swift 薄壳**：Swift Core 现在导出 **真正的 C ABI**
   （`ro_core_*`，见 [`spec/c-abi.md`](../../../spec/c-abi.md)），
   `RoUnityBridge.mm` 降级为 **纯转发层**（`ro_unity_*` → `ro_core_*`）。
@@ -82,6 +97,11 @@
 - **iOS 的 Unity 遥测没有链路**：`IosTelemetryForwarder` 是 **显式不可用** 的桩——
   扩 `ro_core_*` C ABI 必须让 `RO_CORE_ABI_VERSION` +1，
   而它会改动 `plan.bin` 头里的 `core_abi_version` → **冻结向量失效**。
+  ⚠️ **2026-11-04 订正**：最后那句 **是错的** ——
+  `RO_CORE_ABI_VERSION` 与 `core_abi_version` 是 **两个版本号**，
+  门禁曾把两者 **强制相等**（于是「扩 C ABI」被迫作废冻结向量），
+  现已 **拆成两条独立断言**（`tools/selftest_c_abi.py` 的 M11 / M12 两条用例盯着这件事）。
+  扩 C ABI 现在 **只** 升 C ABI 版本，plan.bin 与冻结向量 **不动**。
 - **C# 侧读不到 plan.bin 动态段**：`priority` 只能报 **0**（它是必填字段），
   `deferred_count` 可能 **偏高**（读不到 `enabled`）。
 - **Unity 侧遥测不落盘**：进程被杀 → 未发事件丢失（由 `partial` 如实标出）。

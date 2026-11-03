@@ -157,17 +157,25 @@ class TelemetryClient(
         ).withHostSessionContext()
     }
 
-    /** `ro.sdk.init.skipped`。 */
+    /**
+     * `ro.sdk.init.skipped`。
+     *
+     * @param businessState 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`）。
+     *   给它时**优先于** [consentState] 派生的名字 —— 因为 Core 的三值**测不出**
+     *   「撤回」（`spec/gate-semantics.md` §7：那是宿主的账）。
+     */
     fun sdkInitSkipped(
         sdkId: Int,
         reason: Int,
         consentState: Int? = null,
+        businessState: String? = null,
     ): TelemetryEvent? = emit(TelemetryEventType.SDK_INIT_SKIPPED, sdkId) {
         it.copy(
             sdkVersion = this@TelemetryClient.sdkVersions[sdkId],
             hostEngine = this@TelemetryClient.hostEngine,
             reason = TelemetryNames.reason(reason),
-            consentState = consentState?.let { state -> TelemetryNames.consentState(state) },
+            consentState = businessState
+                ?: consentState?.let { state -> TelemetryNames.consentState(state) },
         ).withHostSessionContext()
     }
 
@@ -185,14 +193,22 @@ class TelemetryClient(
         )
     }
 
-    /** `ro.consent.state`。 */
+    /**
+     * `ro.consent.state`。
+     *
+     * @param businessState 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`）。
+     *   给它时**优先于** [state] 派生的名字 —— 「拒绝」与「撤回」在 Core 侧同义，
+     *   但在遥测里**必须区分**（`telemetry-spec.md` §3 的值域含 `revoked`；
+     *   不变量 G-7）。
+     */
     fun consentState(
         state: Int,
         source: Int,
         reason: String? = null,
+        businessState: String? = null,
     ): TelemetryEvent? = emit(TelemetryEventType.CONSENT_STATE, null) {
         it.copy(
-            state = TelemetryNames.consentState(state),
+            state = businessState ?: TelemetryNames.consentState(state),
             source = TelemetryNames.consentSource(source),
             reason = reason,
         )

@@ -101,7 +101,20 @@
 | **denied** | `denied(2)` | `ACTION_SKIP_SDK` | `1` `consent_denied` | `onDeny: skip`（**v1 唯一值**） | 不调用 adapter init；**连带跳过依赖方** | `ro.sdk.init.skipped`（`consent_state=denied`） |
 | **revoked** | `denied(2)` | `ACTION_SKIP_SDK` | `1` `consent_denied` | `onRevoke: skip`（**v1 唯一值**） | 同 denied **+ 停用已初始化的 SDK**（§5.4） | `ro.sdk.init.skipped`（`consent_state=revoked`） |
 | **unknown** | `unknown(0)` | `ACTION_SKIP_SDK` | `2` `consent_unknown` | — | 同 denied | `ro.sdk.init.skipped`（`consent_state=unknown`） |
-| **超时** | `unknown(0)` | `ACTION_SKIP_SDK` | `2` `consent_unknown` | `onTimeout: deny`（**v1 唯一值**） | 同 unknown | `ro.sdk.init.skipped`（`consent_state=unknown`） |
+| **超时** | `unknown(0)` | `ACTION_SKIP_SDK` | `2` `consent_unknown` | `onTimeout: deny`（**v1 唯一值**） | 同 unknown | `ro.sdk.init.skipped`（`consent_state=unknown`）+ **`ro.consent.state`**（`state=unknown` / `reason=consent_unknown`，§5.5） |
+
+> ⚠️ **「`consent_state=revoked` 的 skip 事件」到底什么时候才会出现？**
+> ------------------------------------------------------
+> Core 的判定顺序是 **同意检查 → 触发器检查**（core-abi §5.1 的 c 步「合规优先，
+> 不再检查 trigger」）→ 所以**任何**声明了 `requires: [consent]` 的 SDK，
+> 在**第一次事件**就会被跳过；而 `skipped_mask` 是**幂等**的 →
+> **已经跳过的 SDK 不会再产生第二条 skip 事件**。
+>
+> → 那条带 `revoked` 的 skip 事件**只可能出现在「撤回时还处于 pending」的 SDK 上**：
+> 撤回发生在第一次事件**之前**，或者该 SDK 的触发器在撤回**之后**才到。
+>
+> 这不是实现取巧，而是「跳过**幂等**」这条既有语义的必然结果 ——
+> 宿主侧要验这条不变量，用例必须按这个时序写。
 
 ### 4.1 三条不可配置的默认（**v1 冻结**）
 
@@ -158,6 +171,38 @@ SDK A 被门闩跳过 → **依赖 A 的 SDK B 也被跳过**，reason = `7` `de
 3. **适配器只做转发**，不自行判断（`adapter-api` 的红线）；
 4. 适配器未实现该 hook → **no-op，仍然合规**（很多 SDK 根本没有停用 API）。
 
+> **落地位置（2026-11-03）**
+> ------------------
+> · **宿主入口**：`RoOrchestrator.onConsentRevoked()`
+>   （Kotlin `com.ro.core.host.RoOrchestrator` / Swift `RoCoreHost.RoOrchestrator`）——
+>   它**不是** `onConsentChanged(denied)`：Core 侧两者同义，宿主侧**必须区分**
+>   （遥测报 `revoked`，且要停用已初始化的 SDK）。
+> · **停用通道**：适配器 SPI 的 `RoConsentHook`
+>   （Kotlin `com.ro.adapter.RoConsentHook` / Swift `RoAdapter.RoConsentHook`，**两端逐条对应**）。
+>   宿主执行器**留住成功初始化的适配器实例** —— 工厂每次 `create` 都给新实例，
+>   不留住就找不到「该通知谁」。
+> · **业务态真源**：`RoHostConsentState`（两端同名）
+>   —— 它把 §2.3 的映射（业务态 → Core 值 / 遥测字符串）**写死在一处**。
+>
+> ⚠️ **Unity（C#）宿主暂时没有这条入口** ——
+> 但 **原因不是「C ABI 表达不了撤回」**（此前那版说明**是错的**）：
+> C ABI 的 `consent_state` 只有三值，而 **Core 侧本来就只认三值**
+> （`revoked ≡ denied(2)`，§2.3）——
+> **Unity 的 C# 宿主自己就持有业务态**（它把 `state.consent_state` 留在 C# 侧，
+> 只把 `denied(2)` 传给 Core）→ **「撤回」在这一层是可以表达的**。
+>
+> 真正缺的是三样：
+> ① **C# 适配器的同意钩子**（对齐 Kotlin / Swift 的 `RoConsentHook`）
+>    + 宿主**留住成功初始化的适配器实例**（工厂每次 `create` 都给新实例）；
+> ② **遥测的 int → string 映射要认第 4 个值 `revoked`**
+>    —— `ro.consent.state` 的 `state` 字段**合同本来就允许** `revoked`
+>    （`telemetry-spec.md` §3），只是实现里只映射了 0/1/2；
+> ③ **本机没有 .NET / Unity 工具链** → 写出来的 C# **无法本地编译**，
+>    只能由 Unity CI 编译验证（该作业的**首跑结果尚待确认**）。
+>
+> → 结论：**这一路不需要改 C ABI 合同**（合同级决定只剩「同意超时」那一路，
+> 见 §5.5.4），但**需要 Unity CI 来收口**。
+
 > **RO 不保证「SDK 立刻停止发送数据」**——那取决于第三方 SDK 有没有提供停用 API。
 > RO 保证的是：**RO 自己不再发起新的初始化**，且**已初始化的 SDK 收到了停用通知**。
 
@@ -165,6 +210,78 @@ SDK A 被门闩跳过 → **依赖 A 的 SDK B 也被跳过**，reason = `7` `de
 
 **超时计时在宿主**，Core 不读时钟（`core-abi.md` §1）。
 宿主在 `consent.timeoutMs` 内未收到表态 → 按 `unknown` 处理（§3）。
+
+#### 5.5.1 什么时候开始等、什么时候结束
+
+| 时刻 | 宿主的动作 |
+|---|---|
+| **开始等** | 第一次派发事件（首帧 / 空闲 / 手动 / 同意变化）**或**第一次 `tick()`（取先到者）时，**且**计划里真的有**启用的** `requires: [consent]` 的 SDK，**且**同意态仍是 `unknown` → 开始计时 |
+| **结束等** | 收到表态（`granted` / `denied` / `revoked`）→ 结束（**不再等第二次**） |
+| **结束等** | 超时 → 结束（**本次会话只发生一次**） |
+
+> **同意早就有了答案 → 没有「等」这回事** → 不计时、也不报超时。
+>
+> 「启用的」这个限定：`enabled: false` 的 SDK 根本不进编排（core-abi.md §5.1 的 a 步），
+> 没有 SDK 需要同意 → 同意来不来都无所谓 → 不值得等。
+>
+> **重复上报 `unknown` 不得重置起点**（与登录态的同一条纪律，core-abi.md §5.3.1 第 ⑦ 条）——
+> 否则「一直报 unknown」会让超时**永远不到**。
+
+#### 5.5.2 超时之后宿主**做什么**、**不做什么**
+
+| 做 | 不做 |
+|---|---|
+| 上报**一条** `ro.consent.state`（`state=unknown` / `source=<att\|cmp\|manual>` / `reason=consent_unknown`） | **不改** Core 的同意值（仍是 `unknown(0)` —— 不变量 G-4） |
+| 结束计时（本次会话只发生一次） | **不碰** `skipped_mask`（掩码归 Core，core-abi.md §5.1 第 b2 步） |
+| | **不**触发重新评估（超时前后的 Core 判定输入**完全一样**） |
+
+> **为什么超时不改变任何行为**：Core 的判定只看两件事 ——
+> **触发器到没到** + **同意值是多少**。超时既不改后者，也不改前者
+> → 超时**不可能**改变任何 SDK 的动作。
+> 所以超时的**唯一**后果就是那条可观测事件。
+>
+> 这也解释了 §3 那句「置 `skipped_mask` 的对应位」为什么**不由宿主直接写**：
+> 掩码一旦被宿主代写，「跳过是幂等的」这条语义就被破坏了
+> （幂等的前提是掩码只由 Core 写）。
+
+#### 5.5.3 谁来发现超时
+
+Core 不读时钟 → 超时只能由**宿主**发现：
+
+- 每次派发事件时**顺带**检查一次（宿主什么都不用做）；
+- 宿主也可以**定期**调用 `RoOrchestrator.tick()`
+  （与 `RoLoginCoordinator.tick()` 同一个道理）——
+  宿主若在等待期间**不再派发任何事件**，只有它能及时发现超时。
+
+> `consent.timeoutMs = 0` = **不计时**（与 `conditionTimeoutMs` 的约定一致）。
+
+#### 5.5.4 落地位置（2026-11-03）
+
+> **计时器**：`RoConsentWait`（两端同名）
+> —— Kotlin `com.ro.core.host.RoConsentWait` / Swift `RoCoreHost.RoConsentWait`
+> （**两端公开成员逐条对应**，由 `check_platform_parity.py` 钉死）。
+>
+> **宿主入口**：`RoOrchestrator.tick()`（两端同名）+ 每次派发事件时的顺带检查。
+>
+> **单测**：Kotlin `HostTest.kt`（3 条）+ Swift `OrchestratorTests.swift`（2 条）——
+> 超时报一条 / 同意先到不报 / `timeoutMs = 0` 不计时。
+
+> ⚠️ **Unity（C#）宿主这一路还没写完** ——
+>
+> **「上限从哪来」已经解决了（2026-11-04）**：
+> C ABI 新增了 `ro_core_session_consent_timeout`（只读 getter，返回
+> `consent_timeout_ms`，`0` = 不计时），Swift 导出 / C 头 / Unity `.mm` /
+> C# 桥（`IRoCoreBridge.GetConsentTimeoutMs` / `RoOrchestrator.ConsentTimeoutMs`）
+> **全链已通**。`RO_CORE_ABI_VERSION` 3 → 4，
+> 而 **plan 契约版本 `core_abi_version` 保持 3** —— 冻结向量 **未失效**。
+> （此前「扩 C ABI 会作废冻结向量」的说法是 **错的**：
+> 那源于门禁把两个版本号 **强制相等**，现已拆成两条独立断言。）
+>
+> **剩下的** 是 C# 侧的 **计时器本体**（`RoConsentWait` 的 C# 版 + `tick()`）——
+> 本机 **没有 .NET / Unity 工具链**，写出来的 C# **无法本地编译**，
+> 只能由 Unity CI 收口。
+> （Unity 的遥测桥**已经**有 `telemetryConsentState(state, source, reason)`，
+> 缺的只是计时器。）
 
 ---
 
@@ -244,12 +361,13 @@ ro.sdk.init.end      result=ok
 | G-4 | 超时 → Core 收到 `unknown(0)`，产出 reason = `2` | golden vectors + Core 单测 | 行为 |
 | G-5 | unknown → Core 收到 `unknown(0)`，产出 reason = `2` | golden vectors | 行为 |
 | G-6 | denied → Core 收到 `denied(2)`，产出 reason = `1` | golden vectors | 行为 |
-| G-7 | revoked → Core 收到 `denied(2)`，产出 reason = `1`；**遥测 `state` 记 `revoked`** | golden vectors + 遥测单测 | 行为 |
-| G-8 | revoked 之后，已初始化的 SDK 收到 `onConsentDenied()` | 宿主单测 | 行为 |
+| G-7 | revoked → Core 收到 `denied(2)`，产出 reason = `1`；**遥测 `state` 记 `revoked`** | golden vectors + 宿主单测（Kotlin `HostTest.kt` / Swift `OrchestratorTests.swift`：「撤回同意 → 遥测 `state=revoked` + 已初始化的 SDK 收到 `onConsentDenied()`」） | 行为 |
+| G-8 | revoked 之后，已初始化的 SDK 收到 `onConsentDenied()` | 宿主单测（同上：执行器留住**成功初始化**的适配器实例，撤回时逐个通知；没实现钩子的适配器 **no-op**） | 行为 |
 | G-9 | 同意回升后，`skipped_mask` 被清空，SDK 可重新初始化 | 宿主单测 | 行为 |
 | G-10 | 门闩只对声明了 `requires: [consent]` 的 SDK 生效 | golden vectors（`v025_gate_is_per_sdk`） | 行为 |
 | G-11 | 被跳过的 SDK 不产生 `init.begin` / `init.end` | 遥测单测 | 行为 |
 | G-12 | 依赖方因被依赖方被跳过而跳过时，reason = `7` | golden vectors（`v007` / `v014`） | 行为 |
+| G-13 | 同意等待超时 → 上报**一条** `ro.consent.state`（`state=unknown` / `reason=consent_unknown`），且**只报一次**；超时**不改** Core 的同意值 | 宿主单测（Kotlin `HostTest.kt` / Swift `OrchestratorTests.swift`：「同意等待超时 → 报一条 ro.consent.state」+「同意在超时前到达 → 不报超时」+「`timeoutMs = 0` → 不计时」） | 行为 |
 
 > G-4 ~ G-7 的「Core 收到什么值」是**宿主的翻译责任**：
 > 宿主把「超时 / 未知」翻译成 `unknown(0)`，把「拒绝 / 撤销」翻译成 `denied(2)`。

@@ -16,7 +16,7 @@
   "configuration": "Release",
   "package_dir": "core/swift",
   "min_ios_version": "14.0",
-  "abi_version": 3,
+  "abi_version": 4,
   "dist_dir": "dist",
   "slices": [
     {

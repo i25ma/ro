@@ -36,6 +36,8 @@
 #  22. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
 #  23. check-shell-portability.sh         Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
 #  24. check-byte-hygiene.sh              字节卫生        硬门禁（编码 / 行尾 / 末尾换行 / 索引漂移 + 守卫自检）
+#  25. check-swift-build.sh               Swift 编译+测试 硬门禁（整包编译 + **全量**测试 + 空转判定 + 判定器自检）
+#  26. check-task-matrix.sh               任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
 #
 # 退出码
 # ------
@@ -70,17 +72,43 @@ run_one() {
   set -e
 
   local status
+  # ---- 状态判定 ------------------------------------------------------------
+  # ⚠️ **不能按「有没有 `[SKIP]` 行」一刀切**。
+  #    一道门禁往往有**多层**：本机跑得了的层都 PASS、只有某一层因环境受限而
+  #    SKIP —— 把它整条记成 SKIP，等于把「4 层真跑过了」压成了「什么都没跑」。
+  #    （真踩过：`check-crash-native.sh` 的五层里 ①②④⑤ **全 PASS**
+  #    —— 含 Android NDK 真编出 aarch64 的 `libro_crash.so` ——
+  #    只有 POSIX 信号处理器那一层受环境限制 → 汇总表却只显示 SKIP。）
+  # → 所以分三态：
+  #     FAIL     退出码非 0
+  #     SKIP     **一个 `[PASS]` 行都没有**、只有 `[SKIP]`（真的什么都没跑）
+  #     PARTIAL  有 `[PASS]` 也有 `[SKIP]`（跑了一部分，剩下的是环境限制）
+  #     PASS     没有 `[SKIP]` 行
+  local pass_lines skip_lines
+  pass_lines="$(grep -c '^\[PASS\]' "$out" || true)"
+  skip_lines="$(grep -c '^\[SKIP\]' "$out" || true)"
   if [ "$rc" -ne 0 ]; then
     status="FAIL"
-  elif grep -q '^\[SKIP\]' "$out"; then
+  elif [ "$skip_lines" -gt 0 ] && [ "$pass_lines" -eq 0 ]; then
     status="SKIP"
+  elif [ "$skip_lines" -gt 0 ]; then
+    status="PARTIAL"
   else
     status="PASS"
   fi
+
   local note
-  note="$(grep -m1 '^\[SKIP\]' "$out" 2>/dev/null | sed 's/^\[SKIP\] //' || true)"
-  [ -z "$note" ] && note="$(grep -m1 '^\[FAIL\]' "$out" 2>/dev/null | sed 's/^\[FAIL\] //' || true)"
-  [ -z "$note" ] && note="-"
+  if [ "$status" = "PARTIAL" ]; then
+    note="$(grep -m1 '^\[SKIP\]' "$out" | sed 's/^\[SKIP\] //' || true)"
+    note="${pass_lines} 层通过 / ${skip_lines} 层环境受限：${note}"
+  elif [ "$status" = "SKIP" ]; then
+    note="$(grep -m1 '^\[SKIP\]' "$out" | sed 's/^\[SKIP\] //' || true)"
+  else
+    note="$(grep -m1 '^\[FAIL\]' "$out" | sed 's/^\[FAIL\] //' || true)"
+  fi
+  if [ -z "$note" ]; then
+    note="-"
+  fi
   rm -f "$out"
   RESULTS+=("$name|$assertion|$status|$note")
   return 0
@@ -135,6 +163,25 @@ run_one "check-shell-portability.sh" "Shell 可移植性（变量名不许紧跟
 # BOM / CRLF / U+FFFD / 末尾无换行，每一样都会**静默地**破坏那条要求，
 # 而且报错位置离原因很远（sh 报在第 1 行，真因是文件编码）。
 run_one "check-byte-hygiene.sh" "字节卫生（编码 / 行尾 / 末尾换行 / 索引一致性）"
+# Swift 整包编译 + **全量**测试。
+#
+# 为什么本地要跑全量：本地门禁原本**只跑选中的几个** Swift 测试
+# （golden runner + `EventIdVectorTests` 4 个），其余 ~170 个**只有 CI 会跑**
+# → 一处 Swift 回归在本地看不见。而**每次推送都触发流水线 = 烧 CI 额度**，
+# 所以把全量搬到本地，是在烧额度**之前**把它拦住。
+#
+# 最要紧的一条：**断言真的跑了测试**。`swift test` 退出码 0 ≠ 它跑了测试 ——
+# 本仓用 XCTest，而输出末尾是 swift-testing 的「0 tests in 0 suites」那行。
+run_one "check-swift-build.sh" "Swift 编译 + 全量测试（空转必须报红）"
+# Phase 1 台账的结构自检。
+#
+# 为什么台账也需要门禁：任务矩阵是 Phase 1 的**唯一台账**，而它是**手写的**
+# Markdown 表格 —— 手写的东西会漂，而且漂了没人会发现（表格看着还是齐整）。
+# 这道门禁挡三类「看起来没问题、实际上错了」的缺陷：
+#   ① 「分布」行与 47 行状态各写各的；
+#   ② 单元格里塞硬换行 → GFM **当场关掉整张表**（后半张表渲染成裸文本）；
+#   ③ 单元格里出现未转义的 `|` → 状态列被挤到第二列。
+run_one "check-task-matrix.sh" "任务矩阵结构（分布行逐行一致 / 无表格断裂）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"
@@ -155,11 +202,13 @@ done
 
 PASS_COUNT=0
 SKIP_COUNT=0
+PARTIAL_COUNT=0
 FAIL_COUNT=0
 for row in "${RESULTS[@]}"; do
   IFS='|' read -r _ _ status _ <<<"$row"
   case "$status" in
     PASS) PASS_COUNT=$((PASS_COUNT + 1)) ;;
+    PARTIAL) PARTIAL_COUNT=$((PARTIAL_COUNT + 1)) ;;
     SKIP) SKIP_COUNT=$((SKIP_COUNT + 1)) ;;
     FAIL) FAIL_COUNT=$((FAIL_COUNT + 1)) ;;
   esac
@@ -169,13 +218,13 @@ done
 # 之前这里打的是布尔标志，于是「4 项门禁失败」会被写成「失败 1」——
 # 看汇总的人（和排查的人）会以为只挂了一项，从而去查错的方向。
 # 这个坑真的踩过：一次并发运行挂了 4 项，汇总却显示「失败 1」。
-# 现在 `PASS + SKIP + FAIL` 恒等于总数，对不上就说明统计本身有 bug。
-if [ $((PASS_COUNT + SKIP_COUNT + FAIL_COUNT)) -ne "${#RESULTS[@]}" ]; then
+# 现在 `PASS + PARTIAL + SKIP + FAIL` 恒等于总数，对不上就说明统计本身有 bug。
+if [ $((PASS_COUNT + PARTIAL_COUNT + SKIP_COUNT + FAIL_COUNT)) -ne "${#RESULTS[@]}" ]; then
   echo "结果: 失败 —— 汇总统计与总数不一致（统计逻辑有 bug）" >&2
   exit 1
 fi
 
-echo "总计: ${#RESULTS[@]} 项 · 通过 $PASS_COUNT · 跳过 $SKIP_COUNT · 失败 $FAIL_COUNT"
+echo "总计: ${#RESULTS[@]} 项 · 通过 $PASS_COUNT · 部分 $PARTIAL_COUNT · 跳过 $SKIP_COUNT · 失败 $FAIL_COUNT"
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "结果: 失败 —— $FAIL_COUNT 项硬门禁未通过（见上方汇总表）"

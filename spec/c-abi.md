@@ -31,8 +31,17 @@
 
 > ⚠️ **本 ABI 与 `core_abi_version` 是两回事**：
 > `core_abi_version`（= 3）管的是 **plan.bin 的逻辑契约**；
-> 本 ABI 的版本（`RO_CORE_ABI_VERSION` = 3）管的是 **本文件的函数签名**。
-> 两者当前同值，但 **各自独立演进**。
+> 本 ABI 的版本（`RO_CORE_ABI_VERSION` = 4）管的是 **本文件的函数签名**。
+> 两者 **各自独立演进** ——
+>
+> | 改了什么 | 升哪个 | 连带后果 |
+> |---|---|---|
+> | C ABI（新增函数 / 改签名） | **本 ABI 的版本** | plan.bin **不动**，冻结向量 **不动** |
+> | 调度行为（枚举 / `RoState` / 算法） | `core_abi_version` | plan.bin 头变，冻结向量 **全失效** |
+>
+> 2026-11-04 之前，门禁把两者 **强制相等**（见 §9）——
+> 于是「加一个只读 getter」也被迫升 plan 契约版本、作废全部冻结向量。
+> 现在门禁把它们 **拆成两条独立断言**（见 §9）。
 
 ---
 
@@ -51,6 +60,7 @@
 | `ro_core_session_entries` | `roCoreSessionEntries(_:_:_:) -> Int32` | 条目表 |
 | `ro_core_session_plan_id` | `roCoreSessionPlanId(_:_:_:) -> Int32` | `plan_id`（16 字节原始值） |
 | `ro_core_session_consent_mode` | `roCoreSessionConsentMode(_) -> Int32` | 同意模式 |
+| `ro_core_session_consent_timeout` | `roCoreSessionConsentTimeout(_) -> Int32` | 同意等待上限（毫秒） |
 | `ro_core_session_init_budget_ms` | `roCoreSessionInitBudgetMs(_) -> Int32` | init 总预算（毫秒） |
 | `ro_core_last_error` | `roCoreLastError(_:_:_:) -> Int32` | 最近一次失败的原因（ASCII） |
 
@@ -60,7 +70,7 @@
 
 ### 3.1 `ro_core_abi_version(void) -> int32_t`
 
-返回 `RO_CORE_ABI_VERSION`（当前 `3`）。无参数。
+返回 `RO_CORE_ABI_VERSION`（当前 `4`）。无参数。
 
 ### 3.2 `ro_core_session_create(const uint8_t *plan, int64_t planLen) -> int64_t`
 
@@ -70,7 +80,7 @@
 | `planLen` | `plan` 的字节数。`<= 0` → 失败 |
 
 - 返回 **会话句柄**（**从 1 开始**递增）；`0` = 失败。
-- 失败原因写进 **全局错误槽**（见 §3.11 的 `session == 0` 语义）。
+- 失败原因写进 **全局错误槽**（见 §3.10 的 `session == 0` 语义）。
 - 内部走 `PlanLoader.load(data:)`：**严格解码**，任何结构性问题都 **整体拒绝**
   （绝不部分加载，见 `plan-layout.md` §2.1）。
 
@@ -151,6 +161,20 @@
 - 返回 **写入的文本字节数**（**不含** NUL）；`-1` = 失败。
 - **全局错误槽** 收的是「没有句柄的错误」（典型：建会话失败）。
 
+### 3.11 `ro_core_session_consent_timeout(int64_t session) -> int32_t`
+
+- 同意等待上限（毫秒）；未知句柄 → `0`。
+- `0` = **不计时**（与 `condition_timeout_ms` 的 `0` 同约定）。
+
+**它为什么存在**：宿主实现「同意等待计时器」时，需要知道「同意还没到，
+等到什么时候为止」（`gate-semantics.md` §5.5）。
+而宿主的 plan 数据 **全部来自原生桥**（它不自己解析 `plan.bin`）——
+所以这个上限 **只能** 从本 ABI 取。Kotlin / Swift 端能直接读 `plan`，
+不需要这一条；**Unity（C#）端需要它**。
+
+- 值域是 `u32`；**超过 `INT32_MAX` 的按 `INT32_MAX` 截断**（不取模）——
+  取模会得到负数，而负数在宿主侧表示「不计时」，那是 **静默的语义反转**。
+
 ---
 
 ## 4. 错误码约定
@@ -211,7 +235,7 @@
 | `ro_core_session_create` | ❌（对同一进程串行化） | 建会话要写全局表 |
 | `ro_core_session_destroy` | ❌（同上） | 删会话要写全局表 |
 | `ro_core_session_evaluate` | ✅ **可重入** | 见下 |
-| `ro_core_session_entry_count` / `ro_core_session_entries` / `ro_core_session_plan_id` / `ro_core_session_consent_mode` / `ro_core_session_init_budget_ms` | ✅ 只读快照 | 取到的是 **拷贝**，之后会话被销毁也不影响 |
+| `ro_core_session_entry_count` / `ro_core_session_entries` / `ro_core_session_plan_id` / `ro_core_session_consent_mode` / `ro_core_session_consent_timeout` / `ro_core_session_init_budget_ms` | ✅ 只读快照 | 取到的是 **拷贝**，之后会话被销毁也不影响 |
 | `ro_core_abi_version` | ✅ 纯函数 | |
 | `ro_core_last_error` | ✅ 只读快照 | |
 
@@ -234,7 +258,7 @@
 ## 8. 版本协商
 
 ```c
-#define RO_CORE_ABI_VERSION 3   /* include/ro_core.h */
+#define RO_CORE_ABI_VERSION 4   /* include/ro_core.h */
 int32_t ro_core_abi_version(void);
 ```
 
@@ -244,6 +268,8 @@ int32_t ro_core_abi_version(void);
   运行时函数能发现「头文件与实际链接进来的库不匹配」（例如换了 XCFramework 版本）。
 - **不要** 用「版本号 >= 某个值就算兼容」这种写法：
   本 ABI 的版本是 **整体签名** 的版本，不是逐函数演进的。
+- ⚠️ 本版本 **只** 管本 ABI。它与 plan 契约版本（`core_abi_version`）
+  **各自独立演进** —— 升它 **不会** 改 plan.bin，**不会** 作废冻结向量。
 
 ---
 
@@ -266,8 +292,17 @@ bash scripts/check-c-abi.sh
 - 符号名集合 **双向** 相等；
 - 每个符号的 **参数个数 / 类别 / 基本类型 / 返回类型** 相同；
 - `.mm` 用到了 **全部** C ABI 导出，且 **没有** 调用不存在的符号；
-- `RO_CORE_ABI_VERSION` == Swift `roCoreAbiVersion()` 的返回值
-  == `core-abi.md` 的 `core_abi_version`。
+- **两个版本号各自闭合**（**不是**把它们绑在一起）：
+  - **C ABI 版本**：C 头 == Swift `roCoreAbiVersion()` == 本文件的 `RO_CORE_ABI_VERSION`；
+  - **plan 契约版本**：`core-abi.md`（真源）== `plan-layout.md` ==
+    Kotlin == Swift == C# == Rust。
+
+> ⚠️ **为什么是两条**：2026-11-04 之前这里是「C 头 == Swift == `core-abi.md`
+> 的 `core_abi_version`」**三方相等** —— 两个 **互不相干** 的版本号被绑在一起。
+> 于是「给 C ABI 加一个只读 getter」也被迫升 plan 契约版本、
+> 作废全部冻结向量。拆开之后，plan 契约版本 **自己** 的闭合就没人管了 ——
+> 所以 §9 必须同时补上第 5 条那条 **六方** 对账，
+> 否则就是「拆掉了一道门禁，却没补上门禁」。
 
 > ⚠️ 这道门禁 **不能** 替代编译器：Swift 代码 **能否编译**、
 > C 头 **能否被 C / C++ 编译**，仍然只有 CI（macOS runner 上的
@@ -319,6 +354,16 @@ XCFramework（ro-core-ios）              ← 预编译产物，内含 ro_core_*
 | 改变缓冲区布局（动作 3 个 int、条目 6 个 int） | ❌ | — |
 | 改变 `plan_id` 的字节数（16） | ❌ | — |
 | 改变错误码约定（`-1` = 失败） | ❌ | — |
+
+> ⚠️ **升 `RO_CORE_ABI_VERSION` 不需要动 `core_abi_version`。**
+> 两者是 **两个版本号**（见 §1）：本 ABI 的版本管 **函数签名**，
+> `core_abi_version` 管 **plan.bin 的逻辑契约**。
+> 只有当改动 **改变了调度行为**（枚举取值 / `RoState` / 调度算法）时，
+> 才需要升 `core_abi_version` 并作废冻结向量。
+>
+> **反过来说**：曾经有一道门禁把两者 **强制相等**，
+> 结果「加一个只读 getter」也被迫升 plan 契约版本 ——
+> 那是 **门禁的耦合** 造成的浪费，不是 ABI 本身的要求。
 
 改任何一条，都必须 **同时** 更新：
 

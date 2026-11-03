@@ -31,8 +31,10 @@
   `uint8_t*`↔`UnsafePointer<UInt8>` / `UnsafeMutablePointer<UInt8>`、
   `int32_t*`↔`UnsafeMutablePointer<Int32>`）；
 * **返回类型** 相同；
-* `RO_CORE_ABI_VERSION` == Swift 里 `roCoreAbiVersion()` 的返回值
-  == `spec/core-abi.md` 里的 `core_abi_version`。
+* **两个版本号各自闭合**（**不是**把它们绑在一起）：
+  - C ABI 版本（`RO_CORE_ABI_VERSION`）：C 头 == Swift `roCoreAbiVersion()` == `spec/c-abi.md`；
+  - plan 逻辑契约版本（`core_abi_version`）：`spec/core-abi.md` ==
+    `spec/plan-layout.md` == Kotlin == Swift == C# == Rust。
 
 解析失败（找不到文件 / 解析不出符号 / 出现未知类型）→ **报错退出**，
 **不许静默跳过** —— 跳过一次，ABI 就烂一次。
@@ -71,6 +73,30 @@ REL_HEADER = "core/swift/include/ro_core.h"
 REL_UNITY_HEADER = "core/bindings/unity/Plugins/iOS/ro_core.h"
 REL_UNITY_BRIDGE = "core/bindings/unity/Plugins/iOS/RoUnityBridge.mm"
 REL_SPEC = "spec/core-abi.md"
+REL_C_ABI_SPEC = "spec/c-abi.md"
+
+# plan 逻辑契约版本（`core_abi_version`）的 **实现落点**。
+#
+# ⚠️ 为什么需要这张表：2026-11-04 之前，门禁把 **C ABI 版本** 与
+# **plan 契约版本** 强制相等 —— 两个**互不相干**的东西被绑在一起。
+# 后果：给 C ABI 加一个只读 getter（只读、不改任何调度语义）→
+# 也被迫升 plan 契约版本 → plan.bin 的头变了 → 26 个冻结向量 + 三端全部作废。
+#
+# 拆开之后，plan 契约版本 **自己** 的闭合就没人管了 ——
+# 所以这里把它的落点逐个列出来，一个都不许漂。
+# （真源是 `spec/core-abi.md` 的 `core_abi_version`；其余都是实现。）
+PLAN_VERSION_IMPLS = [
+    ("spec/plan-layout.md",
+     r"core_abi_version[ \t]*\|[ \t]*u16[ \t]*=[ \t]*\*\*(\d+)\*\*"),
+    ("core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt",
+     r"CORE_ABI_VERSION[ \t]*=[ \t]*(\d+)"),
+    ("core/swift/Sources/RoCoreHost/PlanLoader.swift",
+     r"supportedCoreAbiVersion[ \t]*:[ \t]*UInt16[ \t]*=[ \t]*(\d+)"),
+    ("core/bindings/unity/Runtime/Core/RoAbi.cs",
+     r"CoreAbiVersion[ \t]*=[ \t]*(\d+)"),
+    ("crates/ro-plan-format/src/layout.rs",
+     r"CORE_ABI_VERSION[ \t]*:[ \t]*u16[ \t]*=[ \t]*(\d+)"),
+]
 
 
 class CheckError(Exception):
@@ -359,7 +385,7 @@ def extract_swift_body(text: str, start: int) -> str:
     raise CheckError("Swift 导出函数的函数体没有闭合")
 
 
-def parse_swift_exports(directory: str) -> dict:
+def parse_swift_exports(directory: str, root: str) -> dict:
     """扫 `Sources/RoCoreC/*.swift`：{C 符号名: 签名}。"""
     if not os.path.isdir(directory):
         raise CheckError("找不到 Swift 源目录：%s" % directory)
@@ -375,7 +401,13 @@ def parse_swift_exports(directory: str) -> dict:
     exports = {}
     for path in files:
         code = strip_swift_comments(read_text(path))
-        rel = os.path.relpath(path).replace("\\", "/")
+        # ⚠️ **必须以 `root` 为基准**，不能省掉第二个参数 ——
+        # `os.path.relpath(path)` 的默认基准是 **当前工作目录**，
+        # 而当前工作目录与被检查的仓 **未必同一个盘**（Windows 上更明显：
+        # 临时树在 `C:`、仓在 `D:`）→ 直接抛 `ValueError` 崩掉，
+        # 报错长得跟「文件不在」一模一样，却根本没跑到任何断言。
+        # 这条路径只有 **真跑** 才发现得了（2026-11-04 变异自检第一次运行时）。
+        rel = os.path.relpath(path, root).replace("\\", "/")
         found = 0
         for match in SWIFT_EXPORT_RE.finditer(code):
             found += 1
@@ -501,6 +533,39 @@ HEADER_VERSION_RE = re.compile(r"#[ \t]*define[ \t]+RO_CORE_ABI_VERSION[ \t]+(\d
 # Swift 的 `return` **不必**带分号。
 SWIFT_VERSION_RE = re.compile(r"return[ \t]+(\d+)[ \t]*;?")
 SPEC_VERSION_RE = re.compile(r"core_abi_version[ \t]*=[ \t]*(\d+)")
+# `spec/c-abi.md` 里 C ABI 版本号的写法：既允许 `RO_CORE_ABI_VERSION = 4`，
+# 也允许 `#define RO_CORE_ABI_VERSION 4`（§8 的代码块）。
+C_ABI_SPEC_VERSION_RE = re.compile(
+    r"RO_CORE_ABI_VERSION[ \t]*(?:=[ \t]*)?(?:\*\*)?(\d+)")
+
+
+def _strip_backticks(text: str) -> str:
+    """去掉反引号。
+
+    规范里写的是 `` `core_abi_version = 3` `` —— 反引号是 **标记**，
+    不是名字的一部分；留着它，正则就匹配不到「名字 + 运算符 + 数字」。
+    """
+    return text.replace("`", "")
+
+
+def read_version_from(path: str, pattern: str, what: str) -> int:
+    """从文件里读一个版本号：必须命中 **恰好一个** 不同的取值。
+
+    ⚠️ **零命中 = 失败**（不是「跳过」）：版本号读不出来，
+    意味着这条断言已经 **静默失效** 了 —— 那比读到错的值更危险。
+    ⚠️ **多个不同的取值 = 失败**：同一份文件里写着两个版本号，
+    说明有人只改了一半。
+    """
+    if not os.path.isfile(path):
+        raise CheckError("%s：找不到文件（%s）" % (what, path))
+    code = strip_c_comments(read_text(path))
+    code = _strip_backticks(code)
+    versions = sorted({int(m) for m in re.findall(pattern, code)})
+    if not versions:
+        raise CheckError("%s：文件里读不出版本号（模式 %s）" % (what, pattern))
+    if len(versions) > 1:
+        raise CheckError("%s：文件里出现了多个不同的版本号：%s" % (what, versions))
+    return versions[0]
 
 
 def read_header_version(path: str) -> int:
@@ -522,13 +587,15 @@ def read_swift_version(exports: dict) -> int:
 
 
 def read_spec_version(path: str) -> int:
-    code = strip_c_comments(read_text(path))
-    versions = sorted({int(m) for m in SPEC_VERSION_RE.findall(code)})
-    if not versions:
-        raise CheckError("规范里找不到 `core_abi_version = <n>`：%s" % path)
-    if len(versions) > 1:
-        raise CheckError("规范里出现了多个不同的 `core_abi_version`：%s" % versions)
-    return versions[0]
+    """plan **逻辑契约**版本（`core_abi_version`）—— 真源是 `spec/core-abi.md`。"""
+    return read_version_from(path, SPEC_VERSION_RE.pattern,
+                             "plan 契约版本（spec/core-abi.md）")
+
+
+def read_c_abi_spec_version(path: str) -> int:
+    """C ABI 版本号（`RO_CORE_ABI_VERSION`）—— 真源是 `spec/c-abi.md`。"""
+    return read_version_from(path, C_ABI_SPEC_VERSION_RE.pattern,
+                             "C ABI 版本（spec/c-abi.md）")
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +687,7 @@ def main(argv=None) -> int:
     unity_header_path = os.path.join(root, REL_UNITY_HEADER)
     unity_bridge_path = os.path.join(root, REL_UNITY_BRIDGE)
     spec_path = os.path.join(root, REL_SPEC)
+    c_abi_spec_path = os.path.join(root, REL_C_ABI_SPEC)
 
     print("仓库根：%s" % root)
     print("")
@@ -628,11 +696,12 @@ def main(argv=None) -> int:
 
     # -- 解析（任何一步失败都 **报错退出**）----------------------------------
     try:
-        swift_exports = parse_swift_exports(swift_dir)
+        swift_exports = parse_swift_exports(swift_dir, root)
         c_decls = parse_c_header(header_path)
         unity_bridge = parse_unity_bridge(unity_bridge_path)
         header_version = read_header_version(header_path)
         swift_version = read_swift_version(swift_exports)
+        c_abi_spec_version = read_c_abi_spec_version(c_abi_spec_path)
         spec_version = read_spec_version(spec_path)
     except CheckError as error:
         sys.stderr.write("[FAIL] %s\n" % error)
@@ -670,13 +739,38 @@ def main(argv=None) -> int:
     else:
         report.ok("%s 没有调用不存在的 C ABI 符号" % REL_UNITY_BRIDGE)
 
-    # -- 4) 版本号三方一致 ----------------------------------------------------
-    if header_version == swift_version == spec_version:
-        report.ok("ABI 版本号三方一致：C 头 %d / Swift %d / 规范 %d"
-                  % (header_version, swift_version, spec_version))
+    # -- 4) C ABI 版本号：三方一致 -------------------------------------------
+    #
+    # ⚠️ 2026-11-04：这一条以前是「C 头 == Swift == spec/core-abi.md 的
+    # `core_abi_version`」—— 把两个 **互不相干** 的版本号绑在了一起。
+    # 后果：给 C ABI 加一个只读 getter（只读、不改任何调度语义）→
+    # 也被迫升 plan 契约版本 → plan.bin 的头变了 → 26 个冻结向量 + 三端全废。
+    # 现在 **拆成两条独立断言**：本条只管 C ABI 版本，plan 契约版本见第 5 条。
+    if header_version == swift_version == c_abi_spec_version:
+        report.ok("C ABI 版本号三方一致：C 头 %d / Swift %d / spec/c-abi.md %d"
+                  % (header_version, swift_version, c_abi_spec_version))
     else:
-        report.fail("ABI 版本号不一致：C 头 %d / Swift %d / 规范 %d"
-                    % (header_version, swift_version, spec_version))
+        report.fail("C ABI 版本号不一致：C 头 %d / Swift %d / spec/c-abi.md %d"
+                    % (header_version, swift_version, c_abi_spec_version))
+
+    # -- 5) plan 逻辑契约版本：真源 + 各实现，**逐个** 对账 -------------------
+    #
+    # 这条断言 **本来是被第 4 条顺带钉住的**（两个版本被强制相等）。
+    # 拆开之后就没人管它了 —— 所以必须 **补回** 这条独立钉子，
+    # 而且要比原来更强：原来只有「规范 ↔ C 头」两方，现在是 **六方**。
+    report.ok("plan 契约版本真源（spec/core-abi.md）= %d" % spec_version)
+    for rel, pattern in PLAN_VERSION_IMPLS:
+        path = os.path.join(root, rel)
+        try:
+            value = read_version_from(path, pattern, "plan 契约版本（%s）" % rel)
+        except CheckError as error:
+            report.fail(str(error))
+            continue
+        if value == spec_version:
+            report.ok("plan 契约版本一致：%s = %d" % (rel, value))
+        else:
+            report.fail("plan 契约版本漂移：%s 是 %d，而真源 spec/core-abi.md 是 %d"
+                        % (rel, value, spec_version))
 
     print("")
     print("C ABI 导出符号（%d 个）：%s"
