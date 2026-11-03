@@ -1,4 +1,4 @@
-import RoCore
+import RoCoreKit
 
 /// **手动触发源**（`trigger: manual`）。
 ///

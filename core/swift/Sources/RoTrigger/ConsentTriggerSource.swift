@@ -1,4 +1,4 @@
-import RoCore
+import RoCoreKit
 
 /// **同意触发源**（`trigger: consent`）。
 ///

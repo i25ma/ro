@@ -299,7 +299,7 @@ Error: Process completed with exit code 4.
 | ② | 契约声明的是 `library_type: static`，而 `xcodebuild archive` **只支持可归档产物**（动态 framework / app） | archive 失败 —— 契约与命令**自相矛盾** |
 | ③ | Mach-O 的 C 符号带**一个前导下划线**（`nm` 打印 `_ro_core_init`），头文件里是 `ro_core_init` | 符号检查**永远**判「缺失」（ELF 没这个下划线 → **只在 macOS 上出现**） |
 | ④ | 契约的 slice 字段靠 **dict 插入顺序**读 | 契约里换个键序 → `destination` 与 `label` 互换 → xcodebuild 拿到不存在的 destination |
-| ⑤ | 静态库不许开 library evolution（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**概念） | `.swiftinterface` 生成后重解析失败：`'RoTrigger' is not a member type of enum 'RoCore.RoCore'` |
+| ⑤ | 静态库不许开 library evolution（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**概念） | `.swiftinterface` 生成后重解析失败：`'RoTrigger' is not a member type of enum 'RoCore.RoCore'`（**2026-11-05**：Swift 模块已改名 `RoCoreKit` → 遮蔽的成因已消失；**禁令本身不变**，它讲的是动态库 / 静态库的区别） |
 | ⑥ | `Package.swift` 里那个 product **没写 `type:`** —— 契约写的是 `static`，`Package.swift` 什么都不写，**两份真源可以漂移**，而漂移的那份**没人读** | 两份真源对不上。⚠️ 第四次真跑当时把它判成「没有产物」的**首因**，**第五次真跑证伪**：显式 `type: .static` 之后症状**一模一样** → 它是**必要条件，不是充分条件** |
 | ⑦ | **「xcodebuild 会替我把 product 打成库」不是可以假设的事** —— 而这一步本来就是 `libtool -static` 一条命令 | 构建**成功**，日志里明确写着 `Ld …/RoCore.o`，可**从头到尾没有产出 `.a`** → 打包脚本报「既没有 framework 也没有静态库」 |
 
@@ -325,7 +325,7 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 |---|---|
 | 触发条件 | `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 是**动态库**（resilient ABI）的概念；它会打开 `-enable-library-evolution` → 编译器为每个模块生成 `.swiftinterface`（模块 public API 的**文本**表示） |
 | 为什么静态库也炸 | 静态库没有 ABI 可演进，这个开关在静态库上不只是「无用」—— 它照样生成 interface |
-| 为什么 interface 过不去 | 模块名叫 `RoCore`，里面**又有一个顶层枚举也叫 `RoCore`**；`RoPlan.init` / `RoSdkEntry.init` 的**默认参数**引用了同模块的 `RoConsentMode` / `RoTrigger` → interface 把它们写成**模块限定名** `RoCore.RoTrigger` → 重新解析时 `RoCore` **被同名的枚举遮蔽** → 「枚举 `RoCore` 的成员 `RoTrigger`」不存在 |
+| 为什么 interface 过不去 | **当年**模块名叫 `RoCore`，里面**又有一个顶层枚举也叫 `RoCore`**；`RoPlan.init` / `RoSdkEntry.init` 的**默认参数**引用了同模块的 `RoConsentMode` / `RoTrigger` → interface 把它们写成**模块限定名** `RoCore.RoTrigger` → 重新解析时 `RoCore` **被同名的枚举遮蔽** → 「枚举 `RoCore` 的成员 `RoTrigger`」不存在。⚠️ **2026-11-05 已处置**：Swift 模块改名 `RoCore` → **`RoCoreKit`**（**类型名** `RoCore` 不动）→ 模块限定名现在长成 `RoCoreKit.RoTrigger`，**遮蔽的成因已消失**；下面的禁令**仍然保留** |
 | 为什么 macOS 全绿 | `swift build` **不开** library evolution → 不生成 interface → 同一份源码编译通过。**这就是「macOS 全绿 / iOS 全红」的唯一解释** |
 
 处置：**两个分支都移除 `BUILD_LIBRARY_FOR_DISTRIBUTION=YES`**（动态分支同样会撞上这个冲突）。
@@ -334,7 +334,7 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 
 - 判构建脚本的**代码行**里 `BUILD_LIBRARY_FOR_DISTRIBUTION` 出现 **0 次**
   （**注释行必须剥掉** —— 禁令的理由就写在注释里，不剥注释的话这条断言会对着自己的说明报红）；
-- 判禁令的**理由**必须留在文件里（`-enable-library-evolution` / `RoCore.RoTrigger`）——
+- 判禁令的**理由**必须留在文件里（`-enable-library-evolution` / `RoCoreKit.RoTrigger`）——
   否则后人会把它当成历史包袱删掉，而删掉之后的失败形态恰恰是最难自查的那种；
 - 诊断「模块名 == 顶层类型名」的冲突（模块名从 `Package.swift` 推导，不写死）。
 
@@ -346,6 +346,27 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 > → 将来真要开 library evolution，改名是**两处**一起改，且牵连 Kotlin 镜像、
 > 冻结向量与三方对账 —— 那是一次**合同变更**，按「改合同 = 改三端 + 冻结向量 + 三方对账」
 > 走，**不在打包脚本里偷偷做**。本轮以「禁用 library evolution」规避。
+>
+> ⚠️ **2026-11-05 更正：其实有 _三处_，不是两处** —— 第三处是模块 `RoTelemetry` 里的
+> `public final class RoTelemetry`，当年**数漏了**。它是本轮新建的命名守卫
+> `tools/check_naming.py`（门禁 `scripts/check-naming.sh`）**当场抓出来的**
+> —— 那个守卫按 `Package.swift` 推导出的**每一个** target 扫「模块名 == 顶层类型名」。
+> → 第三处**登记在案**（守卫的 `KNOWN_CONFLICTS`）而不是被忽略：
+> 「静态库不开 library evolution」那条禁令**覆盖**着它 → interface 根本不会被生成
+> → **当前不产生任何失败**；但将来谁要开 library evolution，它会**当场**报出来。
+> → 将来处理它要**改模块名**（`RoTelemetry` → `RoTelemetryKit`），
+> **不是**改类型名 —— 类型名是三端契约的一部分。
+>
+> ✅ **2026-11-05：这两处都已经改掉了** —— Swift 的模块名
+> `RoCore` → **`RoCoreKit`**、`RoAdapter` → **`RoAdapterKit`**。
+> ⚠️ **改的只是 Swift 的模块名**（target / product / 目录 / `import`），
+> **三端的「类型名」一个都没动**：Kotlin 的 `object RoCore`、Swift 的 `enum RoCore`、
+> TypeScript 的 `const RoCore` 仍同名；Kotlin 客户 SPI `com.ro.adapter.RoAdapter`
+> 与 Swift 协议 `RoAdapter` 也**一律不动**。
+> → 收益只落在 Swift 的 import 路径上 → Kotlin / TypeScript 客户**零感知**，
+> 冻结向量**一个字都不动**。
+> → 「禁用 library evolution」这条禁令**仍然保留**（它讲的是动态库 / 静态库的区别），
+> 但**遮蔽的成因已经消失** → 将来真要开 library evolution，只需再评估一次。
 
 ### 第四次真跑：构建**成功了**，却没有产物
 
@@ -398,6 +419,9 @@ Ld …/Build/Products/Release-iphoneos/RoCore.o normal
 Ld …/Build/Products/Release-iphoneos/RoAdapter.o normal
 ```
 
+（⚠️ 2026-11-05 订正：模块改名后，这两行现在长成 `RoCoreKit.o` / `RoAdapterKit.o`
+—— **对象文件名 = 模块名**。当年现场保留，它是「构建成功了却没产出 `.a`」的现场。）
+
 —— xcodebuild 把每个模块**合并成了目标文件**，可**从头到尾没有产出 `.a`**。
 
 > ⚠️ **这条订正了第四次的首因**：「显式 `type:` 就够了」是**错的**。
@@ -407,11 +431,11 @@ Ld …/Build/Products/Release-iphoneos/RoAdapter.o normal
 | 环节 | 事实 |
 |---|---|
 | 自己组装 | 新脚本 `scripts/assemble-static-lib.sh`：`libtool -static` 打每个架构，多架构再 `lipo -create` 合并 |
-| 必须**自包含** | C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCore` / `RoCoreHost` 的实现；只装 product 自己的对象 → 客户端**链接期缺符号**（本地怎么编都过，进了客户工程才炸）→ 静态库要装哪些模块 = product 的**依赖闭包** |
-| 闭包**推导**不写死 | `tools/swift_module_closure.py` 从 `Package.swift` 解析依赖图（真值：`RoAdapter RoCore RoCoreC RoCoreHost RoDigest RoTelemetry`）；写死的清单必然漂移，而漂移的现场在**客户端的链接器**里 |
+| 必须**自包含** | C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCoreKit` / `RoCoreHost` 的实现；只装 product 自己的对象 → 客户端**链接期缺符号**（本地怎么编都过，进了客户工程才炸）→ 静态库要装哪些模块 = product 的**依赖闭包** |
+| 闭包**推导**不写死 | `tools/swift_module_closure.py` 从 `Package.swift` 解析依赖图（真值：`RoAdapterKit RoCoreC RoCoreHost RoCoreKit RoDigest RoTelemetry`）；写死的清单必然漂移，而漂移的现场在**客户端的链接器**里 |
 | 对象**只从 `Products/` 取** | `Intermediates.noindex` 里躺着的是 `ld -r` 的**输入**（未经合并的原始对象），混进来就是**重复符号** |
 | 每个 slice **写自己的目录** | 两个 slice 写同一个 `lib*.a` 时，后一个的「先删旧产物」会把前一个的库删掉 → `-create-xcframework` 拿到同一个路径两次 |
-| 胖对象拆架构后**成员名保持原样** | 归档成员名 = 目标文件 basename；若写成 `arm64-RoCore.o` / `x86_64-RoCore.o`，`lipo -create` 合出来的胖库里躺着**两份同名符号** → 客户端链接期 `duplicate symbol` |
+| 胖对象拆架构后**成员名保持原样** | 归档成员名 = 目标文件 basename；若写成 `arm64-RoCoreKit.o` / `x86_64-RoCoreKit.o`，`lipo -create` 合出来的胖库里躺着**两份同名符号** → 客户端链接期 `duplicate symbol` |
 
 由 `scripts/check-xcframework.sh` 的 **5f 段**（组装脚本存在 / 构建脚本调用它 / 闭包由
 `Package.swift` 推导 / `libtool -static` / `ar -t` 逐模块核对 / 对象只从 `Products/` 取

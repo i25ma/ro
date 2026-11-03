@@ -83,8 +83,15 @@
 #      而且它**自引用**（`RoAdapterFactory.create` 返回 `RoAdapter?`）→
 #      它的 interface 一样过不了往返。
 #      → 「模块名 == 顶层类型名」是本仓的**一种写法习惯**，不是一处手滑。
-#      → 这也说明：将来真要改名，是**两处**一起改（且牵连 Kotlin 镜像、
-#        冻结向量与三方对账），不是改一个类型名就完事。
+#
+#      **2026-11-05 处置**：两处模块名都已改掉 ——
+#      `RoCore` → **`RoCoreKit`**、`RoAdapter` → **`RoAdapterKit`**
+#      （只改 Swift 的**模块名**，三端的**类型名**一律不动）。
+#      → 那个「模块限定名」现在长成 **`RoCoreKit.RoTrigger`**（模块名部分变了，
+#        遮蔽的成因已经消失）。当年现场保留在上面的原文里，**别删** ——
+#        它是这条禁令的**理由**，删了禁令就成了随手写的历史包袱。
+#      ⚠️ **禁令本身仍然保留**：`BUILD_LIBRARY_FOR_DISTRIBUTION` 是**动态库**
+#        的概念，静态库没有 ABI 可演进 —— 与 interface 能否往返是两回事。
 #
 #      **macOS 的 `swift build` 复现不了**：它不开 library evolution →
 #      不生成 interface 文件 → 同一份源码编译通过。
@@ -145,6 +152,12 @@
 #        Ld .../Build/Products/Release-iphoneos/RoCore.o normal
 #        Ld .../Build/Products/Release-iphoneos/RoAdapter.o normal
 #
+#      ⚠️ 2026-11-05 订正：模块改名后，这两行现在长成 `RoCoreKit.o` /
+#         `RoAdapterKit.o`（**对象文件名 = 模块名**）。当年现场保留在上面 ——
+#         它是「xcodebuild 把每个模块合并成 .o，却没产出 .a」这条事实的现场。
+#         → 期望的模块集合**从 `Package.swift` 推导**（不写死清单），
+#           所以改名**不需要**改本脚本的任何一行代码。
+#
 #    —— xcodebuild 的 `Ld` 步骤把每个模块**合并成了目标文件**，
 #    可**从头到尾没有产出 `.a`**：`Products/<cfg>-<sdk>/` 里只有 `.o` 与
 #    `.swiftmodule`。
@@ -155,7 +168,7 @@
 #      用 `libtool -static` 打成一个静态库；多架构再 `lipo -create` 合并。
 #
 #      ⚠️ 而且这个静态库**必须自包含**：
-#      C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCore` / `RoCoreHost` 的实现；
+#      C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCoreKit` / `RoCoreHost` 的实现；
 #      只把 product 自己的对象打进去 → 客户那边**链接期缺符号**
 #      （本地怎么编都过，进了客户的工程才炸 —— 最难查的一类问题）。
 #      → 期望的模块集合**从 `Package.swift` 的依赖闭包推导**（不写死清单），
@@ -309,7 +322,7 @@ echo "[INFO] 开始构建 XCFramework（product=${PRODUCT}，类型=${LIB_TYPE}�
 #    内联在脚本里的推导，门禁只能「看见它在那儿」，判不了它算得对不对。
 #
 # 为什么闭包里的模块**全都**要打进去：
-#   C ABI 的函数定义在 `${PRODUCT}` 里，但它调用 `RoCore` / `RoCoreHost` 的实现；
+#   C ABI 的函数定义在 `${PRODUCT}` 里，但它调用 `RoCoreKit` / `RoCoreHost` 的实现；
 #   只把 product 自己的对象打进去 → 客户那边**链接期缺符号**，
 #   而那是最难查的一类问题（本地怎么编都过，进了客户的工程才炸）。
 #   → 静态库必须**自包含**。
@@ -400,6 +413,9 @@ while IFS=$'\t' read -r sid dest platform label sdk; do
   #    可**从头到尾没有产出 `.a`**。
   #    → 「xcodebuild 会不会替我把 product 打成库」**不是可以假设的事**；
   #      而这一步本来就是 `libtool -static` 一条命令。
+  #
+  #    ⚠️ 2026-11-05 订正：模块改名后，上面那行现在长成 `RoCoreKit.o`
+  #       （**对象文件名 = 模块名**）。当年现场保留 —— 它是这条事实的现场。
   #
   # ⚠️ 而且这个静态库**必须自包含**：C ABI 的函数定义在 `${PRODUCT}` 里，
   #    但它调用依赖模块的实现；只把 product 自己的对象打进去 →

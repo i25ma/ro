@@ -279,7 +279,7 @@ MUTATIONS = (
         BUILD_REL,
         'EXPECTED_MODULES="$(python3 "$ROOT/tools/swift_module_closure.py" \\\n'
         '    "$PKG_PATH/Package.swift" "$PRODUCT")" || {',
-        'EXPECTED_MODULES="RoCore RoCoreC" || {',
+        'EXPECTED_MODULES="RoCoreKit RoCoreC" || {',
         "没有调用 tools/swift_module_closure.py",
     ),
     (

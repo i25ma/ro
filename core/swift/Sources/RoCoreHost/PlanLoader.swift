@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 import RoDigest
 
 /// `plan.bin` 的解码错误（`spec/plan-layout.md` §2.1）。

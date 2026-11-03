@@ -1,5 +1,5 @@
 import Dispatch
-import RoCore
+import RoCoreKit
 
 /// **触发源**（主计划 T1.7）—— 把平台的「时机信号」翻译成 Core 事件。
 ///

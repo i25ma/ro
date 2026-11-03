@@ -1,6 +1,6 @@
 import Dispatch
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// **空闲触发源**（`trigger: idle`）。
 ///

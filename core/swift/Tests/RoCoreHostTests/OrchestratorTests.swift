@@ -1,6 +1,6 @@
 import XCTest
-import RoAdapter
-import RoCore
+import RoAdapterKit
+import RoCoreKit
 import RoCoreHost
 import RoTelemetry
 

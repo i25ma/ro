@@ -66,8 +66,11 @@ KOTLIN_ENUMS = os.path.join(
     "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core", "RoEnums.kt")
 KOTLIN_CORE = os.path.join(
     "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core", "RoCore.kt")
-SWIFT_ENUMS = os.path.join("core", "swift", "Sources", "RoCore", "RoEnums.swift")
-SWIFT_CORE = os.path.join("core", "swift", "Sources", "RoCore", "RoCore.swift")
+# ⚠️ Swift 侧的**目录名**是 `RoCoreKit`（模块名），而里面的**类型名**仍是 `RoCore`
+#    （三端同名，见 `extract_core_surface` 里的 `enum RoCore` 正则）——
+#    两者**不是一回事**，改目录时别把类型名一起改了。
+SWIFT_ENUMS = os.path.join("core", "swift", "Sources", "RoCoreKit", "RoEnums.swift")
+SWIFT_CORE = os.path.join("core", "swift", "Sources", "RoCoreKit", "RoCore.swift")
 TS_DIR = os.path.join("core", "typescript")
 TS_ABI = os.path.join(TS_DIR, "src", "abi.ts")
 TS_CORE = os.path.join(TS_DIR, "src", "core.ts")

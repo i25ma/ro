@@ -19,14 +19,14 @@ core/swift/
 ├── include/
 │   └── ro_core.h              # ★ C ABI 声明（**唯一声明真源**，spec/c-abi.md）
 ├── Sources/
-│   ├── RoCore/                # ★ 纯函数调度器（零 I/O / 零线程 / 零时钟 / 零分配）
+│   ├── RoCoreKit/             # ★ 纯函数调度器（零 I/O / 零线程 / 零时钟 / 零分配）
 │   │   ├── RoEnums.swift      #   冻结枚举（UInt32 raw value）
 │   │   ├── RoSdkEntry.swift   #   ABI 类型
 │   │   ├── RoPlan.swift       #   ABI 类型
 │   │   ├── RoState.swift      #   ABI 类型
 │   │   ├── RoAction.swift     #   ABI 类型
 │   │   └── RoCore.swift       #   ★ 唯一入口 onEvent + §5.1 算法本体
-│   ├── RoAdapter/             # 适配器协议（adapter-interface.md §3.2）+ 零反射注册表
+│   ├── RoAdapterKit/          # 适配器协议（adapter-interface.md §3.2）+ 零反射注册表
 │   ├── RoDigest/              # ★ 纯 Swift SHA-256（唯一实现；plan.bin 校验 / 崩溃摘要 / event_id）
 │   ├── RoTelemetry/           # 遥测子系统：事件 / 会话 / 双时钟 / 幂等键 / outbox / 传输
 │   ├── RoCoreHost/            # 宿主执行层：plan.bin 解码 / 调度 / 线程 / 超时 / 熔断 / 预算
@@ -47,7 +47,7 @@ core/swift/
 
 > ⚠️ **SHA-256 为什么单独成一个 target**：它有三个使用方（`RoCoreHost` 校验 `plan.bin` 静态段、
 > `RoGovern` 算崩溃堆栈摘要、`RoTelemetry` 算 `event_id`）。
-> 它**不能**进 `RoCore` —— `RoCore` 的机械约束是**零 I/O / 零线程 / 零时钟 / 零分配**
+> 它**不能**进 `RoCoreKit` —— `RoCoreKit` 的机械约束是**零 I/O / 零线程 / 零时钟 / 零分配**
 > （`CorePurityScanTests` 逐符号扫描），而 SHA-256 必然要分配数组；
 > 它也**不能**进 `RoCoreHost` —— `RoCoreHost` 依赖 `RoTelemetry`，而 `RoTelemetry` 需要 SHA-256，
 > 那样会**成环**。所以它住在自己的 `RoDigest` target 里，三方都依赖它，
@@ -57,11 +57,35 @@ core/swift/
 
 | 模块 | 干什么 | **不**干什么 |
 |---|---|---|
-| `RoCore` | 「这个 SDK 现在该不该初始化」——门闩、依赖、trigger | 不读文件、不发网络、不起线程、不读时钟、不打日志、不分配中间对象 |
+| `RoCoreKit` | 「这个 SDK 现在该不该初始化」——门闩、依赖、trigger | 不读文件、不发网络、不起线程、不读时钟、不打日志、不分配中间对象 |
 | `RoCoreHost` | 「怎么执行」——切线程、超时、异常隔离、熔断、预算、遥测转发 | **不**判断业务门闩（那是 Core 的事） |
 | `RoTelemetry` | 「报什么」——事件目录、会话、双时钟、幂等键、outbox、传输 | **不**上报任何业务语义事件；不做分桶 |
-| `RoAdapter` | 「怎么初始化某个 SDK」 | **不**自行判断同意状态；不持有跨会话状态 |
+| `RoAdapterKit` | 「怎么初始化某个 SDK」 | **不**自行判断同意状态；不持有跨会话状态 |
 | `RoCoreC` | 「怎么被 C / ObjC 调用」——`@_cdecl` 导出 `ro_core_*` | **不**新增任何行为；**不**判定业务门闩 |
+
+### 模块名 ≠ 类型名（**两者是两件事**，别混）
+
+| | 是什么 | 2026-11-05 之后 |
+|---|---|---|
+| **模块名** | SwiftPM 的 target / product / `import` 的名字 | `RoCoreKit` / `RoAdapterKit` |
+| **类型名** | 三端**同名**的公开类型 | `RoCore` / `RoAdapter`（**一个都没动**） |
+
+- Swift 的**类型名**仍然是 `RoCore`（`public enum RoCore`）与 `RoAdapter`
+  （`public protocol RoAdapter`）—— 与 Kotlin 的 `object RoCore` /
+  `interface RoAdapter`、TypeScript 的 `export const RoCore` **逐端同名**。
+  Kotlin 客户 SPI `com.ro.adapter.RoAdapter` 与 Swift 协议 `RoAdapter` **零改动**。
+- **为什么改模块名**：**模块名 == 顶层类型名** → `.swiftinterface`（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES`
+  的产物）**过不了往返**（`'RoTrigger' is not a member type of enum 'RoCore.RoCore'`）。
+  详见 `Package.swift` 顶部那段说明与 `scripts/check-xcframework.sh` 的 5d 段。
+- ⚠️ **这个形态有 _三处_，第三处当年数漏了**：模块 `RoTelemetry` 里还有
+  `public final class RoTelemetry`。它被本轮新建的命名守卫
+  `tools/check_naming.py`（门禁 `scripts/check-naming.sh`）**当场抓出来**，
+  并**登记在案**（`KNOWN_CONFLICTS`）而不是被忽略 ——
+  「静态库不开 library evolution」那条禁令覆盖着它 → **当前不产生任何失败**；
+  将来开 library evolution 时它会**当场**报出来。
+- 守卫还守着另外三件事：**旧模块名零残留**（`Package.swift` / 目录 / `import`）、
+  **改名台账 ↔ `Package.swift` 对账**、**三端类型名未变**。
+  每条断言都有**变异自检**（`tools/selftest_naming.py`）证明它**真的会红**。
 
 ---
 
@@ -119,7 +143,7 @@ stdout **不输出任何东西**；规范化结果写进 `--out`；差异信息�
 
 | 约束 | 怎么做到 | 怎么 **被强制** |
 |---|---|---|
-| 零 I/O | `RoCore` **连 `import Foundation` 都没有** | `CorePurityScanTests.testCoreTargetContainsNoForbiddenAPIs` + `testCoreTargetImportsNothing`（扫描源码，去掉注释与字符串后匹配禁用符号） |
+| 零 I/O | `RoCoreKit` **连 `import Foundation` 都没有** | `CorePurityScanTests.testCoreTargetContainsNoForbiddenAPIs` + `testCoreTargetImportsNothing`（扫描源码，去掉注释与字符串后匹配禁用符号） |
 | 零线程 | 没有任何调度器/队列/Task | 同上（`DispatchQueue` / `Task` / `async` / `Thread` / `NSLock` …） |
 | 零时钟 | `nowMs` 由调用方传入；Core 不读任何时钟 | 同上（`Date(` / `DispatchTime` / `CFAbsoluteTime` / `Timer` …） |
 | 零分配 | 输出写进 **调用方** 的 `inout [RoAction]`；无中间数组/字典/字符串 | 代码结构 + 源码扫描（`String(` / `Data(` / `malloc` …） |
@@ -182,7 +206,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
   （struct 的内存布局不保证与 C 一致）；
 - 错误文本与 `plan_id` 都写进 **调用方提供的缓冲区**，**不返回裸指针**。
 
-> **为什么它不能进 `RoCore`**：`RoCore` 有零 I/O / 零线程 / 零时钟 / 零分配的
+> **为什么它不能进 `RoCoreKit`**：`RoCoreKit` 有零 I/O / 零线程 / 零时钟 / 零分配的
 > 机械约束（`CorePurityScanTests` 逐符号扫描），而 C ABI 必须持有会话表
 > （要分配、要加锁）。它是 **宿主层** 的壳。
 

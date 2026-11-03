@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// 宿主级同意**业务态**（`spec/gate-semantics.md` §2.1）。
 ///

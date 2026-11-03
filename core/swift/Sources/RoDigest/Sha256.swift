@@ -12,7 +12,7 @@
 /// SHA-256 有 **三个**使用方：`RoCoreHost`（plan.bin 静态段校验）、
 /// `RoGovern`（崩溃堆栈摘要）、`RoTelemetry`（`event_id`，遥测规范 §5.1）。
 ///
-/// 它**不能**放进 `RoCore`：`RoCore` 的机械约束是 **零 I/O / 零线程 / 零时钟 / 零分配**
+/// 它**不能**放进 `RoCoreKit`：`RoCoreKit` 的机械约束是 **零 I/O / 零线程 / 零时钟 / 零分配**
 /// （`Tests/RoCoreTests/CorePurityScanTests.swift` 逐符号扫描），
 /// 而 SHA-256 必然要分配数组。放进 `RoCoreHost` 也不行：
 /// `RoCoreHost` 依赖 `RoTelemetry`，而 `RoTelemetry` 需要 SHA-256 —— 那样会成环。

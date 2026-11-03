@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// **策略应用器** —— 把一份策略落到运行期。
 ///

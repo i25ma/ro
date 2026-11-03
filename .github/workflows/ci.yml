@@ -271,6 +271,12 @@ jobs:
         run: bash scripts/check-spec-consistency.sh
       - name: Swift 侧静态自洽（模块依赖 / 分隔符 / 跨端组件对等）
         run: bash scripts/check-swift-static.sh
+      # 命名守卫：Swift **模块名** ≠ **顶层类型名** —— 这是 `.swiftinterface`
+      # 往返失败（`'RoTrigger' is not a member type of enum 'RoCore.RoCore'`）
+      # 的根因，而「模块名 == 顶层类型名」在本仓是一种**写法习惯** → 必须机械守住。
+      # 外加：旧模块名零残留 + 改名台账对账 + 三端类型名未变（改名的边界）。
+      - name: 命名守卫（模块名 ≠ 顶层类型名 / 旧名零残留 / 三端类型名未变）
+        run: bash scripts/check-naming.sh
       - name: 遥测线格式三方对账（规范 ↔ Kotlin ↔ Swift）
         run: bash scripts/check-telemetry-wire.sh
       - name: C ABI 四方对账（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ .mm）

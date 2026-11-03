@@ -20,7 +20,7 @@
 //
 // `RoCore` 有零 I/O / 零线程 / 零时钟 / 零分配的机械约束
 // （`Tests/RoCoreTests/CorePurityScanTests.swift` 逐符号扫描它的源码）。
-// 本 target **必须**持有会话表（要分配、要加锁），所以它 **不能**进 `RoCore`。
+// 本 target **必须**持有会话表（要分配、要加锁），所以它 **不能**进 `RoCoreKit`。
 //
 // ## 纪律（`spec/c-abi.md`）
 //
@@ -38,7 +38,7 @@
 // =============================================================================
 
 import Foundation
-import RoCore
+import RoCoreKit
 import RoCoreHost
 
 /// 本壳的常量（内部）。

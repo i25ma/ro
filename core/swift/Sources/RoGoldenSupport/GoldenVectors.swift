@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// 一个 golden 向量（`golden/core/vectors.json` 的一个元素）。
 public struct GoldenVector {

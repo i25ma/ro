@@ -1,5 +1,5 @@
 import XCTest
-import RoCore
+import RoCoreKit
 import RoGovern
 import RoTelemetry
 

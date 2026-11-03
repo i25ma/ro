@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// **SDK 禁用闸门**（宿主注入）。
 ///

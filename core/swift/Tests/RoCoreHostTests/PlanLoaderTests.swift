@@ -1,5 +1,5 @@
 import XCTest
-import RoCore
+import RoCoreKit
 import RoCoreHost
 import RoDigest
 

@@ -1,5 +1,5 @@
 import XCTest
-import RoCore
+import RoCoreKit
 
 /// RO Core 的 **行为** 测试（core-abi.md §5.1 的每一条分支）。
 ///

@@ -752,7 +752,7 @@ def cmd_catalog(args) -> int:
         root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core", "RoEnums.kt"
     )
     swift_enums = os.path.join(
-        root, "core", "swift", "Sources", "RoCore", "RoEnums.swift"
+        root, "core", "swift", "Sources", "RoCoreKit", "RoEnums.swift"
     )
 
     spec_events, spec_reasons, spec_tiers = parse_spec_catalog(spec_path)

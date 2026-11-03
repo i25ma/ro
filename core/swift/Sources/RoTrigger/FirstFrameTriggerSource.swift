@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// **首帧钩子**（平台侧实现）。
 ///

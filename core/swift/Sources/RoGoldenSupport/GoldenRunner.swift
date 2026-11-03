@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// golden runner 的 **输出格式**（`scripts/GOLDEN-RUNNER-CONTRACT.md` §4）。
 ///

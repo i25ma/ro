@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import RoCore
+import RoCoreKit
 import RoCoreHost
 import RoCoreC
 import RoDigest

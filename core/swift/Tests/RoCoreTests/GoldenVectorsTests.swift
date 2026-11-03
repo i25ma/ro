@@ -1,5 +1,5 @@
 import XCTest
-import RoCore
+import RoCoreKit
 import RoGoldenSupport
 
 /// **冻结向量** 的回归测试：Swift Core 必须逐条复现 `golden/core/vectors.json`。

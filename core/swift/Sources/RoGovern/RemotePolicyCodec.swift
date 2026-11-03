@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 import RoGoldenSupport
 
 /// **远程策略的线格式**（设备端协议 v1）。
@@ -30,7 +30,7 @@ public enum RemotePolicyCodec {
     /// Core 的 trigger 取值集合（`RoTrigger.COUNT` 的 Swift 对应）。
     ///
     /// > ⚠️ `RoCore` 是 **冻结 ABI**，不能加 `allCases`；
-    /// > 因此这里显式列出四个 trigger 的取值（见 `Sources/RoCore/RoEnums.swift`）。
+    /// > 因此这里显式列出四个 trigger 的取值（见 `Sources/RoCoreKit/RoEnums.swift`）。
     private static let knownTriggers: [UInt32] = [
         RoTrigger.consent.rawValue,
         RoTrigger.firstFrame.rawValue,

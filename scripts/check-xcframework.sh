@@ -291,16 +291,21 @@ ro_pass "release.yml 把构建日志作为 artifact 上传（失败时可下载�
 CODE_FLAG_HITS="$(grep -vE '^[[:space:]]*#' "$BUILD_SCRIPT" \
   | grep -c 'BUILD_LIBRARY_FOR_DISTRIBUTION' || true)"
 if [ "$CODE_FLAG_HITS" -ne 0 ]; then
-  fail "构建脚本的**代码行**里出现了 BUILD_LIBRARY_FOR_DISTRIBUTION（${CODE_FLAG_HITS} 处）—— 那是**动态库**（resilient ABI）的概念，静态库开了会打开 -enable-library-evolution → 编译器生成 .swiftinterface → 本包模块名 RoCore 与顶层枚举 RoCore 同名 → interface 重解析时被同名枚举遮蔽 → 'RoTrigger' is not a member type of enum 'RoCore.RoCore'（2026-10-31 第三次真跑的首因）"
+  fail "构建脚本的**代码行**里出现了 BUILD_LIBRARY_FOR_DISTRIBUTION（${CODE_FLAG_HITS} 处）—— 那是**动态库**（resilient ABI）的概念，静态库开了会打开 -enable-library-evolution → 编译器生成 .swiftinterface → 当年模块名 RoCore 与顶层枚举 RoCore 同名 → interface 重解析时被同名枚举遮蔽 → 'RoTrigger' is not a member type of enum 'RoCore.RoCore'（2026-10-31 第三次真跑的首因；2026-11-05 模块已改名 RoCoreKit，遮蔽的成因已消失 —— 但**这条禁令本身不变**：它是动态库的概念，静态库没有 ABI 可演进）"
   exit 1
 fi
 ro_pass "构建脚本不开 library evolution（代码行里没有 BUILD_LIBRARY_FOR_DISTRIBUTION）"
 
 # 禁令的**理由**必须留在文件里 —— 否则后人会把它当成历史包袱直接删掉，
 # 而删掉之后的失败形态是「macOS 全绿 / iOS 全红」的编译错误（极难自查）。
+#
+# ⚠️ 标记 `RoCoreKit.RoTrigger` 里的**模块名**必须跟着改名走（2026-11-05：
+#    模块 `RoCore` → `RoCoreKit`）。这里判的是「文件里还留着当年的现场」，
+#    而**现场就在构建脚本的注释里**（`RoCoreKit.RoTrigger` 是 interface
+#    往返失败时写下的那个**模块限定名**）。
 if ! grep -qF 'enable-library-evolution' "$BUILD_SCRIPT" \
-  || ! grep -qF 'RoCore.RoTrigger' "$BUILD_SCRIPT"; then
-  fail "构建脚本里没有留下「为什么不开 library evolution」的理由（要能看到 -enable-library-evolution 与 RoCore.RoTrigger 这两个标识符）—— 禁令没了理由，下一个维护者会以为它是随手写的历史包袱"
+  || ! grep -qF 'RoCoreKit.RoTrigger' "$BUILD_SCRIPT"; then
+  fail "构建脚本里没有留下「为什么不开 library evolution」的理由（要能看到 -enable-library-evolution 与 RoCoreKit.RoTrigger 这两个标识符）—— 禁令没了理由，下一个维护者会以为它是随手写的历史包袱"
   exit 1
 fi
 ro_pass "构建脚本留了不开 library evolution 的理由（可自查）"
@@ -316,7 +321,13 @@ COLLISIONS=""
 for m in $MODULE_NAMES; do
   src_dir="$ROOT/$PKG_DIR/Sources/$m"
   [ -d "$src_dir" ] || continue
-  hits="$(grep -hoE "^public (enum|struct|class|actor|protocol) ${m}\b" "$src_dir"/*.swift 2>/dev/null \
+  # ⚠️ **`final class` 也必须认** ——
+  #    2026-11-05：本段原来只认 `^public (enum|struct|class|actor|protocol) X`，
+  #    于是 `public final class RoTelemetry` **被判成「不冲突」** →
+  #    诊断输出「未检测到冲突」，而实际上**有**一处（第三处，早于改名）。
+  #    → 判定口径必须与 `tools/check_naming.py`（新命名守卫）**一致**（那边认 `final `）。
+  #      两份口径漂了，就会出现「守卫报冲突、诊断说没冲突」这种自相矛盾。
+  hits="$(grep -hoE "^public (final )?(enum|struct|class|actor|protocol) ${m}\b" "$src_dir"/*.swift 2>/dev/null \
     | wc -l | tr -d ' ' || true)"
   if [ "${hits:-0}" -gt 0 ]; then
     COLLISIONS="${COLLISIONS} ${m}(${hits})"
@@ -432,8 +443,11 @@ ro_pass "构建脚本的失败诊断覆盖 derived data 的 target 目录"
 # → 「xcodebuild 会替我把 product 打成库」**不是可以假设的事**，
 #   而这一步本来就是 libtool -static 一条命令。
 #
+# ⚠️ 2026-11-05 订正：模块改名后，上面那行现在长成 `RoCoreKit.o`
+#    （**对象文件名 = 模块名**）。当年现场保留 —— 它是这条事实的现场。
+#
 # 而且这个静态库**必须自包含**：C ABI 的函数定义在 RoCoreC 里，
-# 但它调用 RoCore / RoCoreHost 的实现；只把 product 自己的对象打进去
+# 但它调用 RoCoreKit / RoCoreHost 的实现；只把 product 自己的对象打进去
 # → 客户那边**链接期缺符号**（本地怎么编都过，进了客户的工程才炸）。
 ASSEMBLE_SCRIPT="$ROOT/scripts/assemble-static-lib.sh"
 if [ ! -f "$ASSEMBLE_SCRIPT" ]; then
@@ -446,7 +460,7 @@ ASSEMBLE_CODE_LINES="$(grep -vE '^[[:space:]]*#' "$ASSEMBLE_SCRIPT" || true)"
 
 EXPECTED_MODULES_HITS="$(printf '%s\n' "$BUILD_CODE_LINES" | grep -c 'EXPECTED_MODULES=' || true)"
 if [ "$EXPECTED_MODULES_HITS" -eq 0 ]; then
-  fail "构建脚本没有推导「静态库要装哪些模块」—— 静态库必须**自包含**（C ABI 的函数在 RoCoreC 里，但它调用 RoCore / RoCoreHost 的实现）；只把 product 自己的对象打进去 → 客户那边链接期缺符号"
+  fail "构建脚本没有推导「静态库要装哪些模块」—— 静态库必须**自包含**（C ABI 的函数在 RoCoreC 里，但它调用 RoCoreKit / RoCoreHost 的实现）；只把 product 自己的对象打进去 → 客户那边链接期缺符号"
   exit 1
 fi
 ASSEMBLE_CALL_HITS="$(printf '%s\n' "$BUILD_CODE_LINES" | grep -c 'assemble-static-lib.sh' || true)"
@@ -710,7 +724,7 @@ fi
 # 上面那套断言全是**静态**的：判「脚本里有没有某个形状」。
 # 而静态守卫判不了**运行时行为**：
 #   · 对象到底收集对了没有？Intermediates 里的原始对象混进来了没有？
-#   · 胖对象拆架构时，归档**成员名**有没有被写坏（写成 arm64-RoCore.o
+#   · 胖对象拆架构时，归档**成员名**有没有被写坏（写成 arm64-RoCoreKit.o
 #     → 胖归档里两份同名符号 → 客户端链接期 duplicate symbol）？
 #   · 归档少了模块时，脚本**会不会**报错？
 #

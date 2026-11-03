@@ -1,7 +1,7 @@
 import Dispatch
 import Foundation
-import RoAdapter
-import RoCore
+import RoAdapterKit
+import RoCoreKit
 import RoTelemetry
 
 /// 宿主执行层：把 Core 的动作 **真正执行掉**（`spec/adapter-interface.md` §4）。

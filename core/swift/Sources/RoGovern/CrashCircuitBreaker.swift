@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 import RoGoldenSupport
 import RoTelemetry
 

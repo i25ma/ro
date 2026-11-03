@@ -19,7 +19,7 @@ final class CorePurityScanTests: XCTestCase {
             .deletingLastPathComponent()   // Tests
             .deletingLastPathComponent()   // swift
             .appendingPathComponent("Sources")
-            .appendingPathComponent("RoCore")
+            .appendingPathComponent("RoCoreKit")
     }
 
     /// Core target 的所有 `.swift` 文件。

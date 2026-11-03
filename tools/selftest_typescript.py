@@ -76,8 +76,8 @@ TREE_FILES = (
     "core/typescript/tsconfig.json",
     "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt",
     "core/kotlin/src/main/kotlin/com/ro/core/RoCore.kt",
-    "core/swift/Sources/RoCore/RoEnums.swift",
-    "core/swift/Sources/RoCore/RoCore.swift",
+    "core/swift/Sources/RoCoreKit/RoEnums.swift",
+    "core/swift/Sources/RoCoreKit/RoCore.swift",
     "golden/core/vectors.json",
     "scripts/check-typescript.sh",
     "scripts/lib/common.sh",
@@ -191,7 +191,7 @@ def m_kotlin_constant(root: str) -> None:
 
 
 def m_swift_constant(root: str) -> None:
-    patch(root, "core/swift/Sources/RoCore/RoEnums.swift",
+    patch(root, "core/swift/Sources/RoCoreKit/RoEnums.swift",
           "case consentDenied = 1", "case consentDenied = 9")
 
 
@@ -276,7 +276,7 @@ def m_all_three_drift(root: str) -> None:
           "  CONSENT_DENIED: 1,\n", "  CONSENT_DENIED: 2,\n")
     patch(root, "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt",
           "const val CONSENT_DENIED = 1", "const val CONSENT_DENIED = 2")
-    patch(root, "core/swift/Sources/RoCore/RoEnums.swift",
+    patch(root, "core/swift/Sources/RoCoreKit/RoEnums.swift",
           "case consentDenied = 1", "case consentDenied = 2")
 
 

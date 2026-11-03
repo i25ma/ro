@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// **运行期 SDK 禁用登记表** —— 远程策略（kill-switch / `enabled = 0`）的落地点。
 ///

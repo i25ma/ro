@@ -3,7 +3,7 @@
 //
 // ## 这份文件是「契约的镜像」
 //
-// 数值与 Kotlin（`com.ro.core.RoEnums`）、Swift（`RoCore.RoEnums`）**逐值一致**。
+// 数值与 Kotlin（`com.ro.core.RoEnums`）、Swift（`RoCoreKit.RoEnums`）**逐值一致**。
 // 改任何一个数值都必须同时升 `core_abi_version` 并更新 golden 向量 ——
 // 见 [`spec/core-abi.md`](../../../spec/core-abi.md) §7。
 //

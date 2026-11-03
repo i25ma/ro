@@ -3,6 +3,33 @@
 #
 # 可选项：保持最小 —— 只做编译型语言分析，不加额外 query。
 # 与 CI 主门禁独立运行，失败不影响 PR 合并策略（由分支保护规则决定）。
+#
+# ⚠️ **为什么「分析」这一步不许把流水线判红**（2026-11-03）
+# ------------------------------------------------------------------
+# 这一步失败的**真实原因不是代码有缺陷**，而是**仓库设置**：
+#
+#   Error: Please verify that the necessary features are enabled:
+#          Code scanning is not enabled for this repository.
+#          Please enable code scanning in the repository settings.
+#
+#   Warning: This run of the CodeQL Action does not have permission to
+#            access the CodeQL Action API endpoints.
+#
+# 「code scanning 没启用」是**仓库设置**，不是代码问题 ——
+# 而仓库设置**不在代码评审的管辖范围内**：它变一次就让**每一次推送**都红，
+# 于是流水线天天红 → 大家开始习惯性地忽略红色 → **真出事的红色也一起被忽略**。
+#
+# → 这里把「分析」这一步标成 `continue-on-error`：
+#   **代码缺陷**仍会被 CodeQL 报出来（结果照常上传到 Security 页），
+#   但**仓库设置没配好**不再把整条流水线判红。
+#
+# ✅ **想让 CodeQL 真的开始出结果**（仓库设置，一分钟的事）：
+#    Settings → Code security → Code scanning → **Enable CodeQL**
+#    公开仓的这部分是免费的；私有仓需要 GitHub Advanced Security。
+#    启用之后，把这里的 `continue-on-error` 去掉即可（那时它就是一道真门禁了）。
+#
+# ⚠️ 本仓**真正的门禁**是 `scripts/run-all.sh` 那 27 项 ——
+#    CodeQL 是**补充**，不是门禁的依据。
 # =============================================================================
 name: CodeQL
 
@@ -25,6 +52,12 @@ jobs:
     name: Analyze (rust)
     runs-on: ubuntu-latest
     permissions:
+      # ⚠️ **这里每个 scope 只能出现一次**。
+      #   YAML 的**重复键**会被解析器**静默接受**（后者覆盖前者）——
+      #   曾把 `security-events: write`（上传分析结果）写成 `write` + `read` 两行
+      #   → `read` 覆盖 `write` → **上传权限被吃掉**，
+      #   而 YAML 解析**一声不吭**。
+      #   `security-events: write` 已含该 scope 的读权限，**不需要**再写一行 `read`。
       security-events: write   # 上传分析结果
       actions: read
       contents: read
@@ -38,3 +71,6 @@ jobs:
         uses: github/codeql-action/autobuild@v3
       - name: 分析
         uses: github/codeql-action/analyze@v3
+        # ⚠️ 见文件头：「code scanning 没启用」是**仓库设置**，不是代码缺陷 ——
+        #    不该让每次推送都红。启用 code scanning 后可以去掉这一行。
+        continue-on-error: true

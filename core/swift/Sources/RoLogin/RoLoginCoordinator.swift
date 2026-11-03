@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 import RoTelemetry
 
 /// **登录态协调器**（RO 侧中枢）—— 实现 `RoLoginSource`，即「来源方推给它的入口」。

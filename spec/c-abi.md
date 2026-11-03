@@ -1,7 +1,7 @@
 # RO C ABI（`ro_core_*`）
 
 > **本文件是 RO Swift 端对外的 C ABI 契约。**
-> Swift Core（`core/swift/Sources/RoCore`）的类型是 **纯 Swift**
+> Swift Core（`core/swift/Sources/RoCoreKit`）的类型是 **纯 Swift**
 > （`public struct` / `public enum`，没有 `@objc`），**不能** 被 ObjC / C / Rust
 > 之类的调用方直接使用；本 ABI 用 `@_cdecl` 导出 **裸 C 符号**，
 > 让这些调用方 **不必** 写任何 Swift 胶水。

@@ -40,9 +40,31 @@ import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSEMBLE_REL = os.path.join("scripts", "assemble-static-lib.sh")
+CLOSURE_REL = os.path.join("tools", "swift_module_closure.py")
 
-# product 的依赖闭包（真值来自 tools/swift_module_closure.py）
-MODULES = ["RoAdapter", "RoCore", "RoCoreC", "RoCoreHost", "RoDigest", "RoTelemetry"]
+# product 的依赖闭包。
+#
+# ⚠️ **从 `Package.swift` 推导，不手抄** ——
+#    手抄的那份在 2026-11-05 改名（Swift 模块 `RoCore`→`RoCoreKit`、
+#    `RoAdapter`→`RoAdapterKit`）时就当场漂了一次：
+#    旧清单 `["RoAdapter", "RoCore", ...]` 与新真相差了两个名字，
+#    而自检照样「全绿」——因为它验证的是**假工具的行为**，
+#    不是「模块清单对不对」。→ 改成推导，这类漂移就不可能再发生。
+def _derive_modules() -> list[str]:
+    """用**真源**（`tools/swift_module_closure.py`）算 product 的依赖闭包。"""
+    sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+    import swift_module_closure  # noqa: E402  （路径要在 insert 之后才能 import）
+
+    manifest = os.path.join(REPO_ROOT, "core", "swift", "Package.swift")
+    with io.open(manifest, encoding="utf-8") as fh:
+        deps = swift_module_closure.parse_targets(fh.read())
+    modules = swift_module_closure.closure(deps, "RoCoreC")
+    if not modules:
+        raise RuntimeError("依赖闭包是空的 —— 自检没法在空集合上验证")
+    return modules
+
+
+MODULES = _derive_modules()
 
 # ---- 假的 macOS 工具 --------------------------------------------------------
 # 约定：
@@ -184,17 +206,25 @@ def make_product_tree(tmp: str, archs: str, poison: bool = True) -> tuple[str, s
         log_lines.append("Ld %s normal" % obj)
 
     if poison:
+        # ⚠️ **污染对象必须用真实模块名** ——
+        #    它的作用是「Intermediates 里躺着一个**同名**的原始对象」，
+        #    被测脚本必须靠 `grep -F "$PRODUCTS_DIR/"` 把它挑出去。
+        #    ⚠️ 2026-11-05：这里原来写死 `RoCore.o` —— 模块改名后它跟**任何**
+        #    模块都对不上号 → `grep` 根本不会命中它 →
+        #    「不许从 Intermediates 取」这条断言就**空转**了（还照样全绿）。
+        #    → 名字从 `MODULES` 里取，**跟着真源走**。
+        m0 = MODULES[0]
         inter = os.path.join(
-            dd, "Build", "Intermediates.noindex", "RoCore.build",
+            dd, "Build", "Intermediates.noindex", "%s.build" % m0,
             "Objects-normal", "arm64",
         )
-        write(os.path.join(inter, "RoCore.o"), "ARCHS=%s\n" % archs)
+        write(os.path.join(inter, "%s.o" % m0), "ARCHS=%s\n" % archs)
         log_lines.append(
-            "Ld %s normal" % os.path.join(inter, "RoCore.o")
+            "Ld %s normal" % os.path.join(inter, "%s.o" % m0)
         )
         log_lines.append(
             "ld -r %s -o %s"
-            % (os.path.join(inter, "RoCore.o"), os.path.join(products, "RoCore.o"))
+            % (os.path.join(inter, "%s.o" % m0), os.path.join(products, "%s.o" % m0))
         )
 
     log_path = os.path.join(tmp, "build.log")
@@ -346,7 +376,7 @@ def case_multi_arch(repo: str, rep: Report) -> None:
         rep.check(not missing, "多架构：胖库里每个期望模块都有对象", "缺：%s" % missing)
         # ⚠️ **两个架构的归档成员名必须一致** ——
         #    归档成员名 = 目标文件的 basename。若拆架构时把架构写进文件名
-        #    （arm64-RoCore.o / x86_64-RoCore.o），`lipo -create` 合出来的
+        #    （arm64-RoCoreKit.o / x86_64-RoCoreKit.o），`lipo -create` 合出来的
         #    胖归档里会躺着**两份同名符号** → 客户端链接期 duplicate symbol。
         a_members = archive_members(os.path.join(out_dir, "libRoCoreC-arm64.a"))
         b_members = archive_members(os.path.join(out_dir, "libRoCoreC-x86_64.a"))

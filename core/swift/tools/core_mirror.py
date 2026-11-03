@@ -5,7 +5,7 @@
 ----------------
 本机 **没有 Swift 工具链**（`swiftc` 不存在），所以 Swift 代码 **无法在本地编译**。
 为了让「算法是否正确」这件事 **可被机械验证**，这里用 Python 复刻
-`Sources/RoCore/RoCore.swift` 的算法本体与
+`Sources/RoCoreKit/RoCore.swift` 的算法本体与
 `Sources/RoGoldenRunner/main.swift` 的输出格式，然后拿 **冻结向量** 跑一遍。
 
 它能证明什么、不能证明什么
@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(HERE)
 
 # ---------------------------------------------------------------------------
-# 枚举（与 Sources/RoCore/RoEnums.swift 一一对应）
+# 枚举（与 Sources/RoCoreKit/RoEnums.swift 一一对应）
 # ---------------------------------------------------------------------------
 ACTION_NONE, ACTION_INIT, ACTION_SKIP, ACTION_REPORT = 0, 1, 2, 3
 TRIGGER_BASE = 8
@@ -65,7 +65,7 @@ def trigger_bit(trigger):
 
 
 # ---------------------------------------------------------------------------
-# 核心算法（与 Sources/RoCore/RoCore.swift 的 evaluate() 逐步骤对应）
+# 核心算法（与 Sources/RoCoreKit/RoCore.swift 的 evaluate() 逐步骤对应）
 # ---------------------------------------------------------------------------
 def is_legal(plan):
     """RoCore.isLegal —— entry_count 与 entries.count **都** 要看。"""

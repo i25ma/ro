@@ -119,7 +119,7 @@
 
 | # | 差异 | 原因 |
 |---|---|---|
-| 1 | **`RoTrigger` / `RoEvent` / `RoConsentState` / `RoLoginState` 用 **枚举** 而不是裸 `Int`** | Swift 端 Core ABI 本来就用 `UInt32` raw value 的枚举表达这些词汇表（`Sources/RoCore/RoEnums.swift`）；raw value 与 Kotlin 端 **逐个相同**，但类型层面更安全 |
+| 1 | **`RoTrigger` / `RoEvent` / `RoConsentState` / `RoLoginState` 用 **枚举** 而不是裸 `Int`** | Swift 端 Core ABI 本来就用 `UInt32` raw value 的枚举表达这些词汇表（`Sources/RoCoreKit/RoEnums.swift`）；raw value 与 Kotlin 端 **逐个相同**，但类型层面更安全 |
 | 2 | **`RoLoginSource.onLoginChanged(state:)` 的入参是 `UInt32`（不是 `RoLoginState`）** | Kotlin 用裸 `Int`，因此 **非法值能传进来**、由协调器归一化成 `unknown`。要镜像这条语义，入参就不能是枚举 |
 | 3 | **`fun interface` → 闭包类型别名**（`LoginStateSink` / `RoAlertSink` / `RemotePolicyFetcher` / `RoContentSource` / `RoContentRenderer`） | Kotlin 的 `fun interface` 是 SAM 接口，Swift 端最接近的表达就是闭包类型别名；调用点写法一致（`{ ... }`） |
 | 4 | **`RemotePolicyFetcher` / `RoContentSource` 的闭包 **可抛错****，通道 / 客户端内部 `try` 兜住 | Kotlin 端靠 `catch (t: Throwable)` 兜住「拉取失败」「内容平台挂了」；Swift 的闭包不抛错就没法镜像这条 |

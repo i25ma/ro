@@ -178,7 +178,7 @@ SDK A 被门闩跳过 → **依赖 A 的 SDK B 也被跳过**，reason = `7` `de
 >   它**不是** `onConsentChanged(denied)`：Core 侧两者同义，宿主侧**必须区分**
 >   （遥测报 `revoked`，且要停用已初始化的 SDK）。
 > · **停用通道**：适配器 SPI 的 `RoConsentHook`
->   （Kotlin `com.ro.adapter.RoConsentHook` / Swift `RoAdapter.RoConsentHook`，**两端逐条对应**）。
+>   （Kotlin `com.ro.adapter.RoConsentHook` / Swift `RoAdapterKit.RoConsentHook`，**两端逐条对应**）。
 >   宿主执行器**留住成功初始化的适配器实例** —— 工厂每次 `create` 都给新实例，
 >   不留住就找不到「该通知谁」。
 > · **业务态真源**：`RoHostConsentState`（两端同名）

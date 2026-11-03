@@ -9,6 +9,11 @@
 #     Ld .../Build/Products/Release-iphoneos/RoCore.o normal
 #     Ld .../Build/Products/Release-iphoneos/RoAdapter.o normal
 #
+# ⚠️ 2026-11-05 订正：模块改名后，这两行现在长成 `RoCoreKit.o` /
+#    `RoAdapterKit.o`（**对象文件名 = 模块名**）。当年现场保留在上面 ——
+#    它是「xcodebuild 把每个模块合并成 .o，却从头到尾没产出 .a」这条事实的现场。
+#    → 本脚本**按模块名动态找** `$m.o`（不写死），所以改名**不需要**改这里一行代码。
+#
 # —— 每个模块都被合并成了一个目标文件，**可从头到尾没有产出 `.a`**：
 # `Products/<cfg>-<sdk>/` 里只有 `.o` 与 `.swiftmodule`。
 # → 「xcodebuild 会替我把 product 打成库」**不是可以假设的事**；
@@ -25,7 +30,7 @@
 #      **未经合并的原始目标文件**（`ld -r` 的输入），混进来就是**重复符号**
 #      → 客户那边链接期报「duplicate symbol」。
 #   ③ **胖对象拆架构后，成员名必须保持原样**：归档成员名 = 目标文件 basename。
-#      若把架构写进文件名（arm64-RoCore.o / x86_64-RoCore.o），两个架构的
+#      若把架构写进文件名（arm64-RoCoreKit.o / x86_64-RoCoreKit.o），两个架构的
 #      归档成员名就不一样 → `lipo -create` 合出来的胖归档里躺着**两份同名符号**
 #      → 客户那边链接期照样报「duplicate symbol」。
 #      → 瘦对象放进按架构分的**子目录**，文件名不动。
@@ -134,7 +139,7 @@ for m in $MODULES; do
       else
         # ⚠️ **瘦对象必须沿用原来的文件名**（只是放进按架构分的子目录）——
         #    归档里的**成员名**就是目标文件的 basename。
-        #    若把架构写进文件名（arm64-RoCore.o / x86_64-RoCore.o），
+        #    若把架构写进文件名（arm64-RoCoreKit.o / x86_64-RoCoreKit.o），
         #    两个架构的归档**成员名就不一样** → `lipo -create` 合并出来的
         #    胖归档里会同时躺着两份同名不同架构的符号 →
         #    客户端链接期报 **duplicate symbol**。

@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// **登录态来源**（主计划 T3.9）—— push 型契约。
 ///

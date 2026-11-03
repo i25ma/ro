@@ -1,5 +1,5 @@
 import Foundation
-import RoCore
+import RoCoreKit
 
 /// Core 的数值枚举 → 遥测的 **小写字符串枚举** 的映射（telemetry-spec.md §2.2 / §3）。
 ///

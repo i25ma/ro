@@ -2,7 +2,7 @@
 // RO Unity 绑定 —— Core ABI 冻结常量
 //
 // 这是 `ro/spec/core-abi.md` §2 / §4 的 **C# 镜像**。
-// 数值即 ABI：与 Kotlin（`com.ro.core.RoEnums`）、Swift（`RoCore.RoEnums`）
+// 数值即 ABI：与 Kotlin（`com.ro.core.RoEnums`）、Swift（`RoCoreKit.RoEnums`）
 // **逐值一致**，改任何一个数值都必须同时升 `core_abi_version` 并更新 golden vectors。
 //
 // ⚠️ **这里只放常量，不放判断。**

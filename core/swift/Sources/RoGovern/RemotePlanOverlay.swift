@@ -1,4 +1,4 @@
-import RoCore
+import RoCoreKit
 
 /// **动态覆盖 → 计划** 的应用器（与 `plan.bin` 动态段语义一致）。
 ///

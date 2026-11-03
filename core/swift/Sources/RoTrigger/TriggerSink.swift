@@ -1,4 +1,4 @@
-import RoCore
+import RoCoreKit
 import RoCoreHost
 
 /// **触发事件的下游**（由编排器或测试替身实现）。

@@ -64,7 +64,7 @@ SWIFT_ROOT = os.path.join(PACKAGE_ROOT, "Sources")
 KOTLIN_HOOK_PATH = os.path.join(
     REPO_ROOT, "adapters", "adapter-api", "src", "main", "kotlin",
     "com", "ro", "adapter", "RoConsentHook.kt")
-SWIFT_HOOK_PATH = os.path.join(PACKAGE_ROOT, "Sources", "RoAdapter", "RoAdapter.swift")
+SWIFT_HOOK_PATH = os.path.join(PACKAGE_ROOT, "Sources", "RoAdapterKit", "RoAdapter.swift")
 
 # 宿主层「同意等待计时器」两端位置（**逐条对应**的那一个组件）。
 #
