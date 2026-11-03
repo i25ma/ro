@@ -1,5 +1,5 @@
 import Foundation
-import RoTelemetry
+import RoTelemetryKit
 
 /// **Unity 宿主侧的遥测门面**（主计划 T1.5 · 欠账②）—— **Swift 侧**。
 ///

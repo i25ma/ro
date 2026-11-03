@@ -1,5 +1,5 @@
 import Foundation
-import RoTelemetry
+import RoTelemetryKit
 
 /// **内容请求**。
 public struct RoContentRequest: Sendable, Equatable {

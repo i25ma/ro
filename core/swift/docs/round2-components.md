@@ -23,7 +23,7 @@
 
 **任何「看起来对」的判断都不是编译结果。** 本轮的所有 Swift 代码都应视为 **未经编译器验证** 的代码。
 
-> 顺带修掉的一个 **既有编译错误**：`Sources/RoTelemetry/RoTelemetry.swift` 里
+> 顺带修掉的一个 **既有编译错误**：`Sources/RoTelemetryKit/RoTelemetry.swift` 里
 > `payload.set(.sdkId, sdkId)` 之类把 `UInt32` 直接传给只接受 `UInt64` 的重载
 > （Swift **不做** 整数类型的隐式转换）。同一文件里 `durationMs` / `actual` 等位置
 > 本来就写了 `UInt64(...)`，只有这几处漏了。已按同样口径补齐显式转换（**值不变**），

@@ -3,7 +3,7 @@ import RoAdapterKit
 import RoCoreKit
 import RoCoreHost
 import RoLogin
-import RoTelemetry
+import RoTelemetryKit
 
 /// 一个可控的假适配器。
 final class LoginFakeAdapter: RoAdapter {

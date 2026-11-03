@@ -1,6 +1,6 @@
 import XCTest
 import RoContent
-import RoTelemetry
+import RoTelemetryKit
 
 /// 记录拉取次数的假来源。
 final class CountingContentSource {

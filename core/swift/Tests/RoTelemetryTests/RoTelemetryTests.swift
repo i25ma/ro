@@ -1,5 +1,5 @@
 import XCTest
-import RoTelemetry
+import RoTelemetryKit
 
 /// RO 遥测子系统的行为测试（`spec/telemetry-spec.md`）。
 final class RoTelemetryTests: XCTestCase {

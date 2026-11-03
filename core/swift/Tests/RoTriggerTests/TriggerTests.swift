@@ -2,7 +2,7 @@ import XCTest
 import RoAdapterKit
 import RoCoreKit
 import RoCoreHost
-import RoTelemetry
+import RoTelemetryKit
 import RoTrigger
 
 /// 一个可控的假适配器。

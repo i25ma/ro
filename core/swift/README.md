@@ -28,7 +28,7 @@ core/swift/
 │   │   └── RoCore.swift       #   ★ 唯一入口 onEvent + §5.1 算法本体
 │   ├── RoAdapterKit/          # 适配器协议（adapter-interface.md §3.2）+ 零反射注册表
 │   ├── RoDigest/              # ★ 纯 Swift SHA-256（唯一实现；plan.bin 校验 / 崩溃摘要 / event_id）
-│   ├── RoTelemetry/           # 遥测子系统：事件 / 会话 / 双时钟 / 幂等键 / outbox / 传输
+│   ├── RoTelemetryKit/        # 遥测子系统：事件 / 会话 / 双时钟 / 幂等键 / outbox / 传输
 │   ├── RoCoreHost/            # 宿主执行层：plan.bin 解码 / 调度 / 线程 / 超时 / 熔断 / 预算
 │   ├── RoCoreC/               # ★ C ABI 壳（c-abi.md）：`@_cdecl` 导出 `ro_core_*`
 │   ├── RoGoldenSupport/       # golden runner 的可复用部分（JSON 解析 + 向量模型 + 输出格式）
@@ -46,10 +46,10 @@ core/swift/
 ```
 
 > ⚠️ **SHA-256 为什么单独成一个 target**：它有三个使用方（`RoCoreHost` 校验 `plan.bin` 静态段、
-> `RoGovern` 算崩溃堆栈摘要、`RoTelemetry` 算 `event_id`）。
+> `RoGovern` 算崩溃堆栈摘要、`RoTelemetryKit` 算 `event_id`）。
 > 它**不能**进 `RoCoreKit` —— `RoCoreKit` 的机械约束是**零 I/O / 零线程 / 零时钟 / 零分配**
 > （`CorePurityScanTests` 逐符号扫描），而 SHA-256 必然要分配数组；
-> 它也**不能**进 `RoCoreHost` —— `RoCoreHost` 依赖 `RoTelemetry`，而 `RoTelemetry` 需要 SHA-256，
+> 它也**不能**进 `RoCoreHost` —— `RoCoreHost` 依赖 `RoTelemetryKit`，而 `RoTelemetryKit` 需要 SHA-256，
 > 那样会**成环**。所以它住在自己的 `RoDigest` target 里，三方都依赖它，
 > **全仓仍然只有这一份 SHA-256 实现**。
 
@@ -59,7 +59,7 @@ core/swift/
 |---|---|---|
 | `RoCoreKit` | 「这个 SDK 现在该不该初始化」——门闩、依赖、trigger | 不读文件、不发网络、不起线程、不读时钟、不打日志、不分配中间对象 |
 | `RoCoreHost` | 「怎么执行」——切线程、超时、异常隔离、熔断、预算、遥测转发 | **不**判断业务门闩（那是 Core 的事） |
-| `RoTelemetry` | 「报什么」——事件目录、会话、双时钟、幂等键、outbox、传输 | **不**上报任何业务语义事件；不做分桶 |
+| `RoTelemetryKit` | 「报什么」——事件目录、会话、双时钟、幂等键、outbox、传输 | **不**上报任何业务语义事件；不做分桶 |
 | `RoAdapterKit` | 「怎么初始化某个 SDK」 | **不**自行判断同意状态；不持有跨会话状态 |
 | `RoCoreC` | 「怎么被 C / ObjC 调用」——`@_cdecl` 导出 `ro_core_*` | **不**新增任何行为；**不**判定业务门闩 |
 
@@ -67,24 +67,25 @@ core/swift/
 
 | | 是什么 | 2026-11-05 之后 |
 |---|---|---|
-| **模块名** | SwiftPM 的 target / product / `import` 的名字 | `RoCoreKit` / `RoAdapterKit` |
-| **类型名** | 三端**同名**的公开类型 | `RoCore` / `RoAdapter`（**一个都没动**） |
+| **模块名** | SwiftPM 的 target / product / `import` 的名字 | `RoCoreKit` / `RoAdapterKit` / `RoTelemetryKit` |
+| **类型名** | 模块里的顶层类型 | `RoCore` / `RoAdapter` / `RoTelemetry`（**一个都没动**） |
 
 - Swift 的**类型名**仍然是 `RoCore`（`public enum RoCore`）与 `RoAdapter`
   （`public protocol RoAdapter`）—— 与 Kotlin 的 `object RoCore` /
   `interface RoAdapter`、TypeScript 的 `export const RoCore` **逐端同名**。
   Kotlin 客户 SPI `com.ro.adapter.RoAdapter` 与 Swift 协议 `RoAdapter` **零改动**。
+  （`RoTelemetry` 是 **Swift 独有**的类型 —— Kotlin / TypeScript 端根本没有它。）
 - **为什么改模块名**：**模块名 == 顶层类型名** → `.swiftinterface`（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES`
   的产物）**过不了往返**（`'RoTrigger' is not a member type of enum 'RoCore.RoCore'`）。
   详见 `Package.swift` 顶部那段说明与 `scripts/check-xcframework.sh` 的 5d 段。
-- ⚠️ **这个形态有 _三处_，第三处当年数漏了**：模块 `RoTelemetry` 里还有
-  `public final class RoTelemetry`。它被本轮新建的命名守卫
-  `tools/check_naming.py`（门禁 `scripts/check-naming.sh`）**当场抓出来**，
-  并**登记在案**（`KNOWN_CONFLICTS`）而不是被忽略 ——
-  「静态库不开 library evolution」那条禁令覆盖着它 → **当前不产生任何失败**；
-  将来开 library evolution 时它会**当场**报出来。
+- ✅ **这个形态原有 _三处_，现在一处都不剩**：`RoCore` / `RoAdapter` / `RoTelemetry`。
+  第三处（模块 `RoTelemetry` 里的 `public final class RoTelemetry`）**当年数漏了** ——
+  是本轮新建的命名守卫 `tools/check_naming.py`（门禁 `scripts/check-naming.sh`）
+  **当场抓出来的**，随后一并改名（`RoTelemetry` → `RoTelemetryKit`）。
+  → 守卫的「已知冲突」表现在是**空的**：将来若再出现同形的冲突，
+    **未登记**的一律**判红**，登记的必须写明「为什么不判红」。
 - 守卫还守着另外三件事：**旧模块名零残留**（`Package.swift` / 目录 / `import`）、
-  **改名台账 ↔ `Package.swift` 对账**、**三端类型名未变**。
+  **改名台账 ↔ `Package.swift` 对账**、**类型名未变**（逐端点名，恰好一处声明）。
   每条断言都有**变异自检**（`tools/selftest_naming.py`）证明它**真的会红**。
 
 ---
@@ -184,7 +185,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 
 ### 4.5 遥测的 **双时钟与 seq 只有一个归属**
 
-时钟与会话上下文属于 `RoTelemetry`，宿主执行层 **不得** 再实现一套（spec §4.1 / §4.4）。
+时钟与会话上下文属于 `RoTelemetryKit`，宿主执行层 **不得** 再实现一套（spec §4.1 / §4.4）。
 幂等键是 **确定性** 的 `hash(session_id ∥ sdk_id ∥ event_type ∥ seq)`，
 **绝不** 用随机 UUID（随机 id 会让重试去重失效）。
 

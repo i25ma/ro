@@ -327,6 +327,9 @@ for m in $MODULE_NAMES; do
   #    诊断输出「未检测到冲突」，而实际上**有**一处（第三处，早于改名）。
   #    → 判定口径必须与 `tools/check_naming.py`（新命名守卫）**一致**（那边认 `final `）。
   #      两份口径漂了，就会出现「守卫报冲突、诊断说没冲突」这种自相矛盾。
+  #    ⚠️ 第三处随后**一并改名**（`RoTelemetry` → `RoTelemetryKit`）→ 现在一处都不剩，
+  #       所以本诊断现在的输出是「未检测到冲突」—— 那是**真的**没有，
+  #       不是当年那种「漏判 `final class` 造成的假阴性」。
   hits="$(grep -hoE "^public (final )?(enum|struct|class|actor|protocol) ${m}\b" "$src_dir"/*.swift 2>/dev/null \
     | wc -l | tr -d ' ' || true)"
   if [ "${hits:-0}" -gt 0 ]; then

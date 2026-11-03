@@ -21,13 +21,13 @@
 # 2026-11-05 已处置：Swift 的**模块名**改成 `RoCoreKit` / `RoAdapterKit`，
 # **三端的类型名一个都没动**。这道守卫守的就是这次处置的**边界**。
 #
-# ⚠️ **已登记的冲突 ≠ 豁免**
-#   守卫发现模块 `RoTelemetry` 里还有一个 `public final class RoTelemetry`
-#   （第三处同形冲突，2026-11-05 扫描时漏掉的，**早于**这次改名）。
-#   它被**登记在案**（`tools/check_naming.py` 的 `KNOWN_CONFLICTS`），
-#   当前**不判红** —— 因为「静态库不开 library evolution」那条禁令覆盖着它，
-#   interface 根本不会被生成。
-#   → 但**未登记**的新冲突一律**判红**；登记项的位置对不上**也判红**。
+# ⚠️ **「已登记的冲突」≠ 豁免**
+#   守卫当年抓出模块 `RoTelemetry` 里还有一个 `public final class RoTelemetry`
+#   （第三处同形冲突，2026-11-05 改名扫描时漏掉的，**早于**那次改名）。
+#   它随后**一并改名**（`RoTelemetry` → `RoTelemetryKit`）→ 现在一处都不剩。
+#   → 守卫的「已知冲突」表（`tools/check_naming.py` 的 `KNOWN_CONFLICTS`）是**空的**。
+#   → 将来若再出现同形的冲突：**未登记**的一律**判红**；
+#     登记的必须写明「为什么不判红」，且**位置对不上也判红**。
 #
 # 用法
 # ----

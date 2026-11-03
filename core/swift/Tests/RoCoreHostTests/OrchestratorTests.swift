@@ -2,7 +2,7 @@ import XCTest
 import RoAdapterKit
 import RoCoreKit
 import RoCoreHost
-import RoTelemetry
+import RoTelemetryKit
 
 /// 一个可控的假适配器（conformance 的 C3/C7 也用类似手法）。
 final class FakeAdapter: RoAdapter {

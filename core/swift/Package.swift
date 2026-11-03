@@ -12,7 +12,7 @@
 // | `RoCoreKit`     | **纯函数调度器**（core-abi.md §3 / §5.1）                     | ❌ 全部禁止             |
 // | `RoAdapterKit`  | 适配器协议（adapter-interface.md §3.2）+ 零反射注册表          | ❌ 协议本身是纯声明     |
 // | `RoDigest`      | **纯 Swift SHA-256**（零第三方依赖；plan.bin 校验 / event_id） | ❌ 纯计算，无副作用     |
-// | `RoTelemetry`   | 遥测子系统（telemetry-spec.md）：事件 / 会话 / 双时钟 / outbox | ✅ 允许                 |
+// | `RoTelemetryKit`| 遥测子系统（telemetry-spec.md）：事件 / 会话 / 双时钟 / outbox | ✅ 允许                 |
 // | `RoCoreHost`    | 宿主执行层：plan.bin 解码、调度、线程、超时、熔断、预算        | ✅ 允许                 |
 // | `RoCoreC`       | **C ABI 壳**（c-abi.md）：`@_cdecl` 导出 `ro_core_*` 符号     | ✅ 允许（会话表要加锁） |
 // | `RoTrigger`     | 触发源：把平台的「时机信号」翻译成 Core 事件（T1.7）           | ✅ 允许                 |
@@ -61,15 +61,16 @@
 //    ⚠️ **2026-11-05 更正**：当年只数到**两处** —— 第三处（`RoTelemetry`）**当时漏掉了**，
 //    是本轮新建的命名守卫 `tools/check_naming.py` **当场抓出来的**
 //    （它按 `Package.swift` 推导出的每一个 target 扫「模块名 == 顶层类型名」）。
-//    → 第三处**登记在案**（`tools/check_naming.py` 的 `KNOWN_CONFLICTS`），
-//      而不是被忽略：「静态库不开 library evolution」那条禁令覆盖着它
-//      → interface 根本不会被生成 → **当前不产生任何失败**；
-//      但将来谁要开 library evolution，它会**当场**报出来。
-//    → 将来处理它要**改模块名**（`RoTelemetry` → `RoTelemetryKit`），
-//      **不是**改类型名 —— 类型名是三端契约的一部分，改它要牵动冻结向量与三方对账。
+//    → 第三处随后**一并改名**（`RoTelemetry` → **`RoTelemetryKit`**），
+//      所以这个形态现在**一处都不剩**。
+//    → 守卫的「已知冲突」表现在是**空的**；将来若再出现同形的冲突，
+//      **未登记**的一律**判红**，登记的必须写明「为什么不判红」。
+//    → 处理这类冲突要**改模块名**，**不是**改类型名 ——
+//      类型名是三端契约的一部分，改它要牵动冻结向量与三方对账。
 //
-// → **2026-11-05 处置：把两处模块名都改掉** ——
-//    `RoCore` → **`RoCoreKit`**、`RoAdapter` → **`RoAdapterKit`**。
+// → **2026-11-05 处置：把三处模块名都改掉** ——
+//    `RoCore` → **`RoCoreKit`**、`RoAdapter` → **`RoAdapterKit`**、
+//    `RoTelemetry` → **`RoTelemetryKit`**。
 //
 //    ⚠️ **改的只是 Swift 的模块名（target / product / import），
 //       三端的「类型名」一个都没动**：
@@ -77,6 +78,8 @@
 //       **仍然同名**（`tools/check_typescript.py` 的 `constants` / `surface`
 //       子命令逐值对账，守的就是这个）；Kotlin 客户 SPI `com.ro.adapter.RoAdapter`
 //       与 Swift 协议 `RoAdapter` 也**一律不动**。
+//       （`RoTelemetry` 是 **Swift 独有**的类型 —— Kotlin / TypeScript 端
+//         根本没有它，所以它改名**不涉及**任何端间契约。）
 //       → 改名的**收益**只落在 Swift 的 import 路径上，
 //         Kotlin / TypeScript 客户**零感知**，冻结向量**一个字都不动**。
 //
@@ -98,7 +101,7 @@ let package = Package(
         // 适配器协议：SDK 适配器 artifact 依赖它。
         .library(name: "RoAdapterKit", targets: ["RoAdapterKit"]),
         // 遥测子系统。
-        .library(name: "RoTelemetry", targets: ["RoTelemetry"]),
+        .library(name: "RoTelemetryKit", targets: ["RoTelemetryKit"]),
         // 宿主执行层：Unity / Cocos 的 iOS 壳层依赖它。
         .library(name: "RoCoreHost", targets: ["RoCoreHost"]),
         // C ABI 壳（c-abi.md）：导出 `ro_core_*` C 符号。
@@ -137,14 +140,14 @@ let package = Package(
     targets: [
         .target(name: "RoCoreKit"),
         .target(name: "RoAdapterKit"),
-        // SHA-256 的**唯一**实现。三个使用方（RoCoreHost / RoGovern / RoTelemetry）
+        // SHA-256 的**唯一**实现。三个使用方（RoCoreHost / RoGovern / RoTelemetryKit）
         // 都依赖它 —— 口径不一致比重复代码更危险，同一件事只写一次。
         //
         // ⚠️ 它**不能**进 `RoCoreKit`：RoCoreKit 的机械约束是零 I/O / 零线程 / 零时钟 /
         // 零分配（CorePurityScanTests 逐符号扫描），而 SHA-256 必然要分配数组。
         .target(name: "RoDigest"),
-        .target(name: "RoTelemetry", dependencies: ["RoCoreKit", "RoDigest"]),
-        .target(name: "RoCoreHost", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetry", "RoDigest"]),
+        .target(name: "RoTelemetryKit", dependencies: ["RoCoreKit", "RoDigest"]),
+        .target(name: "RoCoreHost", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetryKit", "RoDigest"]),
         // C ABI 壳（c-abi.md）：`@_cdecl` 导出 `ro_core_*` 符号。
         //
         // ⚠️ 它 **不能** 进 `RoCoreKit`：RoCoreKit 的机械约束是零 I/O / 零线程 / 零时钟 /
@@ -154,30 +157,30 @@ let package = Package(
         // 触发源：需要 `RoOrchestrator`（编排器适配器），与 Kotlin 端同样依赖宿主层。
         .target(name: "RoTrigger", dependencies: ["RoCoreKit", "RoCoreHost"]),
         // 登录态：条件超时计时用遥测子系统的双时钟。
-        .target(name: "RoLogin", dependencies: ["RoCoreKit", "RoTelemetry"]),
+        .target(name: "RoLogin", dependencies: ["RoCoreKit", "RoTelemetryKit"]),
         // 熔断 / 远程策略：SHA-256 复用 `RoDigest` 的纯 Swift 实现，
         // JSON 解析复用包内的最小解析器（`RoGoldenSupport`）。
-        .target(name: "RoGovern", dependencies: ["RoCoreKit", "RoTelemetry", "RoCoreHost", "RoGoldenSupport", "RoDigest"]),
+        .target(name: "RoGovern", dependencies: ["RoCoreKit", "RoTelemetryKit", "RoCoreHost", "RoGoldenSupport", "RoDigest"]),
         // 内容通道：过期判断用遥测子系统的双时钟。
-        .target(name: "RoContent", dependencies: ["RoTelemetry"]),
+        .target(name: "RoContent", dependencies: ["RoTelemetryKit"]),
         .target(name: "RoGoldenSupport", dependencies: ["RoCoreKit"]),
         .executableTarget(name: "RoGoldenRunner", dependencies: ["RoCoreKit", "RoGoldenSupport"]),
         .testTarget(name: "RoCoreTests", dependencies: ["RoCoreKit", "RoGoldenSupport"]),
         .testTarget(name: "RoDigestTests", dependencies: ["RoDigest"]),
         // 会话生命周期（规范 §3.2）的对等测试要跑 **宿主门面**（编排器 + 执行器），
         // 所以这个 target 也依赖 `RoCoreHost` / `RoCoreKit` / `RoAdapterKit`。
-        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetry", "RoDigest", "RoCoreKit", "RoAdapterKit", "RoCoreHost"]),
-        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetry", "RoCoreHost", "RoDigest"]),
+        .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetryKit", "RoDigest", "RoCoreKit", "RoAdapterKit", "RoCoreHost"]),
+        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetryKit", "RoCoreHost", "RoDigest"]),
         // `RoDigest` 是 plan.bin 的 `static_hash` 校验所需（SHA-256）——
         // 没有它就没法在测试里造出一份 **合法** 的 plan.bin，
         // 于是 C ABI 的 **成功路径**（建会话 → 读字段）就永远测不到。
         .testTarget(name: "RoCoreCTests", dependencies: ["RoCoreC", "RoCoreHost", "RoCoreKit", "RoDigest"]),
         // 触发源测试要构造编排器，而编排器的执行器需要 **遥测子系统的双时钟**
-        // （`RoClock` 属于 `RoTelemetry`，spec §4.1 规定时钟基准唯一归属遥测子系统）
-        // → 这个 target 也必须显式依赖 `RoTelemetry`，否则 `RoClock` 不在作用域里。
-        .testTarget(name: "RoTriggerTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoCoreHost", "RoTrigger", "RoTelemetry"]),
-        .testTarget(name: "RoLoginTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetry", "RoCoreHost", "RoLogin"]),
-        .testTarget(name: "RoGovernTests", dependencies: ["RoCoreKit", "RoTelemetry", "RoGovern"]),
-        .testTarget(name: "RoContentTests", dependencies: ["RoTelemetry", "RoContent"]),
+        // （`RoClock` 属于 `RoTelemetryKit`，spec §4.1 规定时钟基准唯一归属遥测子系统）
+        // → 这个 target 也必须显式依赖 `RoTelemetryKit`，否则 `RoClock` 不在作用域里。
+        .testTarget(name: "RoTriggerTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoCoreHost", "RoTrigger", "RoTelemetryKit"]),
+        .testTarget(name: "RoLoginTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetryKit", "RoCoreHost", "RoLogin"]),
+        .testTarget(name: "RoGovernTests", dependencies: ["RoCoreKit", "RoTelemetryKit", "RoGovern"]),
+        .testTarget(name: "RoContentTests", dependencies: ["RoTelemetryKit", "RoContent"]),
     ]
 )

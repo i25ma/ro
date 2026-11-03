@@ -1,6 +1,6 @@
 import Dispatch
 import Foundation
-import RoTelemetry
+import RoTelemetryKit
 
 /// **策略来源**（宿主实现 HTTP / 长连接）。
 ///

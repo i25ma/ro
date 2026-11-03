@@ -1,7 +1,7 @@
 import Foundation
 import RoAdapterKit
 import RoCoreKit
-import RoTelemetry
+import RoTelemetryKit
 
 /// RO 宿主执行层的 **公开 API** —— 游戏（Unity / Cocos 的 iOS 壳层）调用的就是它。
 ///

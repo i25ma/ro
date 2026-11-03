@@ -347,9 +347,9 @@ def cmd_wire(args) -> int:
         root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core",
         "telemetry", "TelemetryEvent.kt",
     )
-    swift_path = os.path.join(root, "core", "swift", "Sources", "RoTelemetry", "RoTelemetry.swift")
+    swift_path = os.path.join(root, "core", "swift", "Sources", "RoTelemetryKit", "RoTelemetry.swift")
     swift_types_path = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTypes.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "TelemetryTypes.swift"
     )
 
     spec = parse_spec(spec_path)
@@ -743,10 +743,10 @@ def cmd_catalog(args) -> int:
         "telemetry", "TelemetryEvent.kt",
     )
     swift_types = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTypes.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "TelemetryTypes.swift"
     )
     swift_names = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryNames.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "TelemetryNames.swift"
     )
     kotlin_enums = os.path.join(
         root, "core", "kotlin", "src", "main", "kotlin", "com", "ro", "core", "RoEnums.kt"
@@ -1366,10 +1366,10 @@ def cmd_carriers(args) -> int:
         "telemetry", "TelemetryClient.kt",
     )
     swift_types = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTypes.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "TelemetryTypes.swift"
     )
     swift_client = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "RoTelemetry.swift",
+        root, "core", "swift", "Sources", "RoTelemetryKit", "RoTelemetry.swift",
     )
 
     spec = parse_spec_event_fields(spec_path)
@@ -1715,16 +1715,16 @@ def cmd_wireformat(args) -> int:
         "TelemetrySpec.kt",
     )
     swift_path = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTransport.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "TelemetryTransport.swift"
     )
     swift_wire_path = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "RoWireFormat.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "RoWireFormat.swift"
     )
     swift_types_path = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "TelemetryTypes.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "TelemetryTypes.swift"
     )
     swift_spec_path = os.path.join(
-        root, "core", "swift", "Sources", "RoTelemetry", "RoTelemetrySpec.swift"
+        root, "core", "swift", "Sources", "RoTelemetryKit", "RoTelemetrySpec.swift"
     )
 
     for path in (

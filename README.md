@@ -347,15 +347,14 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 > 冻结向量与三方对账 —— 那是一次**合同变更**，按「改合同 = 改三端 + 冻结向量 + 三方对账」
 > 走，**不在打包脚本里偷偷做**。本轮以「禁用 library evolution」规避。
 >
-> ⚠️ **2026-11-05 更正：其实有 _三处_，不是两处** —— 第三处是模块 `RoTelemetry` 里的
+> ✅ **2026-11-05：其实是 _三处_，而且现在 _一处都不剩_** —— 第三处是模块 `RoTelemetry` 里的
 > `public final class RoTelemetry`，当年**数漏了**。它是本轮新建的命名守卫
 > `tools/check_naming.py`（门禁 `scripts/check-naming.sh`）**当场抓出来的**
 > —— 那个守卫按 `Package.swift` 推导出的**每一个** target 扫「模块名 == 顶层类型名」。
-> → 第三处**登记在案**（守卫的 `KNOWN_CONFLICTS`）而不是被忽略：
-> 「静态库不开 library evolution」那条禁令**覆盖**着它 → interface 根本不会被生成
-> → **当前不产生任何失败**；但将来谁要开 library evolution，它会**当场**报出来。
-> → 将来处理它要**改模块名**（`RoTelemetry` → `RoTelemetryKit`），
-> **不是**改类型名 —— 类型名是三端契约的一部分。
+> → 第三处随后**一并改名**（`RoTelemetry` → **`RoTelemetryKit`**）→ 这个形态一处都不剩。
+> → 守卫的「已知冲突」表现在是**空的**；将来若再出现同形的冲突，
+> **未登记**的一律**判红**，登记的必须写明「为什么不判红」。
+> → 处理这类冲突要**改模块名**，**不是**改类型名 —— 类型名是三端契约的一部分。
 >
 > ✅ **2026-11-05：这两处都已经改掉了** —— Swift 的模块名
 > `RoCore` → **`RoCoreKit`**、`RoAdapter` → **`RoAdapterKit`**。
@@ -432,7 +431,7 @@ Ld …/Build/Products/Release-iphoneos/RoAdapter.o normal
 |---|---|
 | 自己组装 | 新脚本 `scripts/assemble-static-lib.sh`：`libtool -static` 打每个架构，多架构再 `lipo -create` 合并 |
 | 必须**自包含** | C ABI 的函数定义在 `RoCoreC` 里，但它调用 `RoCoreKit` / `RoCoreHost` 的实现；只装 product 自己的对象 → 客户端**链接期缺符号**（本地怎么编都过，进了客户工程才炸）→ 静态库要装哪些模块 = product 的**依赖闭包** |
-| 闭包**推导**不写死 | `tools/swift_module_closure.py` 从 `Package.swift` 解析依赖图（真值：`RoAdapterKit RoCoreC RoCoreHost RoCoreKit RoDigest RoTelemetry`）；写死的清单必然漂移，而漂移的现场在**客户端的链接器**里 |
+| 闭包**推导**不写死 | `tools/swift_module_closure.py` 从 `Package.swift` 解析依赖图（真值：`RoAdapterKit RoCoreC RoCoreHost RoCoreKit RoDigest RoTelemetryKit`）；写死的清单必然漂移，而漂移的现场在**客户端的链接器**里 |
 | 对象**只从 `Products/` 取** | `Intermediates.noindex` 里躺着的是 `ld -r` 的**输入**（未经合并的原始对象），混进来就是**重复符号** |
 | 每个 slice **写自己的目录** | 两个 slice 写同一个 `lib*.a` 时，后一个的「先删旧产物」会把前一个的库删掉 → `-create-xcframework` 拿到同一个路径两次 |
 | 胖对象拆架构后**成员名保持原样** | 归档成员名 = 目标文件 basename；若写成 `arm64-RoCoreKit.o` / `x86_64-RoCoreKit.o`，`lipo -create` 合出来的胖库里躺着**两份同名符号** → 客户端链接期 `duplicate symbol` |

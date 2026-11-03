@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import RoTelemetry
+import RoTelemetryKit
 
 /// **`event_id` 冻结向量的断言**（`spec/telemetry-spec.md` §5.1）。
 ///

@@ -1,7 +1,7 @@
 import XCTest
 import RoCoreKit
 import RoGovern
-import RoTelemetry
+import RoTelemetryKit
 
 /// **崩溃熔断**（主计划 T4.4）与 **远程降级 / 开关**（主计划 T4.5）的测试。
 final class GovernTests: XCTestCase {

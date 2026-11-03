@@ -20,8 +20,8 @@ SwiftPM 的 `.swiftinterface`（`BUILD_LIBRARY_FOR_DISTRIBUTION=YES` 的产物�
 且「模块名 == 顶层类型名」是本仓的一种**写法习惯**，不是一处手滑
 → 所以它需要一道**机械守卫**，而不是靠人的记性。
 
-⚠️ **当年只数到两处** —— 第三处（`RoTelemetry`）是**本守卫抓出来的**
-（见下面的 `KNOWN_CONFLICTS`）。
+⚠️ **当年只数到两处** —— 第三处（`RoTelemetry`）是**本守卫抓出来的**，
+抓到之后**一并改名**了 → 这个形态现在**一处都不剩**。
 
 2026-11-05 已处置：Swift 的**模块名**改成 `RoCoreKit` / `RoAdapterKit`，
 **三端的类型名一个都没动**。这道守卫守的就是这次处置的**边界**：
@@ -80,87 +80,83 @@ except AttributeError:  # pragma: no cover - Python < 3.7
 # ⚠️ **它不会悄悄漂**：断言 C 会拿台账里的新名去 `Package.swift` 里核对 ——
 #   改了包里的名却没更新台账 → **当场报红**，而不是让台账变成一句谎话。
 #
-# `type_name` = 三端**共同**的类型名（**改名不许碰它**）：
-#   · Core：Kotlin `object RoCore` / Swift `enum RoCore` / TS `const RoCore`
-#   · SPI ：Kotlin `interface RoAdapter` / Swift `protocol RoAdapter`
+# `type_name` = 该模块里的**顶层类型名**（**改名不许碰它**）。
+#
+# ⚠️ **两类形态，声明位置不一样** —— 所以「各端在哪个目录、长什么样」直接
+#   写在台账条目里（`decls`），**不另立一份抽取规则**：
+#   两份真源迟早漂，而漂的那份没人读。
+#
+#   · **三端同名**（客户看得见 → 改名是**合同变更**）：
+#       Core：Kotlin `object RoCore` / Swift `enum RoCore` / TS `const RoCore`
+#       SPI ：Kotlin `interface RoAdapter` / Swift `protocol RoAdapter`
+#   · **Swift 独有**（只在 Swift 端存在 → 改名**不影响**任何客户）：
+#       `RoTelemetry`（`public final class RoTelemetry`）——
+#       Kotlin / TypeScript 端**根本没有**这个类型。
 RENAMES = [
     {
         "old_module": "RoCore",
         "new_module": "RoCoreKit",
         "type_name": "RoCore",
-        "kind": "core",
+        "note": "三端同名（Core）",
+        "decls": [
+            ("swift", r"^public\s+enum\s+{n}\b",
+             os.path.join("core", "swift", "Sources")),
+            ("kotlin", r"^object\s+{n}\b",
+             os.path.join("core", "kotlin", "src", "main", "kotlin", "com", "ro", "core")),
+            ("typescript", r"^export\s+const\s+{n}\s*=",
+             os.path.join("core", "typescript", "src")),
+        ],
     },
     {
         "old_module": "RoAdapter",
         "new_module": "RoAdapterKit",
         "type_name": "RoAdapter",
-        "kind": "spi",
+        "note": "三端同名（客户 SPI；TS 端没有 SPI）",
+        "decls": [
+            ("swift", r"^public\s+protocol\s+{n}\b",
+             os.path.join("core", "swift", "Sources")),
+            ("kotlin", r"^interface\s+{n}\b",
+             os.path.join("adapters", "adapter-api", "src", "main", "kotlin",
+                          "com", "ro", "adapter")),
+        ],
+    },
+    {
+        "old_module": "RoTelemetry",
+        "new_module": "RoTelemetryKit",
+        "type_name": "RoTelemetry",
+        "note": "Swift 独有（Kotlin / TS 端没有这个类型）",
+        "decls": [
+            ("swift", r"^public\s+(?:final\s+)?class\s+{n}\b",
+             os.path.join("core", "swift", "Sources")),
+        ],
     },
 ]
-
-# 台账里允许存在的「非 Swift 端」——TS 端**没有**客户 SPI（SPI 只在 Kotlin / Swift 两侧）。
-# TypeScript 只实现了 Core。
-TS_KINDS = {"core"}
 
 # ---------------------------------------------------------------------------
 # **已知的「模块名 == 顶层类型名」冲突**（登记在案，**不是被忽略**）
 # ---------------------------------------------------------------------------
 #
-# 2026-11-05 改名扫描时**漏掉**的第三处：
+# 2026-11-05 改名扫描时**漏掉**的第三处：模块 `RoTelemetry` 里的
+# `public final class RoTelemetry` —— 后果与 `RoCore` / `RoAdapter` 当年那两处
+# **完全同形**（interface 往返失败）。
 #
-#   模块 `RoTelemetry` 里有一个 `public final class RoTelemetry`
-#   （`core/swift/Sources/RoTelemetry/RoTelemetry.swift`）。
+# ✅ **2026-11-05 已处置**：第三处也改了名（`RoTelemetry` → `RoTelemetryKit`），
+#    所以本表现在是**空的** —— 「三处冲突全部消除」。
 #
-#   → 它的后果与 `RoCore` / `RoAdapter` 当年那两处**完全同形**：
-#     若将来开 library evolution，interface 会把同模块的引用写成
-#     `RoTelemetry.RoTelemetryStore` → 重新解析时 `RoTelemetry`
-#     **被同名的类遮蔽** → 「类 `RoTelemetry` 的成员 `RoTelemetryStore`」不存在
-#     → 编译失败。
+# ⚠️ **本表不是豁免清单，是欠账清单**：将来若再出现同形的冲突，
+#    正确做法是**登记**进来并写明「为什么不判红」；
+#    **未登记**的新冲突一律**判红**（见 `assert_module_vs_type`）。
+#    → 空表 = 当前**一处都不欠**，且守卫会保证它一直为空。
 #
-#   → **为什么现在不判红**：
-#     「静态库不许开 library evolution」这条禁令（`scripts/check-xcframework.sh`
-#     的 5d 段）**覆盖**着它 —— interface 根本不会被生成，
-#     所以这个冲突**当前不会产生任何失败**。
-#
-#   → **为什么必须登记在案而不是默默放过**：
-#     登记 = 「将来有人要开 library evolution 时，这条会**当场**报出来」；
-#     而**未登记**的新冲突一律**判红**（见 `assert_module_vs_type`）。
-#     → 本表**不是**豁免清单，是**欠账清单**。
-#
-# ⚠️ 将来处理它时，正确做法是**改模块名**（`RoTelemetry` → `RoTelemetryKit`），
-#    **不是**改类型名 —— 类型名是三端契约的一部分，改它要牵动冻结向量与三方对账。
-KNOWN_CONFLICTS = [
-    {
-        "module": "RoTelemetry",
-        "type_name": "RoTelemetry",
-        "file": "core/swift/Sources/RoTelemetry/RoTelemetry.swift",
-        "since": "2026-11-05",
-        "reason": "静态库不开 library evolution（check-xcframework.sh 的 5d 段）→ "
-                  "interface 不会被生成 → 当前不产生任何失败",
-    },
-]
+# ⚠️ 登记项的位置若与实际对不上，**照样判红** —— 「登记」不是「豁免」。
+KNOWN_CONFLICTS = []
 
 # Swift 包的根
 SWIFT_PKG_REL = os.path.join("core", "swift")
 
-# 三端类型声明的定位方式：
-#   (端, 相对路径或 None, 声明正则模板)
-#   —— 相对路径为 None 表示「在该端的整个目录里扫」
-DECL_SPECS = {
-    "core": [
-        ("swift", os.path.join(SWIFT_PKG_REL, "Sources"), r"^public\s+enum\s+{n}\b"),
-        ("kotlin", os.path.join("core", "kotlin", "src", "main", "kotlin", "com", "ro", "core"),
-         r"^object\s+{n}\b"),
-        ("typescript", os.path.join("core", "typescript", "src"),
-         r"^export\s+const\s+{n}\s*="),
-    ],
-    "spi": [
-        ("swift", os.path.join(SWIFT_PKG_REL, "Sources"), r"^public\s+protocol\s+{n}\b"),
-        ("kotlin", os.path.join("adapters", "adapter-api", "src", "main", "kotlin",
-                                "com", "ro", "adapter"),
-         r"^\s*interface\s+{n}\b"),
-    ],
-}
+# ⚠️ **这里刻意没有第二份「抽取规则表」** ——
+#   各端的声明形态写在 `RENAMES` 每条的 `decls` 里。
+#   两份真源迟早漂，而漂的那份没人读（改了抽取规则、忘了改台账 → 断言空转）。
 
 # 端名 → 展示用
 END_LABEL = {"swift": "Swift", "kotlin": "Kotlin", "typescript": "TypeScript"}
@@ -434,14 +430,14 @@ def assert_ledger_matches_package(root, problems):
 
 
 def assert_type_names(root, problems):
-    """D —— **三端类型名一致且未变**（逐端点名，**恰好一处**声明）。"""
+    """D —— **类型名未变**（逐端点名，**恰好一处**声明）。
+
+    ⚠️ 「各端在哪个目录、长什么样」写在台账条目的 `decls` 里 ——
+       **不另立一份抽取规则**（两份真源迟早漂，而漂的那份没人读）。
+    """
     for r in RENAMES:
         name = r["type_name"]
-        kind = r["kind"]
-        specs = DECL_SPECS.get(kind, [])
-        for end, rel_dir, tmpl in specs:
-            if kind not in TS_KINDS and end == "typescript":
-                continue
+        for end, tmpl, rel_dir in r["decls"]:
             d = os.path.join(root, rel_dir)
             if not os.path.isdir(d):
                 problems.add(rel_dir, "目录不存在 —— 断言无法执行")
@@ -468,8 +464,9 @@ def assert_type_names(root, problems):
                              % (name, len(hits),
                                 "、".join("%s:%d" % (h[0], h[1]) for h in hits)))
             else:
-                print("[naming] D. %-12s %-6s %-10s %s:%d  %s"
-                      % (kind, END_LABEL[end], name, hits[0][0], hits[0][1], hits[0][2]))
+                print("[naming] D. %-14s %-12s %-10s %s:%d  %s"
+                      % (r["new_module"], END_LABEL[end], name,
+                         hits[0][0], hits[0][1], hits[0][2]))
 
 
 def assert_module_differs_from_type(root, problems):

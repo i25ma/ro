@@ -2,7 +2,7 @@ import XCTest
 import RoAdapterKit
 import RoCoreKit
 import RoCoreHost
-import RoTelemetry
+import RoTelemetryKit
 
 /// **会话生命周期**的测试（遥测规范 §3.2）。
 ///

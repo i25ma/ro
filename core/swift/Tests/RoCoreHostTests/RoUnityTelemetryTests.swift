@@ -1,6 +1,6 @@
 import XCTest
 import RoCoreHost
-import RoTelemetry
+import RoTelemetryKit
 
 /// **Unity 遥测门面**（Swift 侧）的测试 —— 与 Kotlin 侧的同名测试 **对等**。
 ///

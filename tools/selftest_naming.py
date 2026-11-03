@@ -222,21 +222,30 @@ CASES = [
         "negative": True,
     },
     {
-        "name": "M11 已登记冲突的位置漂移 → 必须报红并点名「台账漂了」",
+        "name": "M11 台账里的声明形态写错（抽取规则写错）→ 必须报红并点名「找不到」",
+        # ⚠️ 这一条在第三处冲突被改掉**之后**才有意义 ——
+        #    台账里每个类型的「各端声明形态」写在 `decls` 里，
+        #    写错了会让断言**空转**（找不到就报红，但报红的原因要能被区分）。
         "apply": lambda tree, repo: patch(
             os.path.join(tree, CHECKER_REL),
-            '"file": "core/swift/Sources/RoTelemetry/RoTelemetry.swift"',
-            '"file": "core/swift/Sources/RoTelemetry/NotThere.swift"',
+            r'r"^public\s+enum\s+{n}\b",',
+            r'r"^public\s+class\s+{n}\b",',
         ),
-        "expect": ["台账漂了", "登记的冲突位置与实际不符"],
+        "expect": ["找不到", "RoCore"],
         "negative": True,
     },
     {
-        "name": "M12 登记的冲突被「销账」（实际还在，台账说没了）→ 必须报红并点名「台账漂了」",
+        "name": "M12 台账凭空多出一笔债（登记了不存在的冲突）→ 必须报红并点名「台账漂了」",
+        # ⚠️ 2026-11-05：第三处冲突（RoTelemetry）改掉后 `KNOWN_CONFLICTS` 变空，
+        #    原来的「销账」变异没有锚点了 → 改成「凭空登记」：
+        #    登记了**实际不存在**的冲突 → 同样必须报红（否则台账就成了可以随便写的表）。
         "apply": lambda tree, repo: patch(
             os.path.join(tree, CHECKER_REL),
-            '"module": "RoTelemetry",',
-            '"module": "RoTelemetryGone",',
+            "KNOWN_CONFLICTS = []",
+            'KNOWN_CONFLICTS = [{"module": "RoTelemetryGone", '
+            '"type_name": "RoTelemetryGone", '
+            '"file": "core/swift/Sources/RoTelemetryKit/RoTelemetry.swift", '
+            '"since": "2026-11-05", "reason": "凭空登记"}]',
         ),
         "expect": ["台账漂了"],
         "negative": True,

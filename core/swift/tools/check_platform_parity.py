@@ -160,13 +160,13 @@ def swift_wait_api():
 #
 # 这两个包在 Swift 侧有对应物，但 **切分方式不同**，不属于「组件层」：
 #   - host     → Swift 的 `RoCoreHost`（宿主执行层）；它同时被组件层依赖。
-#   - telemetry→ Swift 的 `RoTelemetry`（遥测子系统）；类型切分与 Kotlin 不同名。
+#   - telemetry→ Swift 的 `RoTelemetryKit`（遥测子系统）；类型切分与 Kotlin 不同名。
 #
 # 根包 `com.ro.core`（RoCore / RoState / RoPlan / …）是 **冻结的 Core ABI**，
 # 由 `golden/core/vectors.json` 保证一致，**不在** 本脚本的对照范围内。
 EXCLUDED_KOTLIN_PACKAGES = {
     "host": "宿主执行层（Swift 侧为 RoCoreHost）",
-    "telemetry": "遥测子系统（Swift 侧为 RoTelemetry）",
+    "telemetry": "遥测子系统（Swift 侧为 RoTelemetryKit）",
 }
 
 # ⚠️ **Swift 侧独有、且 **不需要** Kotlin 对应物** 的 target（留痕，避免被当成「悄悄跳过」）：

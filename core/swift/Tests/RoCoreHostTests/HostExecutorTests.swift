@@ -2,7 +2,7 @@ import XCTest
 import RoAdapterKit
 import RoCoreKit
 import RoCoreHost
-import RoTelemetry
+import RoTelemetryKit
 
 /// 宿主执行层的测试：异常隔离、超时、预算、熔断。
 final class HostExecutorTests: XCTestCase {

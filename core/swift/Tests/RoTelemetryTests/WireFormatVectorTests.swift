@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import RoTelemetry
+import RoTelemetryKit
 
 /// **线格式冻结向量的断言**（`spec/telemetry-spec.md` §6.5）。
 ///

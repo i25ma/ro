@@ -1,7 +1,7 @@
 import Foundation
 import RoCoreKit
 import RoGoldenSupport
-import RoTelemetry
+import RoTelemetryKit
 
 /// **崩溃熔断器**（主计划 T4.4）—— 检测 → 上报 → **下次启动禁用该 SDK**。
 ///

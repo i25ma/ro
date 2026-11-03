@@ -286,12 +286,12 @@ RoCore.private.swiftinterface:188:18: error: 'RoTrigger' is not a member type of
 > 改名是**两处**一起改，且牵连 Kotlin 镜像、冻结向量与三方对账 ——
 > 那是一次**合同变更**，本轮以「禁用 library evolution」规避。
 >
-> ⚠️ **2026-11-05 更正：其实有 _三处_，不是两处** —— 第三处是模块 `RoTelemetry` 里的
+> ✅ **2026-11-05：其实是 _三处_，而且现在 _一处都不剩_** —— 第三处是模块 `RoTelemetry` 里的
 > `public final class RoTelemetry`，当年**数漏了**。它是本轮新建的命名守卫
 > `tools/check_naming.py`（门禁 `scripts/check-naming.sh`）**当场抓出来的**。
-> → 第三处**登记在案**（守卫的 `KNOWN_CONFLICTS`）而不是被忽略：
-> 「静态库不开 library evolution」那条禁令**覆盖**着它 → **当前不产生任何失败**；
-> 将来开 library evolution 时会**当场**报出来。
+> → 第三处随后**一并改名**（`RoTelemetry` → **`RoTelemetryKit`**）→ 这个形态一处都不剩。
+> → 守卫的「已知冲突」表现在是**空的**；将来若再出现同形的冲突，
+> **未登记**的一律**判红**，登记的必须写明「为什么不判红」。
 >
 > ✅ **2026-11-05：这两处都已经改掉了** —— Swift 的模块名
 > `RoCore` → **`RoCoreKit`**、`RoAdapter` → **`RoAdapterKit`**
