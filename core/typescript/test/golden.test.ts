@@ -30,6 +30,8 @@ import { dirname, join } from "node:path";
 
 import { formatLine, run } from "../src/golden-runner.ts";
 import { parseVectors } from "../src/vectors.ts";
+import { onEvent } from "../src/core.ts";
+import type { RoAction } from "../src/abi.ts";
 
 /** 仓库根（`core/typescript/test/` → 上三级）。 */
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -130,13 +132,68 @@ test("有动作时分隔符是 ' | '（空格 + 竖线 + 空格）", () => {
 });
 
 test("闩锁口径：默认按向量的 triggered_mask 原样使用（不代劳置位）", () => {
-  // 向量里 v001 的「同意已给」用例依赖 triggered_mask 已含 bit0。
-  // 若 runner 代劳置位（latchEvent=true），某些用例会多产出一条本不该有的 init。
+  // ⚠️ **冲突条数不写死** —— 它是「置位口径改变了结果」的用例数，
+  //    一条**派生量**：向量一改它就变（上一轮扩容时它就变了）。
+  //
+  //    → 这里**独立实算**：对每条用例跑两次 Core（原样掩码 vs OR 上
+  //      `bit(event)` 之后的掩码），两次结果不同 = 该用例会被置位口径改变。
+  //      再与 runner 报告的条数**逐条对账**。
+  //
+  //    口径与 `run(vectors, true)` 完全一致（Kotlin / Swift 端同口径）。
+  const conflicts: string[] = [];
+  for (const vector of vectors) {
+    for (const goldenCase of vector.cases) {
+      const plain: RoAction[] = [];
+      onEvent(vector.plan, goldenCase.event, goldenCase.nowMs, goldenCase.state, plain);
+
+      const latchedState = {
+        ...goldenCase.state,
+        triggeredMask: goldenCase.state.triggeredMask | (1 << goldenCase.event),
+      };
+      const latched: RoAction[] = [];
+      onEvent(vector.plan, goldenCase.event, goldenCase.nowMs, latchedState, latched);
+
+      const same =
+        plain.length === latched.length &&
+        plain.every(
+          (action, index) =>
+            action.action === latched[index].action &&
+            action.sdkId === latched[index].sdkId &&
+            action.reason === latched[index].reason,
+        );
+      if (!same) {
+        conflicts.push(`${vector.id}/${goldenCase.name}`);
+      }
+    }
+  }
+
+  // 空集合必须判红：一条都不冲突 = 这条用例根本没区分两种口径。
+  assert.ok(
+    conflicts.length > 0,
+    "置位口径与原口径的冲突面为空 —— 这条用例没有区分力",
+  );
+
   const withLatch = run(vectors, true);
   const withoutLatch = run(vectors, false);
   assert.equal(withoutLatch.mismatchCount, 0);
-  assert.ok(
-    withLatch.mismatchCount > 0,
-    "开启 --latch-event 后 mismatch 反而为 0 —— 说明这条用例根本没区分两种口径",
+  assert.equal(
+    withLatch.mismatchCount,
+    conflicts.length,
+    `runner 报告的冲突条数必须与独立实算的一致；实算出的冲突用例：${conflicts.join(", ")}`,
   );
+
+  // 冲突**只可能**来自「掩码里原本没有这一位」的用例 ——
+  // 原本就有的话，OR 上去不会有任何变化，绝不可能冲突。
+  for (const vector of vectors) {
+    for (const goldenCase of vector.cases) {
+      const alreadySet = (goldenCase.state.triggeredMask & (1 << goldenCase.event)) !== 0;
+      if (alreadySet) {
+        const key = `${vector.id}/${goldenCase.name}`;
+        assert.ok(
+          !conflicts.includes(key),
+          `${key} 的 triggered_mask 里本来就有 bit(event)，不可能被置位口径改变`,
+        );
+      }
+    }
+  }
 });

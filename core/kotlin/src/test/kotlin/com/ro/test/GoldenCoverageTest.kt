@@ -584,10 +584,18 @@ fun goldenCoverageSuite(r: TestRegistry) {
             )
         }
 
-        test("GoldenRunner.run：--latch-event 口径下必须恰好有 2 条用例不一致") {
+        test("GoldenRunner.run：--latch-event 口径下必须真的产生不一致（条数由 CoreGoldenVector 那条实算对账）") {
             val vectors = GoldenVectors.load(SourceScan.goldenVectorsFile())
             val latched = GoldenRunner.run(vectors, latchEvent = true)
-            Check.assertEquals(2, latched.mismatchCount, "开启 --latch-event 应当恰好影响 2 条用例")
+            // ⚠️ **不写死条数** —— 它是一条派生量（向量一改就变）。
+            //    「冲突面恰好等于独立实算的结果」由 `CoreGoldenVectorTest` 断言；
+            //    这条只负责覆盖 `run(latchEvent = true)` 这条分支与
+            //    `firstMismatch` 的**格式**。
+            //    但「> 0」必须断言 —— 否则这条用例可能**空转**。
+            Check.assertTrue(
+                latched.mismatchCount > 0,
+                "开启 --latch-event 后 mismatch 反而为 0 —— 说明它根本没区分两种口径",
+            )
             Check.assertTrue(
                 latched.firstMismatch!!.startsWith("golden mismatch: "),
                 "firstMismatch 必须以 'golden mismatch: ' 开头，实际：${latched.firstMismatch}",

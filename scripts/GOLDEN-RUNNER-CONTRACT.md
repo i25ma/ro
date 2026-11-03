@@ -68,14 +68,18 @@
 
 > **闩锁口径为什么不是「OR 上 `bit(event)`」**：
 > 冻结向量**已经把宿主的闩锁状态烘焙进 `case.state.triggered_mask`**，
-> 而有 **2 条**用例故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」
-> （`v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet`
-> 与 `v019_trigger_latch/before the first frame -> pending`）。
+> 而有几条用例故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」。
 > 若 runner 再无条件 OR 上 `bit(event)`，就会把「trigger 还没到」误当成「trigger 已到」，
 > 从而 **产出本不该产出的 INIT**，与 `expect` 不符。
 >
+> ⚠️ **冲突面有多大是算出来的，不是写死的** ——
+> 具体条数见 [`golden/core/README.md`](../golden/core/README.md) 的**真源块**
+> （「闩锁冲突」那一行），由 `tools/gen_core_vectors.py --check` 逐个核对；
+> 三端测试各自**独立实算**（同一条用例跑两次 Core、取差集），
+> 再与 runner 报告的条数对账。
+>
 > 参考实现（`ro/tools/gen_core_vectors.py`，冻结向量的生成者）**不设置这个位**，
-> 且它能复现全部 64 条用例 —— 所以三端一律 **默认按向量的 `triggered_mask` 原样使用**，
+> 且它能复现全部冻结用例 —— 所以三端一律 **默认按向量的 `triggered_mask` 原样使用**，
 > 把「是否由 runner 代劳置位」交给一个显式开关 `--latch-event`（**默认关闭**）。
 >
 > ⚠️ **各端口径必须一致**，否则 `scripts/check-golden.sh` 的逐字节比对会失败。
@@ -138,4 +142,5 @@ cd core/typescript
 node src/golden-runner.ts --vectors ../../golden/core/vectors.json --out /tmp/ts.out
 ```
 
-它**必须**与 Kotlin / Swift 的输出逐字节相同（64 行）。
+它**必须**与 Kotlin / Swift 的输出逐字节相同（**行数 == 向量文件里的用例数** —— 不写死条数，
+条数是向量文件说了算）。

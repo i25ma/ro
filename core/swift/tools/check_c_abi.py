@@ -80,7 +80,7 @@ REL_C_ABI_SPEC = "spec/c-abi.md"
 # ⚠️ 为什么需要这张表：2026-11-04 之前，门禁把 **C ABI 版本** 与
 # **plan 契约版本** 强制相等 —— 两个**互不相干**的东西被绑在一起。
 # 后果：给 C ABI 加一个只读 getter（只读、不改任何调度语义）→
-# 也被迫升 plan 契约版本 → plan.bin 的头变了 → 26 个冻结向量 + 三端全部作废。
+# 也被迫升 plan 契约版本 → plan.bin 的头变了 → 全部冻结向量 + 三端全部作废。
 #
 # 拆开之后，plan 契约版本 **自己** 的闭合就没人管了 ——
 # 所以这里把它的落点逐个列出来，一个都不许漂。
@@ -744,7 +744,7 @@ def main(argv=None) -> int:
     # ⚠️ 2026-11-04：这一条以前是「C 头 == Swift == spec/core-abi.md 的
     # `core_abi_version`」—— 把两个 **互不相干** 的版本号绑在了一起。
     # 后果：给 C ABI 加一个只读 getter（只读、不改任何调度语义）→
-    # 也被迫升 plan 契约版本 → plan.bin 的头变了 → 26 个冻结向量 + 三端全废。
+    # 也被迫升 plan 契约版本 → plan.bin 的头变了 → 全部冻结向量 + 三端全废。
     # 现在 **拆成两条独立断言**：本条只管 C ABI 版本，plan 契约版本见第 5 条。
     if header_version == swift_version == c_abi_spec_version:
         report.ok("C ABI 版本号三方一致：C 头 %d / Swift %d / spec/c-abi.md %d"

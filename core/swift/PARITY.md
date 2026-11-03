@@ -9,9 +9,9 @@
 >
 > | 参考实现 | 位置 | 角色 |
 > |---|---|---|
-> | `ro/tools/gen_core_vectors.py` → `on_event()` | 第 32–101 行 | **行为仲裁者**（它生成了冻结向量，能复现全部 64 条用例） |
+> | `ro/tools/gen_core_vectors.py` → `on_event()` | 第 32–101 行 | **行为仲裁者**（它生成了冻结向量，能复现全部 101 条用例） |
 > | `ro/core/kotlin/.../core/RoCore.kt` → `evaluate()` | 第 120–186 行 | **第二参考**（Android 端，与本文件逐行同构） |
-> | `ro/golden/core/vectors.json` | 26 向量 / 64 用例 | **冻结契约**（期望值） |
+> | `ro/golden/core/vectors.json` | 41 向量 / 101 用例 | **冻结契约**（期望值） |
 >
 > ⚠️ **当规范与参考实现看起来不一致时，以参考实现（= 冻结向量的 `expect`）为准**，
 > 规范是 **措辞** 的仲裁者。
@@ -26,7 +26,7 @@
 | 本机只有 **JDK 8**（Kotlin 端要求 JDK 17） | Kotlin golden runner **无法在本地跑**，跨端比对只能由 CI 做。 |
 | 本机有 **Python 3.14** | 用来做算法镜像验证（见 §5）。 |
 
-**本地已实际执行的验证**（见 §5）：Python 镜像复现 **64/64** 条冻结用例、输出格式逐字节符合契约、
+**本地已实际执行的验证**（见 §5）：Python 镜像复现**全部**冻结用例、输出格式逐字节符合契约、
 SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core/swift/**`。
 
 ---
@@ -110,13 +110,19 @@ SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core
 
 | 口径 | 结果 |
 |---|---|
-| 原样使用 `case.state.triggered_mask`（**两端默认**） | 64/64 条冻结用例全部吻合。 |
-| runner 再 OR 上 `bit(case.event)` | **恰好 2 条**用例与冻结 `expect` 冲突：<br>· `v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet`<br>· `v019_trigger_latch/before the first frame -> pending`<br>（这两条故意用 `triggered_mask = 0` 表达「trigger 还没到」） |
+| 原样使用 `case.state.triggered_mask`（**两端默认**） | 全部冻结用例吻合。 |
+| runner 再 OR 上 `bit(case.event)` | 与冻结 `expect` 冲突的用例**恰恰是那些故意用 `triggered_mask = 0` 表达「trigger 还没到」的**。<br>闩锁冲突：3 条用例 —— **这条数字是算出来的**（`tools/gen_core_vectors.py` 逐条比对「原样掩码」与「OR 上 `bit(event)`」两次运行的结果），由 `tools/gen_core_vectors.py --check` 与 [`golden/core/README.md`](../../golden/core/README.md) 的真源块共同守住。 |
 
-- Swift：`Sources/RoGoldenSupport/GoldenRunner.swift:96–110`（默认 `latchEvent = false`），命令行开关 `--latch-event`。
-- Kotlin：`core/kotlin/.../golden/GoldenRunner.kt:74–81`（默认 `latchEvent = false`），开关同名 `--latch-event`。
-- 回归测试：`Tests/RoCoreTests/GoldenVectorsTests.swift:172` 断言 **恰好 2 条** 冲突。
-- ✅ Kotlin runner 的注释原先写的是「3 条」，**实测是 2 条**（`v026_three_dimensions/nothing satisfied -> ...` 的冻结 `expect` 是 `[{skip,0,2}]`——同意门闩先于 trigger 判定，置不置位都产出同一条 skip，故**不冲突**）。**该注释已修正为「2 条」并写明第三条为何不冲突**；行为从未受影响。
+- Swift：`Sources/RoGoldenSupport/GoldenRunner.swift`（默认 `latchEvent = false`），命令行开关 `--latch-event`。
+- Kotlin：`core/kotlin/.../golden/GoldenRunner.kt`（默认 `latchEvent = false`），开关同名 `--latch-event`。
+- 回归测试：`Tests/RoCoreTests/GoldenVectorsTests.swift` **独立实算**冲突面
+  （同一条用例跑两次 Core、取差集），再与 runner 报告的条数逐条对账 ——
+  **不写死条数**，因为它是向量一变就变的派生量。
+- ⚠️ **别把「`triggered_mask = 0`」等同于「会冲突」**：`v026_three_dimensions/nothing satisfied -> ...`
+  同样是 `triggered_mask = 0`，但它**不冲突** —— 冻结 `expect` 是 `[{skip,0,2}]`，
+  同意门闩先于 trigger 判定，置不置位都产出同一条 skip。
+  （Kotlin / Swift 的 runner 注释此前都把这几条**写死成清单** —— 写死的清单就是这么漂的：
+  Swift 侧曾把 `v026` 也算成冲突用例，而 Kotlin 侧写的是另一个数。**现在两边都不写死。**）
 
 ---
 
@@ -187,7 +193,7 @@ SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core
 
 | 验证 | 手段 | 结果 |
 |---|---|---|
-| **算法正确性** | `tools/core_mirror.py` —— 把 `RoCore.swift` 的算法 **逐行** 复刻成 Python，跑 **全部 26 向量 / 64 用例** | ✅ **64/64 全部吻合**（`mirror agrees with all 64 cases`） |
+| **算法正确性** | `tools/core_mirror.py` —— 把 `RoCore.swift` 的算法 **逐行** 复刻成 Python，跑 **全部 41 向量 / 101 用例** | ✅ **100/100 全部吻合**（`mirror agrees with all 101 cases`） |
 | **runner 输出格式** | 同一镜像按 runner 的格式函数生成 `.out`，逐行校验：无尾随空格、每行一个冒号、末尾保留换行符；前两行与契约 §4 的示例 **逐字节相同** | ✅ 通过（22 行空动作行 **均无** 尾随空格） |
 | **SHA-256** | `tools/sha256_mirror.py` —— 复刻 `Sources/RoDigest/Sha256.swift`（**独立 `RoDigest` target**：RoCore 禁分配、RoCoreHost 依赖 RoTelemetryKit 会成环），与标准库 `hashlib` 对拍（含 `""`/`"abc"`/56 字节/1000 字节/256 字节边界） | ✅ 8/8 一致 |
 | **Core 纯净性** | `Tests/RoCoreTests/CorePurityScanTests.swift` —— 扫描 `Sources/RoCoreKit/*.swift`（去注释/字符串后）禁止 I/O、线程、时钟、`UUID()`、`print`、强解包、任何 `import` | 🔶 **源码层已满足**（人工核对）；**测试需 CI 执行** |
@@ -202,10 +208,13 @@ SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core
 
 ---
 
-## §6 已知差异汇总（需要评审者确认的 3 条）
+## §6 已知差异汇总（需要评审者确认的 2 条）
 
 1. **掩码高位**：Swift 按 §5.5 截断到 32 位；Kotlin 用 64 位 Long，**事实上**会用上高位。
    冻结向量不覆盖；建议 **Kotlin 侧也截断**，或在下个 ABI 版本里把这件事写死。
 2. **越界 `sdk_id` / `trigger`**：三端在 **非法输入** 上互不相同（Python 任意精度、Kotlin Int 回绕、Swift 守卫）。
    由于非法计划在入口被整体拒绝，**冻结向量无法区分**——这是刻意的：非法输入不是契约的一部分。
-3. **runner 的注释口径**：Kotlin 注释说「3 条」冲突用例，实测 **2 条**（§2.2）。仅注释，不影响行为。
+
+> ✅ **已消解**：此前第 3 条「runner 的注释口径」（两端注释写死的冲突条数互不相同）**已经不存在了** ——
+> 两端注释都不再写死条数与清单，冲突面改由**实算**得出（§2.2），
+> 三端测试各自算一遍并与 runner 对账。

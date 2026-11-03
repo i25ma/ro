@@ -15,7 +15,7 @@
 因此：
 
 * ✅ **能在本机证明的**：类型清单两端一一对应（`tools/check_platform_parity.py`）、Core 未被破坏
-  （`tools/core_mirror.py` 对 64 条冻结向量仍然吻合）、公开仓边界未被破坏（`cargo test`）。
+  （`tools/core_mirror.py` 对全部冻结用例仍然吻合）、公开仓边界未被破坏（`cargo test`）。
 * ❌ **只能由 CI（macOS runner）闭合的**：
   1. `swift build` —— 证明 **能编译**（类型、重载解析、语法）；
   2. `swift test` —— 证明本轮 4 个测试 target 与既有测试全绿；
@@ -153,7 +153,7 @@
 |---|---|---|
 | 跨端组件类型对照 | `python core/swift/tools/check_platform_parity.py` | ✅ 4 个组件包 / 52 个类型，**0 缺失**（退出码 0） |
 | Swift 模块依赖自洽 | `python core/swift/tools/check_swift_imports.py` | ✅ 18 个 target / 60 个 `.swift` 文件，所有 `import` 都能解析到已声明的依赖 |
-| Core 未被破坏 | `python core/swift/tools/core_mirror.py --vectors golden/core/vectors.json --out <tmp>` | ✅ 与全部 **64** 条冻结用例吻合（26 个向量） |
+| Core 未被破坏 | `python core/swift/tools/core_mirror.py --vectors golden/core/vectors.json --out <tmp>` | ✅ 与全部冻结用例吻合（条数见 [`golden/core/README.md`](../../../golden/core/README.md) 的真源块） |
 | 公开仓边界 | `cargo test --manifest-path Cargo.toml` | ✅ 全绿；含 `public_boundary.rs` 的 4 条边界断言（私有仓名字零命中） |
 | 源码结构 | 一次性脚本（括号配平 / 制表符 / 行尾空格 / 行尾一致性 / 占位符扫描） | ✅ 28 个文件（本轮新增 + 改动的）**0 问题**；行尾统一为 LF（与既有树一致） |
 | Swift 编译 | `swift build` / `swift test` | ❌ **本机没有 Swift 工具链**，**未执行** |

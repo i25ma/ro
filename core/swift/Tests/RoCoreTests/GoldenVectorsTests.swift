@@ -62,16 +62,55 @@ final class GoldenVectorsTests: XCTestCase {
 
     func testFrozenVectorShape() throws {
         let vectors = try loadVectors()
-        XCTAssertEqual(vectors.count, 26, "冻结向量应为 26 个")
+        // ⚠️ **不写死条数** —— 写死的计数会随向量扩容而漂（本仓已经吃过这个亏：
+        //    扩容之后 `XCTAssertEqual(totalCases, 64)` 直接把测试变红，
+        //    而「64」这个数字**从来不是这条测试要断言的东西**）。
+        //
+        //    条数这件事分两处管：
+        //      · **下限**（要求）→ 只写在生成器一处
+        //        （`tools/gen_core_vectors.py` 的 `MIN_CASES`），
+        //        CI 的 `scripts/check-golden.sh` ⓪ 层跑它；
+        //      · **当前值**（事实）→ `golden/core/README.md` 的真源块，
+        //        由文档漂移探测器逐个核对。
+        //    这条测试只管「文件是**非空**的、每个向量都有用例」。
+        XCTAssertFalse(vectors.isEmpty, "冻结向量文件解析出 0 个向量")
         let totalCases = vectors.reduce(0) { $0 + $1.cases.count }
-        XCTAssertEqual(totalCases, 64, "冻结用例应为 64 条")
+        XCTAssertGreaterThan(totalCases, 0, "冻结用例一条都没有")
+        for vector in vectors {
+            XCTAssertFalse(vector.cases.isEmpty, "\(vector.id) 一条用例都没有")
+        }
+    }
+
+    /// 向量文件里标了 `deliberately_illegal` 的向量 id 集合。
+    ///
+    /// ⚠️ 必须从**原始 JSON** 读 —— `GoldenVectors.load` 刻意忽略这个标记
+    ///    （它是给 `scripts/check-spec-consistency.sh` 用的**元数据**，
+    ///    runner 必须照常执行这些用例）。
+    private func flaggedVectorIds() throws -> Set<String> {
+        let text = try String(contentsOf: vectorsURL, encoding: .utf8)
+        let raw = try RoJSONParser.parseArray(text)
+        var ids = Set<String>()
+        for element in raw {
+            guard element["deliberately_illegal"]?.boolValue == true else { continue }
+            if let id = element["id"]?.stringValue {
+                ids.insert(id)
+            }
+        }
+        return ids
     }
 
     /// 故意非法的向量：Core 必须返回 **空动作集**（且不崩溃）。
     func testDeliberatelyIllegalVectorsProduceNoActions() throws {
         let vectors = try loadVectors()
-        let illegal = vectors.filter { $0.id == "v017_illegal_entry_count" || $0.id == "v018_too_many_entries" }
-        XCTAssertEqual(illegal.count, 2, "应当有两个故意非法的向量")
+        // ⚠️ **不写死 id 列表，也不写死条数** —— 上一轮写死 `v017` / `v018`
+        //    两个 id，扩容时新增的故意非法向量就被**静默漏掉**了。
+        //    → 集合由向量文件**自己**的 `deliberately_illegal` 标记决定。
+        let flagged = try flaggedVectorIds()
+        XCTAssertFalse(flagged.isEmpty, "向量文件里一个故意非法的向量都没有（空集合必须判红）")
+
+        let illegal = vectors.filter { flagged.contains($0.id) }
+        XCTAssertEqual(illegal.count, flagged.count, "标记出来的向量必须都在文件里")
+
         for vector in illegal {
             XCTAssertFalse(vector.cases.isEmpty, "\(vector.id) 必须至少有一条用例")
             for goldenCase in vector.cases {
@@ -85,6 +124,26 @@ final class GoldenVectorsTests: XCTestCase {
                 )
                 XCTAssertFalse(ok, "\(vector.id)/\(goldenCase.name) 必须被判定为非法输入")
                 XCTAssertTrue(actions.isEmpty, "\(vector.id)/\(goldenCase.name) 必须产出空动作集")
+            }
+        }
+
+        // ⚠️ **标记 ⟺ Core 拒绝**（双向不变量）。
+        //    「没标就必须被接受」这一向同样要断言 ——
+        //    否则一个**漏标**的非法向量会静默通过
+        //    （`check-spec-consistency.sh` 会豁免它的结构规则）。
+        for vector in vectors {
+            var actions: [RoAction] = []
+            let accepted = RoCore.onEvent(
+                plan: vector.plan,
+                event: GoldenRunner.event(0),
+                nowMs: 0,
+                state: RoState(),
+                into: &actions
+            )
+            if flagged.contains(vector.id) {
+                XCTAssertFalse(accepted, "\(vector.id) 标了 deliberately_illegal，Core 必须拒绝它")
+            } else {
+                XCTAssertTrue(accepted, "\(vector.id) 没标 deliberately_illegal，Core 必须接受它")
             }
         }
     }
@@ -113,7 +172,11 @@ final class GoldenVectorsTests: XCTestCase {
         // 末尾的换行符会产生一个空串，去掉它。
         if lines.last == "" { lines.removeLast() }
 
-        XCTAssertEqual(lines.count, 64, "每个用例一行")
+        // 行数必须等于**文件里的用例数**（现算，不是写死的数）——
+        // 这条断言真正拦的是「runner 漏跑了用例」。
+        let totalCases = vectors.reduce(0) { $0 + $1.cases.count }
+        XCTAssertGreaterThan(totalCases, 0, "冻结用例一条都没有")
+        XCTAssertEqual(lines.count, totalCases, "每个用例一行")
         XCTAssertTrue(result.output.hasSuffix("\n"), "文件末尾必须保留最后一个换行符")
 
         for line in lines {
@@ -167,27 +230,76 @@ final class GoldenVectorsTests: XCTestCase {
 
     /// `--latch-event`（契约 §3 步骤 2 的字面口径）会与冻结向量冲突。
     ///
-    /// 默认口径（**原样使用** `case.state.triggered_mask`）必须与冻结向量 **完全一致**；
-    /// 置位口径必然冲突，且冲突的用例 **恰好是 2 条**——它们故意用
-    /// `triggered_mask = 0` 表达「这个 trigger 还没到」：
+    /// 默认口径（**原样使用** `case.state.triggered_mask`）必须与冻结向量 **完全一致**。
+    /// 置位口径必然冲突 —— 而冲突的**条数不写死**：
+    /// 它是「置位口径改变了结果」的用例数，一条**派生量**，向量一改它就变。
     ///
-    /// - `v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet`
-    /// - `v019_trigger_latch/before the first frame -> pending`
+    /// > 上一版这里写死了「恰好 2 条」，而它列出的两条（`v002` / `v019`）
+    /// > 在上一轮扩容后就已经**不全**了 —— 写死的数字 + 写死的清单 = 两个漂移源。
     ///
-    /// > 注：Kotlin runner 的注释里写的是「3 条」，实测是 **2 条**
-    /// > （`v026_three_dimensions/nothing satisfied -> sdk 0 is skipped (consent unknown), sdk 1 waits for login, sdk 2 waits for its dependency` 的冻结 expect
-    /// > 是 `[{skip,0,2}]`——同意门闩先于 trigger 判定，置不置位都产出同一条 skip）。
-    /// > 这只影响注释，不影响行为：两端都用「原样使用」的口径。
-    func testLatchEventFlagConflictsWithExactlyTwoFrozenCases() throws {
+    /// 现在改为**独立实算**：对每条用例跑两次 Core（原样掩码 vs OR 上
+    /// `bit(event)` 之后的掩码），两次结果不同 = 该用例会被置位口径改变。
+    /// 算出来的集合必须与 runner 报告的条数**完全一致**，
+    /// 并且每一条冲突都必须有**成因**（掩码里原本没有那一位）。
+    func testLatchEventConflictsMatchIndependentlyComputedSet() throws {
         let vectors = try loadVectors()
         let defaultRun = GoldenRunner.run(vectors: vectors)
         XCTAssertEqual(defaultRun.mismatchCount, 0, "默认口径必须与冻结向量完全一致")
 
+        var conflicts: [String] = []
+        for vector in vectors {
+            for goldenCase in vector.cases {
+                var plain: [RoAction] = []
+                _ = RoCore.onEvent(
+                    plan: vector.plan,
+                    event: GoldenRunner.event(goldenCase.event),
+                    nowMs: goldenCase.nowMs,
+                    state: goldenCase.state,
+                    into: &plain
+                )
+
+                var latchedState = goldenCase.state
+                latchedState.triggeredMask |= RoCore.triggerBit(goldenCase.event)
+
+                var latched: [RoAction] = []
+                _ = RoCore.onEvent(
+                    plan: vector.plan,
+                    event: GoldenRunner.event(goldenCase.event),
+                    nowMs: goldenCase.nowMs,
+                    state: latchedState,
+                    into: &latched
+                )
+
+                if plain != latched {
+                    conflicts.append("\(vector.id)/\(goldenCase.name)")
+                }
+            }
+        }
+
+        // 空集合必须判红：一条都不冲突 = 这条用例根本没区分两种口径。
+        XCTAssertFalse(conflicts.isEmpty, "置位口径与原口径的冲突面为空 —— 这条用例没有区分力")
+
         let latched = GoldenRunner.run(vectors: vectors, latchEvent: true)
         XCTAssertEqual(
-            latched.mismatchCount, 2,
-            "置位口径必须恰好与 2 条冻结用例冲突（它们故意表达「trigger 还没到」）"
+            latched.mismatchCount,
+            conflicts.count,
+            "runner 报告的冲突条数必须与独立实算的一致；实算出的冲突用例：\(conflicts.joined(separator: ", "))"
         )
         XCTAssertNotNil(latched.firstMismatch)
+
+        // 冲突**只可能**来自「掩码里原本没有这一位」的用例 ——
+        // 原本就有的话，OR 上去不会有任何变化，绝不可能冲突。
+        for vector in vectors {
+            for goldenCase in vector.cases {
+                let alreadySet = (goldenCase.state.triggeredMask & RoCore.triggerBit(goldenCase.event)) != 0
+                if alreadySet {
+                    let key = "\(vector.id)/\(goldenCase.name)"
+                    XCTAssertFalse(
+                        conflicts.contains(key),
+                        "\(key) 的 triggered_mask 里本来就有 bit(event)，不可能被置位口径改变"
+                    )
+                }
+            }
+        }
     }
 }

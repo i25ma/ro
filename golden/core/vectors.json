@@ -1342,6 +1342,9 @@
         "now_ms": 0,
         "expect": []
       }
+    ],
+    "covers": [
+      "empty_plan"
     ]
   },
   {
@@ -1384,7 +1387,10 @@
         "expect": []
       }
     ],
-    "deliberately_illegal": true
+    "deliberately_illegal": true,
+    "covers": [
+      "illegal_plan"
+    ]
   },
   {
     "id": "v018_too_many_entries",
@@ -1842,7 +1848,10 @@
         "expect": []
       }
     ],
-    "deliberately_illegal": true
+    "deliberately_illegal": true,
+    "covers": [
+      "illegal_plan"
+    ]
   },
   {
     "id": "v019_trigger_latch",
@@ -2593,6 +2602,1653 @@
           {
             "action": 1,
             "sdk_id": 2,
+            "reason": 9
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v027_empty_plan_variants",
+    "description": "空 plan 的各种状态：无论同意被拒、已有执行位、还是后续事件，空 plan 都不产出任何动作（连 skip 都没有 —— 没有条目可跳）。",
+    "plan": {
+      "entries": [],
+      "entry_count": 0,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "empty plan + every trigger latched -> no action",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "empty plan + consent denied -> no action (there is no entry to skip)",
+        "state": {
+          "consent_state": 2,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "empty plan + consent unknown -> no action",
+        "state": {
+          "consent_state": 0,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "empty plan + already executed bits -> no action",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 5,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "empty plan + a later event -> no action",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 4,
+        "now_ms": 0,
+        "expect": []
+      }
+    ],
+    "covers": [
+      "empty_plan"
+    ]
+  },
+  {
+    "id": "v028_dependency_fanout",
+    "description": "依赖扇出：两个 SDK 依赖**同一个**被依赖方 —— 被依赖方 init 后，两个依赖方紧随其后 init；被依赖方被跳过时，两个依赖方**都**连带跳过（reason=7），顺序仍按 entries 数组。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 1,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 1,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 2,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 1,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 3,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "two sdks depend on the same one -> the dependency inits first, then both dependents",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 2,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "the shared dependency is skipped -> both dependents are skipped with depend_blocked(7)",
+        "state": {
+          "consent_state": 2,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 2,
+            "sdk_id": 0,
+            "reason": 1
+          },
+          {
+            "action": 2,
+            "sdk_id": 1,
+            "reason": 7
+          },
+          {
+            "action": 2,
+            "sdk_id": 2,
+            "reason": 7
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v029_multiple_dependencies",
+    "description": "多个依赖：依赖方要求**全部**依赖都满足 —— 只满足一个就保持 pending；被跳过的依赖会让依赖方连带跳过（reason=7）。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 2,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 3,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 3,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "only one of the two dependencies is satisfied -> the dependent stays pending",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 1,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 2,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "both dependencies are satisfied in the same pass -> the dependent inits",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 2,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "one dependency was skipped -> the dependent is skipped with depend_blocked(7)",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 1,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          },
+          {
+            "action": 2,
+            "sdk_id": 2,
+            "reason": 7
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v030_illegal_entry_count_33",
+    "description": "非法 plan：header 计数恰好越界 1（33 > 32）→ **整份计划拒绝**，空动作集，绝不部分加载（core-abi.md §3）。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 33,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "entry_count = 33 (one over the limit) -> the whole plan is rejected",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 0
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "entry_count = 33 + every trigger latched -> still rejected",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      }
+    ],
+    "deliberately_illegal": true,
+    "covers": [
+      "illegal_plan"
+    ]
+  },
+  {
+    "id": "v031_illegal_entries_33",
+    "description": "非法 plan：实际条目数越界（33 条）而 header 计数是 0 → **条目数本身超限**同样整份拒绝（两道闸门是「或」的关系）。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 2,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 3,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 4,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 5,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 6,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 7,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 8,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 9,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 10,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 11,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 12,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 13,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 14,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 15,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 16,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 17,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 18,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 19,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 20,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 21,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 22,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 23,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 24,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 25,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 26,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 27,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 28,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 29,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 30,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 31,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 32,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 0,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "33 entries with a header count of 0 -> rejected (the entries themselves are over the limit)",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 15
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      }
+    ],
+    "deliberately_illegal": true,
+    "covers": [
+      "illegal_plan"
+    ]
+  },
+  {
+    "id": "v032_disabled_mid_plan",
+    "description": "计划中间有条目被禁用：它**不产出任何动作**（连 skip 都没有），但**不影响前后条目**，输出顺序仍严格等于 entries 数组顺序。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 0
+        },
+        {
+          "sdk_id": 2,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 3,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "the disabled entry in the middle produces nothing; the ones around it init in order",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 2,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "the disabled entry produces nothing even when consent is denied",
+        "state": {
+          "consent_state": 2,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 2,
+            "reason": 9
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v033_dependency_cycle_pair",
+    "description": "环依赖（两节点）：构建期会拒（E006），但 Core 收到畸形计划时必须**不崩溃、不产出动作** —— 互相等待的两个 SDK 都保持 pending。Core **不检测环**，它只读宿主给的掩码。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 2,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 1,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 2,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "a two node cycle, nothing latched -> no action",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 0
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "a two node cycle, trigger latched -> still nobody inits",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "the host already executed one side -> the other side can now init",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 1,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          }
+        ]
+      }
+    ],
+    "covers": [
+      "dependency_cycle"
+    ]
+  },
+  {
+    "id": "v034_dependency_cycle_triangle",
+    "description": "环依赖（三节点）：环更长也一样 —— 谁也不初始化，Core 不会因为「等太久」而自行放弃或跳过。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 2,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 4,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 2,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 1,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 3,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "a three node cycle, nothing latched -> no action",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 0
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "a three node cycle, trigger latched -> still nobody inits",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      }
+    ],
+    "covers": [
+      "dependency_cycle"
+    ]
+  },
+  {
+    "id": "v035_budget_exhausted_by_host",
+    "description": "预算溢出：**预算判定在宿主**（core-abi.md §4：budget(4) 归 T4.1 预算执行器，Core 不产出这个 reason）。Core 侧能冻结的是它的可观测形态 —— 宿主耗尽预算后把该 SDK 标记进 skipped_mask：Core 幂等不重复上报，而依赖它的 SDK 连带跳过（reason = depend_blocked(7)）。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 1,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 2,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "the host exhausted the budget and marked sdk 0 as skipped -> sdk 0 produces nothing and its dependent sdk 1 is skipped with depend_blocked(7)",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 1,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 2,
+            "sdk_id": 1,
+            "reason": 7
+          }
+        ]
+      },
+      {
+        "name": "the same plan, budget not exhausted -> both init in order",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          },
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "the host already executed sdk 0 (not skipped) -> sdk 1 still inits",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 1,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          }
+        ]
+      }
+    ],
+    "covers": [
+      "budget_exhausted"
+    ]
+  },
+  {
+    "id": "v036_dependency_on_missing_sdk",
+    "description": "依赖指向计划里**不存在**的 sdk_id：依赖永远不可能被满足 → 一直 pending（不 init，也不 skip）；除非宿主自己把那个位标成已执行。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 128,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 1,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "the dependency points at an sdk that is not in the plan -> pending forever",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "the host marks the missing sdk as executed -> the dependency is satisfied -> it inits",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 128,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v037_consent_trigger_latch",
+    "description": "trigger 是**闩锁条件**，不是状态：同意已经 granted 但 trigger 尚未闩锁时，Core **不初始化**（它只读 state.triggered_mask，不自己判断同意状态）；闩锁之后才 init（reason = trigger_consent(8)）。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 0,
+          "requires_consent": 1,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 1,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "consent is granted but the trigger never latched -> no action",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 0
+        },
+        "event": 0,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "consent granted and the trigger latched -> init (reason 8)",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 1
+        },
+        "event": 0,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 8
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v038_consent_recovery_clears_skip",
+    "description": "同意回升后的重新评估：宿主必须清空整个 skipped_mask（core-abi.md §5.3），Core **只读它拿到的掩码** —— 清了就能再初始化，没清就仍然什么都不产出。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 0,
+          "requires_consent": 1,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 1,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "consent denied -> skipped with reason 1",
+        "state": {
+          "consent_state": 2,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 1
+        },
+        "event": 0,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 2,
+            "sdk_id": 0,
+            "reason": 1
+          }
+        ]
+      },
+      {
+        "name": "consent granted later and the host cleared skipped_mask -> it can init again",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 1
+        },
+        "event": 0,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 8
+          }
+        ]
+      },
+      {
+        "name": "consent granted but the host did NOT clear skipped_mask -> still nothing",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 1,
+          "triggered_mask": 1
+        },
+        "event": 0,
+        "now_ms": 0,
+        "expect": []
+      }
+    ]
+  },
+  {
+    "id": "v039_disabled_mix",
+    "description": "被禁用与合规拒绝并存：被禁用的条目**连 skip 都不产出**（第 a 步），因此同意被拒时它也不会留下 skipped_mask 的位。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 0,
+          "requires_consent": 1,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 0
+        },
+        {
+          "sdk_id": 1,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 2,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "a disabled sdk produces nothing even when consent is denied; the other one inits",
+        "state": {
+          "consent_state": 2,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 3
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "the same plan with consent granted -> still only the enabled sdk inits",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 3
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 1,
+            "reason": 9
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v040_event_is_ignored",
+    "description": "`event` **不参与判定**（core-abi.md §5.0：trigger 是闩锁条件，Core 只读 state.triggered_mask）：同一个状态下换不同事件，输出必须完全一样。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 1,
+          "requires_login": 0,
+          "on_main_thread": 0,
+          "timeout_ms": 200,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 1,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "event 0 -> init",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 0,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "event 1 -> the same output",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          }
+        ]
+      },
+      {
+        "name": "event 4 -> the same output",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 4,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
+            "reason": 9
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "v041_timeout_fields_ignored",
+    "description": "Core **不读时钟**（core-abi.md §5.3：超时由宿主计时后用 login_state 表达）：`timeout_ms = 0` / `condition_timeout_ms = 0` 不改变任何判定 —— 条件不满足时是 **pending**（不是 skip）。",
+    "plan": {
+      "entries": [
+        {
+          "sdk_id": 0,
+          "priority": 100,
+          "trigger": 1,
+          "requires_consent": 0,
+          "requires_login": 1,
+          "on_main_thread": 0,
+          "timeout_ms": 0,
+          "condition_timeout_ms": 0,
+          "on_condition_timeout": 0,
+          "deps_mask": 0,
+          "enabled": 1
+        }
+      ],
+      "entry_count": 1,
+      "consent_mode": 0,
+      "consent_timeout_ms": 800,
+      "on_timeout_deny": 1,
+      "init_budget_ms": 350
+    },
+    "cases": [
+      {
+        "name": "condition_timeout_ms = 0 (no waiting) + login unknown -> pending, not a skip",
+        "state": {
+          "consent_state": 1,
+          "login_state": 0,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": []
+      },
+      {
+        "name": "the same plan + login granted -> init",
+        "state": {
+          "consent_state": 1,
+          "login_state": 1,
+          "executed_mask": 0,
+          "skipped_mask": 0,
+          "triggered_mask": 2
+        },
+        "event": 1,
+        "now_ms": 0,
+        "expect": [
+          {
+            "action": 1,
+            "sdk_id": 0,
             "reason": 9
           }
         ]

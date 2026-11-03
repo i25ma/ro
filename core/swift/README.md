@@ -226,9 +226,9 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 
 | 事项 | 约定 |
 |---|---|
-| 行为契约 | `ro/golden/core/vectors.json`（26 向量 / 64 用例）——**Swift 必须逐条复现** |
+| 行为契约 | `ro/golden/core/vectors.json`（41 向量 / 101 用例）——**Swift 必须逐条复现** |
 | runner 输出格式 | `ro/scripts/GOLDEN-RUNNER-CONTRACT.md` §4 |
-| `triggered_mask` 口径 | runner **原样使用** 向量里的值（**不**代劳置位）；`--latch-event` 可切到字面口径，但会与冻结向量冲突 **2 条** |
+| `triggered_mask` 口径 | runner **原样使用** 向量里的值（**不**代劳置位）；`--latch-event` 可切到字面口径，但会与冻结向量冲突 —— **冲突条数是算出来的，不要写死**（见 [`golden/core/README.md`](../../golden/core/README.md) 的真源块） |
 | 空动作行 | 冒号后为空，**行尾不留空格**（契约示例里的尾随空格与规则文字矛盾，两端统一按 **规则文字**） |
 | `plan.entry_count` | **必须原样取自 JSON**，不能用 `entries.count` 代替（`v017_illegal_entry_count` 靠它判定非法） |
 
@@ -249,7 +249,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 
 | 验证 | 手段 | 结果 |
 |---|---|---|
-| 算法正确性 | `tools/core_mirror.py`（把 `RoCore.swift` 逐行复刻成 Python）跑全部 64 条冻结用例 | ✅ 64/64 吻合 |
+| 算法正确性 | `tools/core_mirror.py`（把 `RoCore.swift` 逐行复刻成 Python）跑全部冻结用例 | ✅ 全部吻合 |
 | runner 输出格式 | 同一镜像生成 `.out`，逐行校验格式与契约示例 | ✅ 吻合（空动作行无尾随空格） |
 | SHA-256 | `tools/sha256_mirror.py` 与 `hashlib` 对拍 | ✅ 8/8 一致 |
 | 源码结构 | 34 个 `.swift` 文件的括号配平、占位符扫描 | ✅ 无问题 |
@@ -260,7 +260,7 @@ Core 只读它。闩锁一旦置位就永久成立 ——
 1. `swift build` —— 证明 **能编译**（本机无法验证的一环）。
 2. `swift test` —— 证明单测全绿，其中包含：
    - `CorePurityScanTests`：Core 的零 I/O / 零线程 / 零时钟 / 无强解包；
-   - `GoldenVectorsTests`：64 条冻结用例逐条复现 + runner 格式；
+   - `GoldenVectorsTests`：全部冻结用例逐条复现 + runner 格式（条数由向量文件本身决定，不写死）；
    - `RoTelemetryTests`：seq 连续、幂等、补报、丢弃策略、off 模式、variant_id、字段闭集；
    - `RoCoreHostTests`：SHA-256、plan.bin 严格解码、编排器、执行器；
    - `RoCoreCTests`：C ABI 的版本号 / 失败路径 / 错误槽 / 幂等。

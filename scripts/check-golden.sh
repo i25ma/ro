@@ -56,6 +56,35 @@ if [ ! -f "$VECTORS" ]; then
   exit 1
 fi
 
+# ---- ⓪ 冻结向量的契约自检 ----------------------------------------------------
+#
+# ⚠️ **这一层此前从来没有存在过**：
+#   `tools/gen_core_vectors.py` 是规范 `spec/core-abi.md` §5.1 的**可执行孪生体**，
+#   冻结向量就是它生成的 —— 但**没有任何检查比对过两者**。
+#   → 于是「改了参考实现却没改向量」「手改了向量却没改参考实现」这类漂移会
+#     **静默**通过：三端仍然彼此一致 → 门禁全绿 → 但契约已经和规范脱节。
+#     （三端一致 ≠ 符合规范 —— 这和「两端集合相等不等于抽取是对的」是同一类。）
+#
+# 现在这一层同时闭合四件事：
+#   ① 参考实现 ↔ 冻结向量逐条一致；
+#   ② **Core 可产出的 action / reason 闭集**（core-abi.md §4 的 reason 归属表：
+#      `login_pending(3)` / `budget(4)` / `circuit_open(5)` / `disabled(6)` **归宿主**，
+#      Core 永不产出 —— 把它们写进 Core 的 expect = 把规范说不存在的行为冻进契约）；
+#   ③ T7.2 的四类边界覆盖（空 plan / 非法 plan / 环依赖 / 预算溢出）；
+#   ④ **文档计数漂移探测**（文档里写的向量数 / 用例数 / 闩锁冲突数 /
+#      故意非法向量数必须与真源一致 —— 否则「改了向量忘了改文档」没人会发现）。
+ro_info "断言冻结向量与参考实现一致 + 契约自检 ..."
+PY_VEC="$(ro_need_python)"
+set +e
+"$PY_VEC" -X utf8 "$ROOT/tools/gen_core_vectors.py" --check
+VEC_RC=$?
+set -e
+if [ "$VEC_RC" -ne 0 ]; then
+  ro_fail "冻结向量与参考实现（tools/gen_core_vectors.py）不一致，或契约自检没过"
+  exit 1
+fi
+ro_pass "冻结向量与参考实现一致（闭集 / 用例数 / 四类边界覆盖）"
+
 # ---- 定位各份实现 ---------------------------------------------------------
 KOTLIN_OK=0
 if [ -f "$KOTLIN_DIR/gradlew" ] && [ -f "$KOTLIN_DIR/build.gradle.kts" ]; then
@@ -66,7 +95,7 @@ fi
 #   1. 真正的 Swift runner（.build/debug/ro-golden-runner）—— CI 的 macOS runner 走这条；
 #   2. Python 镜像（core/swift/tools/core_mirror.py）—— **本机没有 Swift 编译器时**的替身。
 #
-# 镜像能证明「两份独立实现（Kotlin Core 与 Swift Core 的 Python 转写）对 64 条冻结用例
+# 镜像能证明「两份独立实现（Kotlin Core 与 Swift Core 的 Python 转写）对全部冻结用例
 # 的行为一致」，**不能**证明 Swift 代码能编译、类型正确。
 # 因此走镜像时必须把这句话打印出来，不能让人误以为 Swift 侧已被真编译验证。
 SWIFT_MODE=""
@@ -138,7 +167,7 @@ if [ "$SWIFT_MODE" = "runner" ]; then
   fi
 else
   ro_info "Swift runner 未构建，改用 Python 镜像（core/swift/tools/core_mirror.py） ..."
-  ro_note "镜像只证明「两份独立实现对 64 条冻结用例行为一致」；"
+  ro_note "镜像只证明「两份独立实现对全部冻结用例行为一致」；"
   ro_note "**不证明 Swift 代码能编译** —— 那一环只能由 macOS CI 的 swift build / swift test 闭合。"
   PY_MIRROR="$(ro_need_python)"
   set +e
@@ -236,4 +265,20 @@ if [ "$SWIFT_MODE" = "runner" ]; then
 else
   ro_pass "跨端 golden 一致性通过：${LABELS} 输出逐字节相同（$LINE_COUNT 行；Swift 侧为 **镜像**）"
 fi
+
+# ---- 守卫自检：证明上面那些断言 **真的会红** ---------------------------------
+#
+# ⚠️ 「全绿」不等于「拦得住」—— 冻结向量的契约自检（闭集 / 用例数 / 覆盖）
+#    必须逐条验证过**会红**，否则这道新加的闸门只是一句声明。
+ro_info "运行冻结向量契约的变异自检 ..."
+set +e
+"$PY_VEC" -X utf8 "$ROOT/tools/selftest_core_vectors.py"
+VEC_ST_RC=$?
+set -e
+if [ "$VEC_ST_RC" -ne 0 ]; then
+  ro_fail "冻结向量契约自检未通过 —— 上面那次「全绿」不可信"
+  exit 1
+fi
+ro_pass "冻结向量契约自检通过（每条变异都验证过会红）"
+
 exit 0

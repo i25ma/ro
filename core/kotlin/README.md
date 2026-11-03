@@ -4,7 +4,7 @@
 > 外加宿主执行层与遥测子系统。
 >
 > 本模块实现的唯一行为契约是 [`spec/core-abi.md`](../../spec/core-abi.md)（Core ABI v3），
-> 跨端行为由 [`golden/core/vectors.json`](../../golden/core/vectors.json)（26 向量 / 64 用例）冻结。
+> 跨端行为由 [`golden/core/vectors.json`](../../golden/core/vectors.json)（41 向量 / 101 用例）冻结。
 
 ---
 
@@ -239,21 +239,27 @@ RoCore.onEventInto(plan, event, nowMs, state, out: RoActionBuffer): Boolean
 ### 6.1 `triggered_mask`：`runner` 要不要代劳置位？
 
 `scripts/GOLDEN-RUNNER-CONTRACT.md` §3 步骤 2 写的是「把 `bit(case.event)` 置入 `triggered_mask`」，
-但冻结向量里 **有 2 条用例** 故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」：
-
-- `v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet`
-- `v019_trigger_latch/before the first frame -> pending`
-
-这两条的 `event` 都是 firstFrame(1)。若 runner 无条件 OR 上 `bit(event)`，就会把
+但冻结向量里 **有几条用例** 故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」
+（它们的 `event` 都是 firstFrame(1)）。若 runner 无条件 OR 上 `bit(event)`，就会把
 「trigger 还没到」误当成「trigger 已到」，产出本不该产出的 INIT，与 `expect` 不符。
 
 参考实现（`ro/tools/gen_core_vectors.py`，**冻结向量的生成者**）**不设置这个位**，
-并且能复现全部 64 条用例。因此本实现：
+并且能复现全部冻结用例。因此本实现：
 
-- **默认**：按向量的 `triggered_mask` 原样使用（64/64 复现）；
-- **可选**：`--latch-event` 打开契约 §3 的字面口径（此时恰好有 2 条用例与 `expect` 不符）。
+- **默认**：按向量的 `triggered_mask` 原样使用（全部用例复现）；
+- **可选**：`--latch-event` 打开契约 §3 的字面口径（此时会有若干条用例与 `expect` 不符）。
 
-> ⚠️ **Swift 端必须采用同一口径**，否则 `scripts/check-golden.sh` 的逐字节比对会在这 2 条上失败。
+> ⚠️ **冲突条数不写死**：它是「置位口径改变了结果」的用例数 —— 一条**派生量**，
+> 向量一改它就变。具体条数见 [`golden/core/README.md`](../../golden/core/README.md)
+> 的**真源块**（「闩锁冲突」那一行），由 `tools/gen_core_vectors.py --check` 逐个核对；
+> Kotlin / Swift / TypeScript 三端测试各自**独立实算**
+> （同一条用例跑两次 Core、取差集），再与 runner 报告的条数对账。
+>
+> ⚠️ **别把「`triggered_mask = 0`」等同于「会冲突」**：`v026_three_dimensions` 的
+> 第一条用例同样是 `triggered_mask = 0`，但它**不冲突** —— 同意门闩在 trigger 判定
+> **之前**生效，置不置 `bit(1)` 都产出同一条 `skip(reason=2)`。
+>
+> ⚠️ **Swift 端必须采用同一口径**，否则 `scripts/check-golden.sh` 的逐字节比对会在那几条上失败。
 
 ### 6.2 空动作行 **行尾有没有空格**
 
@@ -312,7 +318,7 @@ RoCore.onEventInto(plan, event, nowMs, state, out: RoActionBuffer): Boolean
 
 | 组 | 条数 | 覆盖什么 |
 |---|---|---|
-| `CoreGoldenVectors` | 7 | **64 条 golden 用例逐条复现**；故意非法的向量被 Core 整体拒绝；`entry_count` 取自向量本身；runner 输出格式；runner 输出与 `expect` 逐行一致；`--latch-event` 的影响面；`deliberately_illegal` 标记被忽略 |
+| `CoreGoldenVectors` | 7 | **全部 golden 用例逐条复现**（条数由向量文件本身决定）；故意非法的向量被 Core 整体拒绝（**标记 ⟺ Core 拒绝**的双向不变量）；`entry_count` 取自向量本身；runner 输出格式；runner 输出与 `expect` 逐行一致；`--latch-event` 的冲突面**独立实算**并与 runner 逐条对账；`deliberately_illegal` 标记被忽略 |
 | `CoreAlgorithm` | 20 | 非法输入（null plan / null state / entry_count 越界 / 条目数越界）；幂等；禁用；同意优先于 trigger；登录 pending；登出 + skip / init_anyway；trigger 闩锁；同次调用内满足依赖；跳过传染；输出顺序 = entries 顺序；**不改入参**；**绝不产出 reason 3/4/5 与 action 3**；两条通道行为一致；缓冲满不抛异常 |
 | `SourceScan` | 10 | 见 §5 的表格（含 **无 Android SDK 依赖**、**适配器 SPI 只有一份定义**） |
 | `HostLayer` | 19 | `plan.bin` 严格解码（合法 / hash 不匹配 / 版本不匹配 / 截断 / magic 错 / 长度不符 / entry_count 越界 / 动态段覆盖 / 越界 field_mask / 未知 sdk_id）；编排器（首帧、同意被拒、降级）；异常隔离与熔断；预算；adapter_not_found；零反射注册表；遥测关闭时 SDK 行为不变 |

@@ -22,7 +22,7 @@
 * `core_abi_version` 管的是 **plan.bin 的逻辑契约**（写在 plan.bin 的头里）。
 
 后果：给 C ABI 加一个只读 getter（只读、不改任何调度语义）→ 也被迫升
-plan 契约版本 → plan.bin 的头变了 → 26 个冻结向量 + 三端全部作废。
+plan 契约版本 → plan.bin 的头变了 → 全部冻结向量 + 三端全部作废。
 
 现在拆成 **两条独立断言**：
 

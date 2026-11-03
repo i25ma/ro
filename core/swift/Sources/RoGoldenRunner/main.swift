@@ -19,22 +19,29 @@ import RoGoldenSupport
 //
 // 契约 §3 步骤 2 写的是「把 `bit(case.event)` 置入 `triggered_mask`（宿主职责，Core 不做）」。
 // 但 **冻结向量已经把宿主的闩锁状态烘焙进 `case.state.triggered_mask`**，
-// 而且有 **3 条用例**故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」：
-//
-// - `v002_first_frame_and_idle/firstFrame before firstFrame trigger latched -> nothing yet`
-// - `v019_trigger_latch/before the first frame -> pending`
-// - `v026_three_dimensions/nothing satisfied -> sdk 0 is skipped (consent unknown), sdk 1 waits for login, sdk 2 waits for its dependency`
-//
-// 这 3 条的 `event` 都是 firstFrame(1)，若 runner 再无条件 OR 上 `bit(event)`，
+// 而有几条用例故意用 `triggered_mask = 0` 表达「这个 trigger 还没到」——
+// 若 runner 再无条件 OR 上 `bit(event)`，
 // 就会把「trigger 还没到」误当成「trigger 已到」，从而 **产出本不该产出的 INIT**，
 // 与 `expect` 不符。
 //
+// > ⚠️ **冲突面有多大是算出来的，不是写死的** ——
+// > 具体条数见 `golden/core/README.md` 的**真源块**（「闩锁冲突」那一行），
+// > 由 `tools/gen_core_vectors.py --check` 逐个核对；
+// > 三端测试各自**独立实算**（同一条用例跑两次 Core、取差集），
+// > 再与 runner 报告的条数对账。
+// >
+// > ⚠️ **别把「`triggered_mask = 0`」等同于「会冲突」**：
+// > `v026_three_dimensions/nothing satisfied -> ...` 同样是
+// > `triggered_mask = 0`，但它 **不冲突** —— 同意门闩在 trigger 判定**之前**生效，
+// > 置不置 `bit(1)` 都产出同一条 `skip(reason=2)`。
+// > （这一版注释**曾经**把它算成冲突用例 —— 写死的清单就是这么漂的。）
+//
 // 参考实现（`ro/tools/gen_core_vectors.py`，冻结向量的生成者）**不设置这个位**，
-// 且它能复现全部 64 条用例 —— 因此本 runner **默认按向量的 `triggered_mask` 原样使用**，
+// 且它能复现全部冻结用例 —— 因此本 runner **默认按向量的 `triggered_mask` 原样使用**，
 // 把「是否由 runner 代劳置位」交给一个显式开关 `--latch-event`（默认关闭）。
 //
 // > ⚠️ **跨端一致性提醒**：Kotlin 端必须采用同一口径，否则
-// > `scripts/check-golden.sh` 的逐字节比对会在上面 3 条用例上失败。
+// > `scripts/check-golden.sh` 的逐字节比对会在那几条用例上失败。
 //
 // ## 输出格式
 //

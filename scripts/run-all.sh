@@ -56,6 +56,22 @@ trap 'rm -f "$TMP_LOG"' EXIT
 
 PY="$(ro_need_python)"
 
+# ---- 汇总器自检（**先跑**）------------------------------------------------
+#
+# ⚠️ 为什么放在最前面：汇总表是「门禁红了以后你唯一能看到的东西」。
+#    它自己崩了（此前遇 GBK 字节直接 `UnicodeDecodeError`）→
+#    门禁明明红了，你看到的却是解码器的 traceback ——
+#    **红的原因被另一个红盖住了**。
+#
+#    → 汇总器坏掉时**立刻停下**，并把话说清楚，
+#      而不是跑完全部 27 项再崩在最后（那时前面的输出已经被淹了）。
+if ! "$PY" "$RO_REPO_ROOT/tools/selftest_summary.py"; then
+  echo ""
+  echo "汇总器自检失败 —— 门禁变红时你**看不到失败清单**。"
+  echo "先修 scripts/lib/summary.py（逐行容错解码：UTF-8 → GBK → 替换字符）。"
+  exit 1
+fi
+
 RESULTS=()   # "名称|断言|状态|说明"
 
 run_one() {
@@ -132,7 +148,7 @@ run_one "check-golden.sh" "跨端 golden 一致性"
 # TypeScript 端 Core（第三份实现）。**跨端 golden 比对**由上面那项负责；
 # 这一项管的是 TypeScript 自己的那一半：单测真跑（空转报红）、
 # golden runner 真产出、**ABI 常量与 Core 公开成员三端逐条对账**、
-# 类型检查，以及 **18 条变异自检**（证明上面那些断言真的会红）。
+# 类型检查，以及 **19 条变异自检**（证明上面那些断言真的会红）。
 run_one "check-typescript.sh" "TypeScript 端 Core（单测 + golden + 三端对账 + 类型检查）"
 run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "check-c-abi.sh" "C ABI 四方对账"
