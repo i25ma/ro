@@ -236,8 +236,35 @@ fi
 ro_pass "TypeScript golden runner 与冻结向量逐条一致（$ACTUAL_LINES 条用例）"
 
 # ---- ④ 类型检查 -----------------------------------------------------------
+#
+# ⚠️ **入口必须选「包内真实入口」，不能选 `.bin/tsc`**：
+#
+#    `.bin/*` 是 npm 的**平台相关派生产物**，形态至少三种：
+#      · Linux（npm ci）：**符号链接** → `../typescript/bin/tsc`
+#      · Windows（npm）：`.cmd` shim + POSIX shell shim
+#      · 被 `copytree` 解引用 / 手工拷贝：**普通文件副本**
+#
+#    副本的内容是 `require('../lib/tsc.js')` —— 这条**相对 require**
+#    相对「副本自己所在的目录」解析：
+#      · 副本在 `typescript/bin/` → `typescript/lib/tsc.js` ✅
+#      · 副本在 `.bin/`           → `node_modules/lib/tsc.js` ❌ **不存在**
+#        → node 加载失败 → tsc 退出码 1 → 门禁红
+#    → 2026-11-03 CI 首次真跑就栽在这一步：临时树里 Linux 的符号链接
+#      被 `copytree` **解引用**成副本 → 类型检查恒定失败 → 自检基线就红。
+#      （本机 Windows 装的 `.bin/tsc` 恰好**本来就是**副本 → 症状一模一样。）
+#
+#    `node_modules/typescript/bin/tsc` 的相对 require 相对**它自己的真实路径**
+#    解析 → 永远指向 `typescript/lib/tsc.js` → **与形态无关**。
+#
+# ⚠️ 另一个坑：直接执行那个 shim 会走 shebang（`#!/usr/bin/env node`）→
+#    依赖 **PATH 里有 node**；而 Windows 上 node（nvm4w）常常**不在 PATH**。
+#    → 统一用门禁自己找到的 `"$NODE"` 去跑入口。
 find_tsc() {
-  if [ -x "$TS_DIR/node_modules/.bin/tsc" ]; then
+  if [ -f "$TS_DIR/node_modules/typescript/bin/tsc" ]; then
+    printf '%s\n' "$TS_DIR/node_modules/typescript/bin/tsc"
+    return 0
+  fi
+  if [ -f "$TS_DIR/node_modules/.bin/tsc" ]; then
     printf '%s\n' "$TS_DIR/node_modules/.bin/tsc"
     return 0
   fi
@@ -261,7 +288,13 @@ fi
 
 ro_info "运行类型检查（tsc --noEmit） ..."
 set +e
-(cd "$TS_DIR" && "$TSC" --noEmit)
+if [ "$TSC" = "$TS_DIR/node_modules/typescript/bin/tsc" ]; then
+  # 用门禁自己找到的 node 去跑入口 →
+  #   既不依赖 shim 的 shebang，也不依赖 PATH 里有 node（Windows 上 node 常不在 PATH）。
+  (cd "$TS_DIR" && "$NODE" "$(to_native_path "$TSC")" --noEmit)
+else
+  (cd "$TS_DIR" && "$TSC" --noEmit)
+fi
 TSC_RC=$?
 set -e
 if [ "$TSC_RC" -ne 0 ]; then

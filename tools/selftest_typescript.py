@@ -11,7 +11,7 @@
 一道「守卫自检」如果只跑基线，绿的只是「基线绿」，
 证明不了「它能不能拦住回归」。
 
-所以这里造 **17 条变异**，逐条要求门禁给出正确判定 **并点名正确的理由**：
+所以这里造 **19 条变异**，逐条要求门禁给出正确判定 **并点名正确的理由**：
 
   · 基线绿（不改任何东西）
   · 三端常量各自漂移（TS / Kotlin / Swift）
@@ -20,15 +20,21 @@
   · 工程契约被改（运行时依赖 / 可擦除语法）
   · CI 接线被删 / 接了两处
   · Core 算法被改坏
-  · **golden runner 入口失效**（重注入本仓真踩过的那个缺陷）
+  · **golden runner 入口失效**（重注入本仓真踩过的那个缺陷，
+    但**改成与平台无关**的形态 —— 历史形态在 POSIX 上恰好拼对、根本不生效）
   · golden 输出格式被改坏
   · 单测空转
   · **三端同时漂移**（静态对账**看不出来**，只能靠冻结向量兜住）
   · 端特有成员未登记
+  · **哨兵被摘掉**（不许无限套娃）
+  · **类型检查入口又依赖 `.bin/tsc` 形态**（不许依赖平台相关的派生产物）
 
 最后一条（M17）是本自检的**核心**：把三端**同时**改成同一个错值，
 静态对账会判「三端一致」而**放行** —— 这正是「两端集合相等不等于抽取是对的」。
 只有冻结向量的 expect 能抓住它。**没有这一条，自检就只是自欺欺人。**
+
+⚠️ **每一条变异都必须与平台无关**（2026-11-03 CI 首次真跑暴露的教训）：
+平台相关的变异在 CI 上会「假绿」或「假红」，两种都会把门禁的可信度悄悄毁掉。
 
 用法
 ----
@@ -47,6 +53,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -241,10 +248,24 @@ def m_runner_entry_broken(root: str) -> None:
     Windows 上 `file://D:/...` ≠ `file:///D:/...` → 入口永不触发 →
     进程以 0 退出但**什么也没产出**。
     → 门禁必须靠「输出文件存在 + 行数 == 用例数」把它抓住。
+
+    ⚠️ **这条变异必须与平台无关** —— 这是本仓 2026-11-03 CI 首次真跑暴露的
+    第二个独立缺陷：
+
+    历史上那个缺陷**只在 Windows 上显形**：POSIX 上 `file://` + `/abs/path`
+    **恰好**等于 `file:///abs/path`（斜杠数正好对上）→ 照抄历史形态的变异
+    在 Linux 上**根本不生效** → 门禁不会红 → 自检在 CI 上判「这条变异没被抓住」。
+
+    （当时 CI 上 M12 报的是「类型检查失败」，那只是**另一处缺陷的输出把它淹没了**；
+      等类型检查修好，M12 会从「被淹没」变成「变异没生效」继续红。）
+
+    → 这里保留「手工拼 `file://`、斜杠数不对」这个缺陷形状，
+      但让它在**所有平台**都拼错：额外去掉开头的 `/`
+      （POSIX 少一个斜杠、Windows 本来就少一个斜杠）。
     """
     patch(root, "core/typescript/src/golden-runner.ts",
           "import.meta.url === pathToFileURL(process.argv[1]).href",
-          'import.meta.url === `file://${process.argv[1].replace(/\\\\/g, "/")}`')
+          r'import.meta.url === `file://${process.argv[1].replace(/\\/g, "/").replace(/^\//, "")}`')
 
 
 def m_output_format(root: str) -> None:
@@ -300,6 +321,47 @@ def m_sentinel_removed(root: str) -> None:
     patch(root, "scripts/check-typescript.sh",
           'if [ "${RO_TS_SELFTEST:-1}" != "1" ]; then',
           'if [ "${RO_TS_SELFTEST:-1}" == "__never__" ]; then')
+
+
+# 门禁里 `find_tsc()` 的**两个候选入口**（顺序敏感）。
+# M19 变异要把它们**对调** → 门禁又去依赖 `.bin/tsc` 的形态。
+_FIND_TSC_HEAD = r"""  if [ -f "$TS_DIR/node_modules/typescript/bin/tsc" ]; then
+    printf '%s\n' "$TS_DIR/node_modules/typescript/bin/tsc"
+    return 0
+  fi
+  if [ -f "$TS_DIR/node_modules/.bin/tsc" ]; then
+    printf '%s\n' "$TS_DIR/node_modules/.bin/tsc"
+    return 0
+  fi
+"""
+
+_FIND_TSC_HEAD_SWAPPED = r"""  if [ -f "$TS_DIR/node_modules/.bin/tsc" ]; then
+    printf '%s\n' "$TS_DIR/node_modules/.bin/tsc"
+    return 0
+  fi
+  if [ -f "$TS_DIR/node_modules/typescript/bin/tsc" ]; then
+    printf '%s\n' "$TS_DIR/node_modules/typescript/bin/tsc"
+    return 0
+  fi
+"""
+
+
+def m_tsc_entry_depends_on_bin(root: str) -> None:
+    """类型检查入口又依赖 `.bin/tsc` 的形态 → 必须红。
+
+    ⚠️ **这条变异必须与平台无关**，否则它会**假绿**：
+
+    临时树里的 `.bin/tsc` 被 `materialize_hostile_bin_tsc()` **主动**做成了
+    「普通文件副本」（最坏形态）。若门禁优先选它 → 那条 `require('../lib/tsc.js')`
+    会从 `.bin/` 解析 → 找不到 `node_modules/lib/tsc.js` → tsc 退出码 1 →
+    门禁红。**在 Linux 与 Windows 上都成立**。
+
+    → 反过来说：如果哪天这条变异在某个平台上不红了，
+      说明 `materialize_hostile_bin_tsc()` 没生效（形态没被做坏），
+      **不是**说明门禁变好了。
+    """
+    patch(root, "scripts/check-typescript.sh",
+          _FIND_TSC_HEAD, _FIND_TSC_HEAD_SWAPPED)
 
 
 CASES = [
@@ -378,6 +440,10 @@ CASES = [
     {"id": "M18", "name": "**哨兵被摘掉** → 必须当场报红并点名「递归」，不许无限套娃",
      "mutate": m_sentinel_removed, "rc": 1,
      "must": ["[FAIL]", "递归"], "must_not": []},
+
+    {"id": "M19", "name": "类型检查入口又依赖 `.bin/tsc` 形态 → 必须红并点名「类型检查失败」",
+     "mutate": m_tsc_entry_depends_on_bin, "rc": 1,
+     "must": ["[FAIL]", "类型检查失败"], "must_not": []},
 ]
 
 
@@ -397,11 +463,87 @@ def build_tree(dest: str) -> None:
     if COPY_NODE_MODULES:
         src = os.path.join(REPO_ROOT, "core", "typescript", "node_modules")
         if os.path.isdir(src):
-            shutil.copytree(
-                src, os.path.join(dest, "core", "typescript", "node_modules"),
-                dirs_exist_ok=True)
+            dst = os.path.join(dest, "core", "typescript", "node_modules")
+            # ⚠️ **拷贝要保形**（`symlinks=True`）：
+            #
+            #    Linux 上 npm 装的 `node_modules/.bin/tsc` 是**符号链接** →
+            #    `../typescript/bin/tsc`，而那个文件的内容是 `require('../lib/tsc.js')`。
+            #    `copytree` 默认 `symlinks=False` 会**解引用**它 → 拷成**普通文件副本** →
+            #    它的相对 require 从 `typescript/bin/` 变成了 `.bin/` →
+            #    找不到 `node_modules/lib/tsc.js` → node 加载失败 → `tsc` 退出码 1。
+            #
+            #    ⚠️ 但**保形不是门禁可以依赖的前提**：
+            #    `.bin/tsc` 的形态由 npm 在哪个平台怎么装决定（符号链接 / cmd shim /
+            #    POSIX shell shim / 手工拷贝的普通副本），门禁若拿它当入口，
+            #    就会在某种形态下必然失败（2026-11-03 CI 首次真跑就栽在 Linux 上；
+            #    本机 Windows 装的恰好**本来就是**副本 → 症状一模一样）。
+            #    → 门禁改用**包内真实入口** `node_modules/typescript/bin/tsc`
+            #      （相对 require 相对它自己的真实路径解析 → 与形态无关）。
+            #    → 并且临时树里**主动**把 `.bin/tsc` 做成最坏形态（见下），
+            #      让「门禁不依赖 `.bin` 形态」这条性质在**任何平台**都能被本地基线覆盖。
+            try:
+                shutil.copytree(src, dst, dirs_exist_ok=True, symlinks=True)
+            except (OSError, shutil.Error):
+                # Windows 上没有 symlink 权限 → 退回「解引用」拷贝。
+                # ⚠️ **必须先清掉半成品**：copytree 失败会留下**部分树**，
+                #    直接重拷会与残留混在一起 → 临时树不再是「干净基线」。
+                shutil.rmtree(dst, ignore_errors=True)
+                shutil.copytree(src, dst, dirs_exist_ok=True, symlinks=False)
+            materialize_hostile_bin_tsc(dst)
         else:
             print("[NOTE] node_modules 不存在 → 类型检查那一环在临时树里走 SKIP")
+
+
+def materialize_hostile_bin_tsc(node_modules: str) -> None:
+    """把临时树里的 `node_modules/.bin/tsc` 强行变成「**普通文件副本**」。
+
+    ⚠️ **为什么要在临时树里主动制造这个形态**：
+
+    `.bin/tsc` 的形态取决于 npm 在哪个平台怎么装：
+
+    | 平台 / 手法            | `.bin/tsc` 的形态                    |
+    |------------------------|-------------------------------------|
+    | Linux（`npm ci`）      | **符号链接** → `../typescript/bin/tsc` |
+    | Windows（`npm`）       | `.cmd` shim + POSIX shell shim        |
+    | `copytree` 解引用      | **普通文件副本**                      |
+    | 手工拷贝                | **普通文件副本**                      |
+
+    副本的内容是 `require('../lib/tsc.js')`，这条**相对 require** 相对
+    「副本自己所在的目录」解析：
+
+    * 副本在 `typescript/bin/` → `typescript/lib/tsc.js` ✅
+    * 副本在 `.bin/`           → `node_modules/lib/tsc.js` ❌ **不存在**
+
+    → 拿 `.bin/tsc` 当入口的写法在这种形态下**必然失败**。
+
+    为什么不能只靠「本机恰好是坏的」来发现问题：
+
+    * 如果临时树里 `.bin/tsc` 恰好是**好的**（Linux + 保形拷贝），
+      那么「门禁依赖了 `.bin` 形态」这件事**根本测不出来** ——
+      变异用例会**假绿**，而 CI 上却会炸。
+    * 反过来，如果临时树里它是**坏的**，而门禁已经改用包内真实入口，
+      基线就仍然绿 —— 说明门禁**不依赖**形态 ✅。
+
+    → 所以这里**主动**把临时树做成最坏形态：让这条性质在**任何平台**
+      都被本地基线覆盖，也被 M19 变异覆盖。
+    """
+    bin_tsc = os.path.join(node_modules, ".bin", "tsc")
+    real_tsc = os.path.join(node_modules, "typescript", "bin", "tsc")
+    if not os.path.lexists(bin_tsc) or not os.path.isfile(real_tsc):
+        return
+    if os.path.islink(bin_tsc):
+        # ⚠️ **必须先删链接本身**：直接 copy 会**穿过符号链接**写坏真入口。
+        os.remove(bin_tsc)
+    # copy2 保留权限位 → Linux 上仍是 755 → 直接执行也可用（失败原因跨平台一致）。
+    shutil.copy2(real_tsc, bin_tsc)
+    try:
+        # ⚠️ **显式钉死可执行位**：
+        #    若源文件不是 755，副本就不可直接执行 → M19 的失败原因会变成
+        #    「Permission denied」（退出码 126）而不是「Cannot find module」（退出码 1）
+        #    → **跨平台的失败理由不一致**，会让「点名了正确的理由」这条判据失真。
+        os.chmod(bin_tsc, 0o755)
+    except OSError:
+        pass
 
 
 def snapshot(root: str) -> dict:
@@ -483,9 +625,22 @@ def main() -> int:
                 print("[FAIL] %s %s" % (case["id"], case["name"]))
                 for problem in problems:
                     print("       · %s" % problem)
-                tail = [ln for ln in output.splitlines() if "[FAIL]" in ln or "HIT" in ln]
-                for line in tail[:6]:
-                    print("       | %s" % line.strip()[:160])
+                # ⚠️ **诊断不能只挑 `[FAIL]` 行** ——
+                #    那会把**真正的错误行**过滤掉
+                #    （`node:internal/modules/cjs/loader` / `error TS2304: ...`），
+                #    只剩下「类型检查失败（退出码 1）」这种**没法定位**的结论 ——
+                #    而「报错离原因很远」正是本仓反复吃亏的那一类。
+                #    → **先捞错误行**，再给 `[FAIL]` 行，都没有就给尾部。
+                lines = output.splitlines()
+                errs = [ln for ln in lines
+                        if re.search(r"error TS|error:|Error:|Cannot find|not found|"
+                                     r"loader|ENOENT|Traceback", ln)]
+                fails = [ln for ln in lines if "[FAIL]" in ln or "HIT" in ln]
+                shown = (errs + fails)[:10]
+                if not shown:
+                    shown = lines[-12:]
+                for line in shown:
+                    print("       | %s" % line.strip()[:200])
             else:
                 passed += 1
                 print("[PASS] %s %s" % (case["id"], case["name"]))
