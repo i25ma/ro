@@ -49,8 +49,9 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 try:
     import gen_plan_vectors as gpv
+    import tsscan
 except ImportError as exc:  # pragma: no cover
-    print("[FAIL] 导入 tools/gen_plan_vectors.py 失败：%s" % exc, file=sys.stderr)
+    print("[FAIL] 导入 tools/gen_plan_vectors.py / tools/tsscan.py 失败：%s" % exc, file=sys.stderr)
     raise
 
 # ---------------------------------------------------------------------------
@@ -405,41 +406,12 @@ def check_constants(root: str) -> list[str]:
 def _strip_ts_comments(text: str) -> str:
     """剥掉 TS 的行注释与块注释（保留字符串字面量里的内容）。
 
-    为什么必须剥：**注释里出现 `node:crypto` 是合法的说明文字**，
-    而「源码里真的 import 了 `node:crypto`」才是缺陷。
-    不剥就会误报 —— 而**会误报的门禁比没有门禁更坏**。
+    ⚠️ **实现搬到了 `tools/tsscan.py`** —— 「怎么把 TS 源码变成可扫描的文本」
+    这类判定**必须只定义一次**（定义两次 = 两份真源 = 迟早漂，
+    而漂的方向通常是「以为都守住了，其实有一条没扫到」）。
+    这里保留一个薄壳，只为不改动下面所有调用点。
     """
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            j = text.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-            continue
-        if ch in "\"'`":
-            quote = ch
-            out.append(ch)
-            i += 1
-            while i < n:
-                out.append(text[i])
-                if text[i] == "\\" and i + 1 < n:
-                    out.append(text[i + 1])
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    i += 1
-                    break
-                i += 1
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    return tsscan.strip_ts_comments(text)
 
 
 #: `src/` 里**绝对不许**出现的东西（全部是「H5 场景零原生桥」的破口）。

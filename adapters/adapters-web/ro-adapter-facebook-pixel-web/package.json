@@ -1,0 +1,22 @@
+{
+  "name": "@ro/adapter-facebook-pixel-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RO Web 适配器：Facebook Pixel —— 初始化时机由 RO Core 编排，适配器只负责怎么调",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}

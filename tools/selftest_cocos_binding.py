@@ -44,6 +44,10 @@ ROOT = os.path.dirname(HERE)
 FILES = [
     "tools/check_cocos_binding.py",
     "tools/gen_plan_vectors.py",
+    # ⚠️ **共用模块也要进临时树** —— 检查器 import 它，
+    #    漏了它 → 临时树里报「No module named tsscan」→
+    #    **基线红** → 整套变异验证失去意义（而「基线红」会被误读成「变异没抓住」）。
+    "tools/tsscan.py",
     "golden/plan/vectors.json",
     "core/bindings/cocos/package.json",
     "core/bindings/cocos/tsconfig.json",

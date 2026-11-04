@@ -64,8 +64,9 @@ import {
 } from "../../../typescript/src/abi.ts";
 import type { RoAction, RoPlan, RoSdkEntry, RoState } from "../../../typescript/src/abi.ts";
 import { onEvent } from "../../../typescript/src/core.ts";
+import { createRoAdapterRegistry } from "../../../../adapters/adapter-api-ts/src/index.ts";
+import type { RoAdapterRegistry } from "../../../../adapters/adapter-api-ts/src/index.ts";
 import type {
-  RoAdapter,
   RoAdapterContext,
   RoLogger,
   RoOptions,
@@ -133,8 +134,16 @@ export class RoOrchestrator implements RoRuntime {
   /** 每个 entry 的 `adapter_id`（下标与 `plan.entries` 一一对应）。 */
   private readonly adapterIds: number[];
 
-  /** `sdk_id` → 适配器。 */
-  private readonly adapters: Map<number, RoAdapter>;
+  /**
+   * `sdk_id` → 适配器。
+   *
+   * > ⚠️ **这里用的是 SPI 那份注册表**（`adapters/adapter-api-ts/`），
+   * >   **不是**本文件自己建的一张 Map ——
+   * >   自己建一份就等于「注册表语义」有两处实现，
+   * >   而两处迟早漂（例如「同一个 `sdk_id` 注册两次」该抛还是该覆盖，
+   * >   只有注册表那一处说了算，见 `spec/adapter-interface.md` §3.3.3）。
+   */
+  private readonly registry: RoAdapterRegistry;
 
   /** `sdk_id` → entries 下标（宿主自己建表，避免每次遍历）。 */
   private readonly entryIndexBySdkId: Map<number, number>;
@@ -171,10 +180,7 @@ export class RoOrchestrator implements RoRuntime {
     this.loginConditionTimeoutMs =
       options.loginConditionTimeoutMs ?? deriveLoginConditionTimeoutMs(this.plan);
 
-    this.adapters = new Map();
-    for (const adapter of options.adapters ?? []) {
-      this.adapters.set(adapter.sdkId, adapter);
-    }
+    this.registry = createRoAdapterRegistry(options.adapters ?? []);
 
     this.entryIndexBySdkId = new Map();
     const entries = this.plan?.entries ?? [];
@@ -262,7 +268,9 @@ export class RoOrchestrator implements RoRuntime {
   dispose(): void {
     this.disposed = true;
     this.waitingSinceMs = -1;
-    this.adapters.clear();
+    // ⚠️ 注册表是**不可变**的（SPI 的契约），所以这里**没有** `clear()` 可调。
+    //   `dispose()` 的语义是「不再派发」，不是「释放适配器引用」——
+    //   适配器由调用方持有，宿主没有替它做主的道理。
   }
 
   // ------------------------------------------------------------------ 内部
@@ -305,7 +313,7 @@ export class RoOrchestrator implements RoRuntime {
 
   /** 执行一次 init（转发给适配器；**适配器抛异常不得带崩宿主**）。 */
   private executeInit(entry: RoSdkEntry, adapterId: number): void {
-    const adapter = this.adapters.get(entry.sdkId);
+    const adapter = this.registry.get(entry.sdkId);
     if (adapter === undefined) {
       this.log("warn", `sdk_id ${entry.sdkId} 没有注册适配器 —— 跳过初始化`);
       return;

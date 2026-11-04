@@ -48,6 +48,20 @@
 `RoAdapterFactory` / `RoAdapterRegistry` / `RoAdapterDeclaration` / `RoConsentHook` /
 `RoIosPlatformGuard`）**全仓只允许存在一份定义**。
 
+**「唯一真源」是按平台分的**——每个平台有它自己的 SPI 声明语言，
+但**每个平台内部只允许有一份**：
+
+| 平台 | SPI 真源位置 | 形态 | 谁在消费 |
+|---|---|---|---|
+| Kotlin / Android | `ro/adapters/adapter-api/` | artifact `com.ro.adapters:adapter-api` | 8 个适配器模块、conformance 套件、模板工程、运行时（`ro/core/kotlin`） |
+| Swift / iOS | `ro/core/swift/Sources/RoAdapterKit/` | SwiftPM target `RoAdapterKit` | Swift 适配器、`ro/core/swift` 运行时 |
+| **TypeScript / Web** | `ro/adapters/adapter-api-ts/` | npm 包 `@ro/adapter-api` | Web 适配器、`@ro/cocos`（**再导出**，不另立一份） |
+
+> ⚠️ **三份 SPI 是三份「声明」，不是三份「语义」**——
+> 它们的字段语义必须**逐条对得上**（见 §3.1 / §3.2 / §3.3 的对照表）。
+> 物理形态不要求一致（这与 Core ABI 的处理原则相同，见 [`core-abi.md`](core-abi.md) §2），
+> 但**语义分叉**就是 bug —— 例如「Web 端忘了 `timeoutMs`」会让超时预算失去上界。
+
 | 事实 | 说明 |
 |---|---|
 | **真源位置** | `ro/adapters/adapter-api/`（artifact `com.ro.adapters:adapter-api`） |
@@ -122,6 +136,103 @@ public protocol RoAdapter {
 
 > **两端字段语义一致即可，物理形态不要求一致**——这与 Core ABI 的处理原则相同
 > （见 [`core-abi.md`](core-abi.md) §2）。
+
+### 3.3 Web / TypeScript
+
+> **真源**：`ro/adapters/adapter-api-ts/`（npm 包 `@ro/adapter-api`）。
+> 这是 §3.0 那张表里 TypeScript 那一行的落点 —— **全仓只允许这一份**。
+
+```ts
+/** 一次 init 的上下文（交给适配器）。 */
+export interface RoAdapterContext {
+  readonly sdkId: number;      // 这个适配器负责的 sdk_id
+  readonly adapterId: number;   // 来自 plan.bin 的 adapter_id
+  readonly trigger: number;     // 命中的 trigger：0=consent 1=firstFrame 2=idle 3=manual
+  readonly reason: number;      // Core 给出的 reason（8..11 = 对应的 trigger 原因）
+  readonly timeoutMs: number;   // 本次 init 的超时预算（毫秒）
+  readonly nowMs: number;       // 本次 init 发起时的时刻（毫秒）
+}
+
+/** JS 侧的 SDK 适配器。 */
+export interface RoAdapter {
+  readonly sdkId: number;
+  init(context: RoAdapterContext): void | Promise<void>;
+}
+
+/** 适配器注册表（零反射）。 */
+export interface RoAdapterRegistry {
+  get(sdkId: number): RoAdapter | undefined;
+  readonly sdkIds: number[];
+}
+
+/** 造一个注册表；同一个 sdk_id 注册两次会**当场抛异常**。 */
+export function createRoAdapterRegistry(
+  adapters: readonly RoAdapter[],
+): RoAdapterRegistry;
+```
+
+#### 3.3.1 与 Kotlin / Swift 的字段对照
+
+| 概念 | Kotlin / Android | Swift / iOS | TypeScript / Web |
+|---|---|---|---|
+| `sdkId` | `val sdkId: Int` | `var sdkId: Int { get }` | `readonly sdkId: number` |
+| `requiresMainThread` | `val requiresMainThread: Boolean` | `var requiresMainThread: Bool { get }` | **不存在**（见下） |
+| init 入口 | `init(context: Context, timeoutMs: Int)` | `initialize(timeoutMs: Int) throws` | `init(context: RoAdapterContext)` |
+| 失败语义 | 抛异常 | `throws` | 抛异常 / 返回 rejected Promise |
+| 注册表 | `RoAdapterFactory`（零反射显式映射） | `RoAdapterRegistry` | `createRoAdapterRegistry()`（显式数组） |
+
+#### 3.3.2 Web 端的三个**刻意差异**
+
+这三条**不是漏项**，每一条都有理由：
+
+1. **没有 `requiresMainThread`。**
+   浏览器是单线程的 —— JS 里**没有「主线程」这回事**。
+   「要不要在主线程初始化」这个信息在 Web 端由**计划**携带
+   （`plan.bin` 的 `on_main_thread` 位），由**宿主**读，不是适配器声明的。
+
+2. **`timeoutMs` 在 `context` 里，而不是单独一个参数。**
+   超时预算与 Kotlin 端完全同源：由**宿主**算
+   `min(entry.timeout_ms, 剩余预算)` 再传给适配器 ——
+   适配器**不读时钟**（§5.1 第 3 条）。
+   放进 context 只是少一个参数，语义不变。
+
+3. **init 可以返回 `Promise`。**
+   Web 端的 SDK 初始化经常是异步的。宿主**必须** `await`（或显式处理 rejection）
+   —— 与 Kotlin 端「宿主负责异常隔离」是同一条义务（§4.1）。
+
+#### 3.3.3 Web 端的注册与发现
+
+Web 端**没有构建期代码生成**（也没有 Gradle composite build），
+注册表就是**一个显式数组**：
+
+```ts
+const registry = createRoAdapterRegistry([
+  createGa4Adapter({ measurementId: "G-XXXX" }),
+  createFacebookPixelAdapter({ pixelId: "1234567890" }),
+]);
+```
+
+> ⚠️ **同一个 `sdk_id` 注册两次会当场抛异常** ——
+> 静默「后者覆盖前者」会让「初始化了错误的适配器」这件事**完全看不出来**。
+> Kotlin 端的重复注册在**编译期**就暴露了（显式 `when` 映射）；
+> JS 没有编译期 → 只能**当场**炸。
+
+**未注册的 `sdk_id`** → `registry.get(sdkId)` 返回 `undefined` → 宿主上报
+`ro.sdk.init.end(result=exception, result_detail="adapter_not_found")`，**不崩溃**
+（语义与 Kotlin / Swift 端一致，见 §7）。
+
+#### 3.3.4 Web 端的**构造期零调用**
+
+**构造适配器不得触发任何 SDK 调用。**
+`createGa4Adapter({ measurementId })` 只是**记住参数**；
+真正调 `gtag("config", …)` 的时机**只能**是 `init()` 被宿主调用时。
+
+> **为什么这是硬约束**：
+> 「初始化时机可编排」是 RO 的**核心价值**——
+> 如果适配器在构造时就把 SDK 初始化了，那么「用户同意之前不初始化」这条承诺
+> **在架构上就已经失效**，而且这种失效**从代码里看不出来**
+> （`new Ga4Adapter(...)` 看起来什么都没干）。
+> → 这条由 `scripts/check-web-adapters.sh` 的静态扫描**机械守住**。
 
 ---
 
@@ -261,6 +372,11 @@ object RoAdapterRegistry {
 **未注册的 `adapter_id`** → 宿主上报 `ro.sdk.init.end(result=exception, result_detail="adapter_not_found")`，
 **不崩溃**。
 
+**Web / TypeScript 端**的注册形态见 §3.3.3：没有构建期生成，注册表就是**显式数组**
+（`createRoAdapterRegistry([...])`），重复 `sdk_id` **当场抛异常**；
+未注册 → `get()` 返回 `undefined` → 同样上报 `adapter_not_found` 且不崩溃。
+**语义与移动端一致，只是发现时机不同。**
+
 ---
 
 ## 8. conformance 套件（`adapters/conformance/`）
@@ -295,6 +411,21 @@ object RoAdapterRegistry {
 6. `ro-cli validate` → `ro-cli build` → 真机验证。
 
 **预计耗时**：步骤 1–2 共 10 分钟，步骤 3–4 约 1.5 人天，步骤 5–6 约 0.5 人天。
+
+**Web / TypeScript 端**（主计划 T7.5）走的是**另一条分支**，因为它没有 Gradle / 构建期生成：
+
+1. 在 `sdk-enum.json` 追加 SDK（拿新 `sdk_id`），
+   并在它的 `init_anchors` 里加一条 `platform: "web"` 的锚点
+   （`symbol` = SDK 的全局入口名，`method` = 初始化方法名）。
+2. 在 `adapter-enum.json` 追加 adapter（`platform: "web"`），拿新 `adapter_id`。
+3. 在 `adapters/adapters-web/` 下建 `ro-adapter-<sdk>-web/` 包，
+   实现 `RoAdapter`（从 `@ro/adapter-api` import，**不许自己定义一份**）。
+4. 写单测（**零网络**：用假的 `gtag` / `fbq` 替身断言调用形态）。
+5. `scripts/check-web-adapters.sh` → 绿。
+
+> ⚠️ **步骤 1 的 `init_anchors` 不是文档** —— 它是**被机器读的事实**：
+> 门禁会拿它与源码对账（源码里必须有那个 `symbol`，必须有那个 `method` 字面量）。
+> 写成文档里的「描述」而不落进这张表 → 门禁无从校验 → 表与实现会漂。
 
 ---
 

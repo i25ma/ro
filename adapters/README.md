@@ -13,7 +13,9 @@
 | 路径 | 内容 | 是否进客户端产物 |
 |---|---|---|
 | `adapter-api/` | 共享接口：`RoAdapter` / `RoContext` / `RoAdapterException` / `RoAdapterFactory` / `RoAdapterDeclaration` / `RoConsentHook` / `RoIosPlatformGuard` | ✅ 进 |
+| `adapter-api-ts/` | **TypeScript 版适配器 SPI**（Web 端唯一真源）：`RoAdapter` / `RoAdapterContext` / `RoAdapterRegistry` / `createRoAdapterRegistry` | ✅ 进 |
 | `adapters/ro-adapter-<sdk>-<platform>/` | **8 个真实适配器**（4 个 SDK × 2 个平台），每个一个独立 artifact | ✅ 进（按需） |
+| `adapters-web/` | **Web 端（TypeScript）适配器**：`ro-adapter-ga4-web` / `ro-adapter-facebook-pixel-web` + 编排端到端用例 | ✅ 进（按需） |
 | `adapters/registry/` | 构建期生成风格的注册表（`create(adapterId)`，**零反射**） | ✅ 进 |
 | `stubs/` | 第三方 SDK 的 **编译期替身** | ❌ **不进**（`compileOnly`） |
 | `testkit/` | 零依赖断言 + `main()` 测试运行器 | ❌ 不进 |
@@ -59,6 +61,30 @@ iOS 的 **可交付产物是 Swift 实现**（`ro/core/swift`，由 core owner �
 
 它 **不进 iOS 产物**。iOS 侧的 `RoAdapter` 是 Swift 协议（spec §3.2），字段语义与 Kotlin 端一致。
 
+### Web 端适配器（TypeScript · 主计划 T7.5）
+
+Web 端有**自己的 SPI 与自己的适配器目录**：
+
+| | 位置 | 说明 |
+|---|---|---|
+| **SPI 唯一真源** | `adapters/adapter-api-ts/` | TypeScript 版 `RoAdapter` / `RoAdapterContext` / `RoAdapterRegistry` —— **对等物**是 Kotlin 的 `adapter-api/`（见 [`spec/adapter-interface.md`](../spec/adapter-interface.md) §3.0 / §3.3） |
+| **适配器** | `adapters/adapters-web/ro-adapter-<sdk>-web/` | `ro-adapter-ga4-web`（`sdk_id 9` / `adapter_id 18`）与 `ro-adapter-facebook-pixel-web`（`sdk_id 10` / `adapter_id 19`） |
+| **编排端到端用例** | `adapters/adapters-web/test/` | 证明「**初始化时机可编排**」：同一份计划里 GA4 等 `consent`、Facebook 等 `firstFrame` → 同意那一刻只初始化前者，首帧到达才初始化后者 |
+
+**为什么 SPI 要单独一个包，而不放进某个绑定包里**：
+把 SPI 放在 Cocos 包里会让「通用 Web 适配器」反过来依赖一个 Cocos 包 ——
+**那种依赖方向是错的**。所以 `@ro/cocos` 改为**再导出** `adapter-api-ts` 的那份。
+
+**Web 端与移动端的三处刻意差异**（详见 spec §3.3.2）：
+
+| | Kotlin / Swift | TypeScript / Web |
+|---|---|---|
+| `requiresMainThread` | 有 | **没有** —— 浏览器是单线程的，「要不要在主线程」由**计划**携带（`plan.bin` 的 `on_main_thread` 位）、由**宿主**读 |
+| 超时预算 | 单独参数 | 在 `RoAdapterContext.timeoutMs` 里（**仍然是宿主算好的**，适配器不读时钟） |
+| init 失败 | 抛异常 | 抛异常 / 返回 rejected Promise |
+
+**门禁**：`scripts/check-web-adapters.sh`（三方对账 + 适配器红线扫描 + 编排端到端 + **31 条变异自检**）。
+
 ---
 
 ## 3. artifact 命名规范
@@ -67,9 +93,9 @@ iOS 的 **可交付产物是 Swift 实现**（`ro/core/swift`，由 core owner �
 ro-adapter-<sdk>-<platform>
 ```
 
-- `<platform>` ∈ `android` | `ios`
+- `<platform>` ∈ `android` | `ios` | `web`
 - 名字 **必须** 与 `spec/adapter-enum.json` 里的 `artifact` 完全一致，否则构建期报 `E010 ADAPTER_MISSING`；
-- 每个适配器一个独立 artifact（AAR / XCFramework）——**未使用的 SDK 不会进入游戏包体**，
+- 每个适配器一个独立 artifact（AAR / XCFramework / npm 包）——**未使用的 SDK 不会进入游戏包体**，
   这是 RO「包体增量 ≤120KB」承诺的实现基础。
 
 ---
@@ -115,6 +141,13 @@ ro-adapter-<sdk>-<platform>
 6. `ro-cli validate` → `ro-cli build` → 真机验证。
 
 **预计耗时 ≤2 人天**（详见模板 README 的分项估算）。
+
+**Web / TypeScript 端**走的是**另一条分支**（没有 Gradle、没有构建期生成）：
+在 `sdk-enum.json` 追加 SDK（并给它加一条 `platform: "web"` 的初始化锚点）→
+在 `adapter-enum.json` 追加 `platform: "web"` 的 adapter →
+在 `adapters/adapters-web/` 建包并实现 `RoAdapter`（**从 `@ro/adapter-api` 引入，不许自己定义一份**）→
+写单测 → `scripts/check-web-adapters.sh` 绿。
+详见 [`spec/adapter-interface.md`](../spec/adapter-interface.md) §9。
 
 ---
 

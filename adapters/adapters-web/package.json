@@ -1,0 +1,14 @@
+{
+  "name": "@ro/adapters-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RO Web 端适配器的**编排验证包**（不发布；只放跨适配器的端到端用例）",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}

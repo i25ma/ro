@@ -117,6 +117,18 @@
       "artifact": "ro-adapter-unity-ads-ios",
       "sdk_id": 8,
       "platform": "ios"
+    },
+    {
+      "adapter_id": 18,
+      "artifact": "ro-adapter-ga4-web",
+      "sdk_id": 9,
+      "platform": "web"
+    },
+    {
+      "adapter_id": 19,
+      "artifact": "ro-adapter-facebook-pixel-web",
+      "sdk_id": 10,
+      "platform": "web"
     }
   ]
 }

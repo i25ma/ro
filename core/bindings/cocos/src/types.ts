@@ -1,54 +1,32 @@
+// =============================================================================
+// RO Cocos 绑定 —— 对外类型
+//
+// ## SPI 在哪里
+//
+// **`RoAdapter` / `RoAdapterContext` 不在这里定义** —— 它们在
+// [`adapters/adapter-api-ts/`](../../../../adapters/adapter-api-ts/src/index.ts)
+// （TypeScript 版适配器 SPI 的**唯一真源**，对等物是 Kotlin 的 `adapters/adapter-api/`）。
+//
+// → 本文件只**再导出**它们。
+//   把 SPI 放在 Cocos 包里会让「通用 Web 适配器」反过来依赖一个 Cocos 包 ——
+//   那种依赖方向是错的。
+//
+// ## 本文件里剩下的都是 **Cocos / 运行期** 特有的类型
+//
+// 它们不属于适配器 SPI：SPI 只描述「适配器怎么被调用」，
+// 而运行期门面（`createRo` / `RoOptions` / `RoRuntime`）描述的是「宿主怎么用 Core」。
+// =============================================================================
+
 import type { RoPlan, RoState } from "../../../typescript/src/abi.ts";
+import type { RoAdapter } from "../../../../adapters/adapter-api-ts/src/index.ts";
 
-/**
- * 一次 init 的上下文（交给适配器）。
- *
- * ⚠️ **不要在这里放「宿主内部状态」**（掩码、同意态……）——
- *    适配器只需要知道「**为什么现在初始化我**」。
- */
-export interface RoAdapterContext {
-  /** 这个适配器负责的 `sdk_id`。 */
-  readonly sdkId: number;
-  /** 适配器编号（来自 `plan.bin` 的 `adapter_id`）。 */
-  readonly adapterId: number;
-  /** 命中的 trigger：`0=consent 1=firstFrame 2=idle 3=manual`。 */
-  readonly trigger: number;
-  /** Core 给出的 reason（`8..11` = 对应的 trigger 原因）。 */
-  readonly reason: number;
-  /** 本次 init 的超时预算（毫秒；来自计划的 `timeout_ms`）。 */
-  readonly timeoutMs: number;
-  /** 本次 init 发起时的时刻（毫秒）。 */
-  readonly nowMs: number;
-}
-
-/**
- * JS 侧的 SDK 适配器。
- *
- * ## 与 Kotlin / Swift 的 `RoAdapter` 的对应关系
- *
- * | Kotlin / Swift | JS（本包） |
- * |---|---|
- * | `RoAdapter.init(context, timeoutMs)` | `init(context)`（超时预算在 `context.timeoutMs` 里） |
- * | `RoAdapterFactory`（零反射注册表） | 直接传数组（JS 没有反射，**注册表就是数组**） |
- * | `RoContext`（参数上下文） | `RoAdapterContext` |
- *
- * > ⚠️ **本包不依赖 Cocos 的 `cc` 模块** —— 适配器由用户自己写，
- * > Cocos 特有的东西（`cc.assetManager`、`cc.game`…）留在用户那一侧。
- * > 这就是「**H5 场景零原生桥**」的前提：整条链路都是纯 JS。
- */
-export interface RoAdapter {
-  /** 这个适配器负责的 `sdk_id`（与计划里的 `sdk_id` 对应）。 */
-  readonly sdkId: number;
-  /**
-   * 初始化这个 SDK。
-   *
-   * > Core **只决定「要不要初始化」**，具体怎么初始化是适配器的事
-   * > （core-abi.md §5.4：Core 的输出只有 init / skip 两种动作）。
-   *
-   * @param context 本次 init 的上下文。
-   */
-  init(context: RoAdapterContext): void | Promise<void>;
-}
+// ---- SPI 的再导出（**唯一真源**在 adapters/adapter-api-ts/）--------------------
+export type {
+  RoAdapter,
+  RoAdapterContext,
+  RoAdapterRegistry,
+} from "../../../../adapters/adapter-api-ts/src/index.ts";
+export { createRoAdapterRegistry } from "../../../../adapters/adapter-api-ts/src/index.ts";
 
 /** 日志级别。 */
 export type RoLogLevel = "info" | "warn" | "error";

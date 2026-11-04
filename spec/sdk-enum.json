@@ -227,6 +227,46 @@
           "signature": "initialize(Activity, UnityAdsLoadOptions, IUnityAdsInitializeListener)"
         }
       ]
+    },
+    {
+      "sdk_id": 9,
+      "id": "ga4",
+      "display_name": "Google Analytics 4",
+      "category": "analytics",
+      "managed": true,
+      "requires_consent_by_default": true,
+      "note": "managed 的覆盖范围 = web 平台（主计划 T7.5）。Web 端没有 Maven / CocoaPods 坐标，只有脚本坐标。",
+      "coordinates": {
+        "web": "https://www.googletagmanager.com/gtag/js"
+      },
+      "init_anchors": [
+        {
+          "platform": "web",
+          "symbol": "gtag",
+          "method": "config",
+          "signature": "config(measurementId, config?)"
+        }
+      ]
+    },
+    {
+      "sdk_id": 10,
+      "id": "facebook_pixel",
+      "display_name": "Facebook Pixel",
+      "category": "attribution",
+      "managed": true,
+      "requires_consent_by_default": true,
+      "note": "managed 的覆盖范围 = web 平台（主计划 T7.5）。Web 端没有 Maven / CocoaPods 坐标，只有脚本坐标。",
+      "coordinates": {
+        "web": "https://connect.facebook.net/en_US/fbevents.js"
+      },
+      "init_anchors": [
+        {
+          "platform": "web",
+          "symbol": "fbq",
+          "method": "init",
+          "signature": "init(pixelId)"
+        }
+      ]
     }
   ]
 }

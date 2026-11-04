@@ -448,6 +448,25 @@ test("没有注册适配器的 sdk_id → 记一条 warn，不崩", () => {
   assert.equal(ro.getState().executedMask, 1, "没有适配器也算已处理（不重复尝试）");
 });
 
+test("同一个 sdk_id 注册两个适配器 → **当场抛异常**（不静默覆盖）", () => {
+  // 契约见 `spec/adapter-interface.md` §3.3.3：
+  // JS 没有编译期 → 「同一个 sdk_id 注册两次」只能在**注册时**当场炸。
+  // 静默「后者覆盖前者」会让「初始化了错误的适配器」这件事**完全看不出来**。
+  const first = recorder(0);
+  const second = recorder(0);
+  assert.throws(
+    () =>
+      createRo({
+        plan: planOf([entry(0)]),
+        adapters: [first.adapter, second.adapter],
+      }),
+    /注册了多个适配器/,
+  );
+  // 两个适配器都**没有**被调用过 —— 抛异常发生在注册阶段，早于任何 init。
+  assert.equal(first.calls.length, 0);
+  assert.equal(second.calls.length, 0);
+});
+
 // ---- 12. 上下文与状态快照 ----------------------------------------------------
 
 test("适配器上下文：adapter_id 按 entry 下标取，trigger / reason 对得上", () => {

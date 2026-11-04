@@ -22,25 +22,26 @@
 #   8. check-golden.sh                  跨端 golden 一致性  硬门禁（实现未齐备时 SKIP）
 #   9. check-typescript.sh              TypeScript 端 Core  硬门禁（单测 + golden + 三端对账 + 类型检查 + 变异自检）
 #  10. check-cocos-binding.sh           @ro/cocos 绑定包   硬门禁（跨端对账 + 常量四方对账 + 包契约 + 类型检查 + 变异自检）
-#   9. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
-#  10. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
-#  11. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
-#  12. check-c-abi.sh                   C ABI 四方对账      硬门禁（Swift ↔ C 头 ↔ Unity 头 ↔ .mm）
-#  13. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
-#  14. check-sbom.sh                    SBOM 一致性      硬门禁（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
-#  15. check-xcframework.sh             XCFramework 打包  硬门禁（契约 ↔ Package.swift ↔ CI 接线）
-#  16. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
-#  17. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
-#  18. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
-#  19. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
-#  20. check-unity-conformance.sh         Unity 静态一致性 硬门禁（检查项编号范围**不写死**，由脚本从检查器的 SUMMARY 行取）+ 检查器自检
-#  21. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
-#  22. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
-#  23. check-shell-portability.sh         Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
-#  24. check-byte-hygiene.sh              字节卫生        硬门禁（编码 / 行尾 / 末尾换行 / 索引漂移 + 守卫自检）
-#  25. check-swift-build.sh               Swift 编译+测试 硬门禁（整包编译 + **全量**测试 + 空转判定 + 判定器自检）
-#  26. check-task-matrix.sh               任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
-#  27. check-naming.sh                    命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
+#  11. check-web-adapters.sh            Web 端适配器       硬门禁（三方对账 + 红线扫描 + 编排端到端 + 类型检查 + 变异自检）
+#  12. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
+#  13. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
+#  14. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
+#  15. check-c-abi.sh                   C ABI 四方对账      硬门禁（Swift ↔ C 头 ↔ Unity 头 ↔ .mm）
+#  16. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
+#  17. check-sbom.sh                    SBOM 一致性      硬门禁（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
+#  18. check-xcframework.sh             XCFramework 打包  硬门禁（契约 ↔ Package.swift ↔ CI 接线）
+#  19. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
+#  20. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
+#  21. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
+#  22. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
+#  23. check-unity-conformance.sh         Unity 静态一致性 硬门禁（检查项编号范围**不写死**，由脚本从检查器的 SUMMARY 行取）+ 检查器自检
+#  24. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
+#  25. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
+#  26. check-shell-portability.sh         Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
+#  27. check-byte-hygiene.sh              字节卫生        硬门禁（编码 / 行尾 / 末尾换行 / 索引漂移 + 守卫自检）
+#  28. check-swift-build.sh               Swift 编译+测试 硬门禁（整包编译 + **全量**测试 + 空转判定 + 判定器自检）
+#  29. check-task-matrix.sh               任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
+#  30. check-naming.sh                    命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
 #
 # 退出码
 # ------
@@ -160,6 +161,15 @@ run_one "check-typescript.sh" "TypeScript 端 Core（单测 + golden + 三端对
 #   · **单测真跑**（空转报红）+ **类型检查**
 #   · **变异自检** —— 注入缺陷 → 上面每一轮都必须报红并点名正确的理由
 run_one "check-cocos-binding.sh" "@ro/cocos 绑定包（跨端对账 + 包契约 + 变异自检）"
+# Web 端适配器（T7.5）。它管的是**这一族适配器自己的那一半**：
+#   · **三方对账** —— 目录名 ↔ `adapter-enum.json` ↔ 源码里的 `sdk_id` 常量，
+#     外加「枚举表登记的初始化锚点，源码里必须真的调」（表与实现漂了没人会发现）
+#   · **SPI 唯一真源** —— 适配器接口全仓只允许有一份
+#   · **适配器红线** —— 不得自行判断同意 / 不得读时钟 / 不得自己发请求 /
+#     不得按 sdk_id 分支 / 不得调用别的 SDK（`spec/adapter-interface.md` §5.1）
+#   · **单测真跑**（三个包：两个适配器 + **「初始化时机可编排」的端到端用例**）+ 类型检查
+#   · **变异自检** —— 注入缺陷 → 上面每一轮都必须报红并点名正确的理由
+run_one "check-web-adapters.sh" "Web 端适配器（对账 + 红线 + 编排端到端 + 变异自检）"
 run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "check-c-abi.sh" "C ABI 四方对账"
 run_one "check-crash-native.sh" "native 崩溃库对账"
