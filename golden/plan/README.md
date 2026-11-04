@@ -79,10 +79,20 @@
 ## 还没覆盖的
 
 - **Kotlin / Swift 两端还没有自己的 plan 解码向量断言**（下一步）。
-  ⚠️ 已知会红的点：Swift 的 `PlanLoader` **没有**校验
-  `requires_mask` 的未知位、`sdk_id` / `adapter_id` / `trigger` /
-  `on_condition_timeout` / `consent_mode` 的取值范围 ——
-  也就是说 Kotlin 会**整份拒绝**的畸形输入，Swift 会**照常加载**。
+  ⚠️ **已知会红的点（2026-11-04 逐行核实 —— 差异比早先那份清单更宽）**：
+  - **6 项取值域校验缺失**（Swift）：`consent_mode` / `sdk_id` / `adapter_id` /
+    `trigger` / `requires_mask` 未知位 / `on_condition_timeout`
+    —— 即 Kotlin 会**整份拒绝**的畸形输入，Swift 会**照常加载**；
+  - **3 项段长与越界的专门校验缺失**（Swift）：`static_len_too_small` /
+    `static_segment_overflow` / `dynamic_too_short` —— 会拒绝，但给不出向量要求的关键词；
+  - **1 项行为相反**：`dynamic_unknown_sdk` —— Kotlin / TS **整份拒绝**，
+    Swift **静默忽略并计数** → **必须由合同裁决**「改 Swift」还是「改规范 + 向量」；
+  - **拒绝理由形态不同**（Swift 给 typed error，另两端给中文理由串）
+    → runner 需要一层 `PlanLoadError → reason 关键词` 映射；
+  - **校验顺序不同**（Swift 的 `dynamic_offset` 提前）→ 顺序是契约，必须对齐。
   → 补断言时会把这份差异**逐条列出来**，由合同决定「改 Swift」还是「改规范」。
+  ⚠️ **补齐本身需要门禁**：`tools/check_cocos_binding.py` 的 constants 轮
+  **不含** `max_sdk_id` / `max_adapter_id` / 三个枚举上界 / 两个掩码允许位
+  → Swift 删掉这 6 项校验，**现有门禁一条都不会红**。
 - **`plan_id` 目前全是 16 个零字节** —— 规范说它应当是
   `uuidv5(NS_RO, static_hash)`，但**端上不校验**（只读出）→ 不影响解码。
