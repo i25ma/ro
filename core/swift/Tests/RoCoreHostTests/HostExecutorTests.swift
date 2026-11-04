@@ -81,13 +81,21 @@ final class HostExecutorTests: XCTestCase {
     }
 
     /// 找不到适配器 → 上报 `adapter_not_found`，**不崩溃**（spec §7）。
+    ///
+    /// ⚠️ **这个分支也要记一次连续失败**（2026-11-04 合同裁决）：
+    /// 「触发这个分支的，**不管什么端**都要记」→ Swift / Kotlin 两端同口径。
+    /// 此前 Kotlin 端**不记** → 两端的连续失败计数与**熔断时机**分叉：
+    /// 同一个「漏注册」的包，Android 永远不熔断，iOS 记满 3 次就熔断。
+    /// 这一条**两端都要有断言** —— 少了任何一端的断言，
+    /// 那一端把 `recordFailure` / `onFailure` 删掉都不会红（分叉会静默回来）。
     func testMissingAdapterDoesNotCrash() {
-        let (executor, _, _) = makeExecutor(adapters: [])
+        let (executor, _, guard_) = makeExecutor(adapters: [])
         let entry = RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue)
 
         let outcomes = executor.execute([initAction(0)], entries: [entry], adapterIds: [7])
         XCTAssertEqual(outcomes.first?.result, "exception")
         XCTAssertEqual(outcomes.first?.detail, "adapter_not_found")
+        XCTAssertEqual(guard_.consecutiveFailures(sdkId: 0), 1, "adapter_not_found 必须记一次连续失败")
     }
 
     // MARK: - 超时

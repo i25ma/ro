@@ -174,10 +174,34 @@ class HostExecutor(
         }
 
         // ③ 找适配器：未注册 → 上报 adapter_not_found，不崩溃。
+        //
+        //    ⚠️ **这里也要记一次连续失败**（`healthGuard.onFailure(sdkId)`）——
+        //    **2026-11-04 合同裁决**：「触发这个分支的，**不管什么端**都要记」。
+        //    Swift 端一直记（`HostExecutor.swift` 的 adapter_not_found 分支
+        //    在 `budget.consume(...)` 之前就 `healthGuard.recordFailure(sdkId:)`），
+        //    Kotlin 端此前**不记** → 两端的连续失败计数与**熔断时机**分叉：
+        //    同一个「漏注册」的包，Android 永远不熔断，iOS 记满 3 次就熔断。
+        //
+        //    为什么「适配器压根没被调用」也要记（这一条最容易判错）：
+        //    熔断计数器的输入是「**这个 SDK 的初始化没成功**」，
+        //    不是「适配器跑了没跑」→ 熔断要解决的是
+        //    「这个 SDK 在这台设备上一直起不来」——
+        //    「没注册适配器」正是「永远起不来」的一种，**不该**被排除在外。
+        //
+        //    ⚠️ 与「init 预算」的口径**不同**，别混成一条：
+        //    预算记的是**耗时** → 没调用就没耗时 → **不记**；
+        //    熔断记的是**失败** → 没调用照样是失败 → **要记**。
+        //    **两笔账不是一回事**（预算 = 冷启动时间；熔断 = 这个 SDK 坏没坏）。
+        //
+        //    ⚠️ `onFailure` 的返回值（本次是否刚好打开熔断）**这里不用** ——
+        //    Swift 端在同一个分支也**忽略**它 → 两端保持一致。
+        //    （「熔断打开时上报 `ro.sdk.circuit.open`」这条规范在 init 失败路径上的
+        //    缺口是**另一笔账**，已单独记进台账，不在这里顺手改。）
         val adapter = adapterFactory.create(sdkId, adapterId)
         if (adapter == null) {
             telemetry?.sdkInitEnd(sdkId, 0, TelemetryNames.RESULT_EXCEPTION, "adapter_not_found")
             recordInitResult(0, false)
+            healthGuard.onFailure(sdkId)
             return InitOutcome.ADAPTER_NOT_FOUND
         }
 

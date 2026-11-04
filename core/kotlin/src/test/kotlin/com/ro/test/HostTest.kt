@@ -958,6 +958,50 @@ fun hostSuite(r: TestRegistry) {
             Check.assertEquals("adapter_not_found", end[0].payload.resultDetail, "result_detail 应当是 adapter_not_found")
         }
 
+        test("执行层：找不到适配器 → **也要记一次连续失败**（2026-11-04 裁决，两端同口径）") {
+            // 合同裁决：「触发这个分支的，**不管什么端**都要记」。
+            // Swift 端一直记（`HostExecutor.swift` 的 adapter_not_found 分支），
+            // Kotlin 端此前不记 → 两端的连续失败计数与**熔断时机**分叉。
+            // ⚠️ 这一条**两端都要有断言** —— 少了任何一端的断言，
+            // 那一端把 `recordFailure` / `onFailure` 删掉都不会红（分叉会静默回来）。
+            val clock = FakeClock()
+            val guard = com.ro.core.host.HealthGuard(failureThreshold = 3)
+            val budget = BudgetExecutor(350)
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(emptyMap()),
+                healthGuard = guard,
+                budget = budget,
+                clock = clock,
+            )
+
+            // 第 1 次：记一次失败，不熔断。
+            Check.assertEquals(
+                HostExecutor.InitOutcome.ADAPTER_NOT_FOUND,
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 9),
+                "找不到适配器",
+            )
+            Check.assertEquals(1, guard.failureCount(0), "adapter_not_found 必须记一次连续失败")
+            Check.assertFalse(guard.isCircuitOpen(0), "第 1 次不许熔断")
+
+            // 第 2、3 次：计数继续涨；第 3 次刚好打开熔断（阈值 3）。
+            executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 9)
+            executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 9)
+            Check.assertEquals(3, guard.failureCount(0), "连续 3 次失败")
+            Check.assertTrue(guard.isCircuitOpen(0), "连续失败达到阈值 → 熔断打开")
+
+            // 第 4 次：熔断已打开 → 走 CIRCUIT_OPEN 分支（压根不再查适配器）。
+            Check.assertEquals(
+                HostExecutor.InitOutcome.CIRCUIT_OPEN,
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 9),
+                "熔断打开后不再尝试",
+            )
+            Check.assertEquals(3, guard.failureCount(0), "熔断打开后不再累加计数")
+
+            // ⚠️ **熔断记的是「失败」，init 预算记的是「耗时」—— 两笔账不是一回事**：
+            // 「适配器压根没被调用」→ 没有耗时 → **预算不许动**（同一个 budget 实例）。
+            Check.assertEquals(350, budget.remainingMs(), "adapter_not_found 不扣 init 预算")
+        }
+
         test("注册表：零反射；未注册的 adapter_id → null；编号不自洽 → null") {
             RoAdapterRegistry.reset()
             Check.assertNull(RoAdapterRegistry.create(0, 0), "没有注册任何适配器时必须返回 null")
