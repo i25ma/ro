@@ -326,17 +326,40 @@ def cmd_ext(args) -> int:
 
 def cmd_symbols(args) -> int:
     hits = 0
+    processed = 0
+    unreadable = []
     for path in args.paths:
+        # ⚠️ **打不开的路径必须报红，不能静默跳过** ——
+        #    「扫了 0 个文件」与「扫过、没发现」在结果上长得一模一样，
+        #    而静默跳过会让一道**空转**的门禁报出「通过」。
+        #    这不是假想：Windows 上 bash 的 `[ -f "x/ro-cli" ]` 会**自动补 .exe**
+        #    而 Python 不会 → 门禁挑中一个**Python 打不开**的路径 → 扫描全被跳过 →
+        #    「断言 ①-C 通过」，实际**什么都没扫**。
         if not os.path.isfile(path):
+            unreadable.append(path)
             continue
+        processed += 1
         # 只扫「二进制」：已知原生格式，或含 NUL 字节（说明不是纯文本）。
         fmt = detect_format(read_head(path))
         if fmt == "unknown" and not is_binary(path):
+            print("SKIP\t%s\t不是二进制（文本文件），无需扫符号" % path)
             continue
+        print("SCANNED\t%s\t%s" % (path, fmt))
         symbols = scan_symbols(path)
         if symbols:
             print("SYMBOL\t%s\t%s\t%s" % (path, fmt, ",".join(symbols)))
             hits += 1
+    if unreadable:
+        for p in unreadable:
+            sys.stderr.write("读取失败（不存在或不是普通文件）：%s\n" % p)
+        sys.stderr.write(
+            "⚠️ 扫描器收到一个打不开的路径 ⇒ **扫描没有发生** —— "
+            "静默跳过会让「通过」变成空转。\n"
+        )
+        return 1
+    if processed == 0:
+        sys.stderr.write("⚠️ 一个文件都没扫 —— 空转不算通过\n")
+        return 1
     return 1 if hits else 0
 
 

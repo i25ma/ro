@@ -113,6 +113,11 @@ fi
 # ①-C：已构建产物里的解析器符号
 # ---------------------------------------------------------------------------
 ARTIFACTS=""
+# ⚠️ **存在性判定用 Python，而不是 bash 的 `[ -f ]`** ——
+#    bash 在 Windows 上走 Win32 语义（没有扩展名时**自动补 `.exe`**），
+#    而真正去读文件的是 Python（**不补**）→ 于是会挑中一个**Python 打不开**的路径。
+#    配合 `magic.py symbols` 现在对「打不开的路径」**报红**，
+#    这道断言就不会再「扫了 0 个文件却报通过」。
 for candidate in \
   "$ROOT/target/release/ro-cli" \
   "$ROOT/target/release/ro-cli.exe" \
@@ -123,7 +128,7 @@ for candidate in \
   "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/debug/ro-cli}" \
   "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/debug/ro-cli.exe}"
 do
-  if [ -f "$candidate" ]; then
+  if "$PY" -c "import os,sys; sys.exit(0 if os.path.isfile(sys.argv[1]) else 1)" "$candidate"; then
     ARTIFACTS="$ARTIFACTS $candidate"
   fi
 done
@@ -132,7 +137,7 @@ done
 if [ -n "${RO_CLI_BIN:-}" ]; then
   IFS=':' read -r -a explicit_bins <<<"$RO_CLI_BIN"
   for candidate in "${explicit_bins[@]}"; do
-    if [ -f "$candidate" ]; then
+    if "$PY" -c "import os,sys; sys.exit(0 if os.path.isfile(sys.argv[1]) else 1)" "$candidate"; then
       ARTIFACTS="$ARTIFACTS $candidate"
     fi
   done

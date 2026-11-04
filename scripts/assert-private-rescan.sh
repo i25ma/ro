@@ -47,6 +47,24 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ROOT="$RO_REPO_ROOT"
 
+# ⚠️ **存在性判定必须用「读取方同一套」的路径语义** ——
+#    bash 的 `[ -e ]` 在 Windows 上走 **Win32 语义**：路径没有扩展名时它
+#    **会自动补 `.exe`**；而 Python 的 `os.path.exists()` / `open()` **不会**。
+#    于是会出这种事：
+#      产物其实只有 `ro-cli.exe`（cargo 在 Windows 上就是这么产的），
+#      而 `[ -e ".../release/ro-cli" ]` 判定为**存在** →
+#      门禁把一个**Python 打不开**的路径交给扫描器 →
+#      ④-C 报「读取失败 ... No such file or directory」。
+#    ⚠️ 这在 **Windows CI 上同样是红的**（矩阵作业里 Windows 也跑这道断言）。
+#    → 存在性判定也交给 Python：**判定与读取必须是同一套语义**。
+#    （副作用：找不到 Python 现在会在这一步就失败，而不是等到后面 ——
+#      这与 `scripts/lib/common.sh` 的立场一致：断言类脚本找不到 Python 属于**失败**。）
+PY="$(ro_need_python)"
+
+path_exists() {
+  "$PY" -c "import os,sys; sys.exit(0 if os.path.exists(sys.argv[1]) else 1)" "$1"
+}
+
 # 产物定位顺序：位置参数 → RO_CLI_BIN → 仓库内 target → $CARGO_TARGET_DIR。
 ARTIFACT=""
 if [ -n "${1:-}" ]; then
@@ -57,7 +75,7 @@ else
     IFS=':' read -r -a explicit_bins <<<"$RO_CLI_BIN"
     for candidate in "${explicit_bins[@]}"; do
       [ -n "$candidate" ] || continue
-      if [ -e "$candidate" ]; then
+      if path_exists "$candidate"; then
         ARTIFACT="$candidate"
         break
       fi
@@ -74,7 +92,7 @@ else
       "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/debug/ro-cli}" \
       "${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/debug/ro-cli.exe}"
     do
-      if [ -e "$candidate" ]; then
+      if path_exists "$candidate"; then
         ARTIFACT="$candidate"
         break
       fi
@@ -82,13 +100,12 @@ else
   fi
 fi
 
-if [ -z "$ARTIFACT" ] || [ ! -e "$ARTIFACT" ]; then
+if [ -z "$ARTIFACT" ] || ! path_exists "$ARTIFACT"; then
   ro_skip "断言 ④ 跳过：产物不存在（${ARTIFACT:-<未找到>}）"
   ro_note "先执行 cargo build --release -p ro-cli，或传入已下载的发布产物路径"
   exit 0
 fi
 
-PY="$(ro_need_python)"
 SDK_ENUM="$ROOT/spec/sdk-enum.json"
 
 # 运行时拼接私有仓名，避免该字面量出现在本仓任何文件里。
