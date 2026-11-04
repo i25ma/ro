@@ -129,8 +129,16 @@ Swift 的 `PlanLoader` 与 Kotlin 的差集**不止**「少几个取值域校验
   `static_segment_overflow` / `dynamic_too_short` —— Swift 会拒绝，但落到**更泛**的
   错误类型 → **给不出向量要求的关键词**；
 - **1 项行为相反**：`dynamic_unknown_sdk` —— Kotlin / TS **整份拒绝**，
-  Swift **静默忽略并计数**（`ignoredOverrideCount`）→ 这条**必须由合同裁决**
-  （「改 Swift」还是「改规范 + 向量」），是唯一牵动 spec / 向量 / 三端代码的决策点；
+  Swift **静默忽略并计数**（`ignoredOverrideCount`）→ 是唯一牵动 spec / 向量 / 三端代码的决策点。
+  ✅ **2026-11-04 已裁决：改 Swift**（让 Swift 与另两端同口径**整份拒绝**，
+  **不改规范、不改向量**）—— 裁决全文与逐条证据在闭源仓的验收报告里（公开仓不贴闭源仓的内容）。
+  理由摘要三条：① 规范**从未写过**「忽略」，也从未写过「这种情形必须整份拒绝」
+  → 是 Swift 的单点偏离，用改规范去追认 = 让实现反向定义规范；
+  ② 冻结契约 `p017_reject_dynamic_unknown_sdk` 已经写成「拒绝」→ **零计数漂移**
+  （方案 B 要动 22 → 21 分支 + 至少 11 处写死的数字 + 翻转 2 条已有测试）；
+  ③ **服务端（闭源实现）本身就把这种动态段整份拒绝**（越权 → 409 + 审计留痕）
+  → Swift 是**四方**（服务端 / Kotlin / TS / 冻结向量）一致之后的**唯一例外**。
+  ⚠️ **本条尚未落地** —— Swift 侧还没改；改完还需要补 **Swift plan runner** 兜底。
 - **拒绝理由形态不同**：Kotlin / TS 给中文理由串，Swift 给 typed error
   → 跑 runner 需要一层 `PlanLoadError → reason 关键词` 映射，
   否则 22 条拒绝向量**全部对不上**；

@@ -86,7 +86,8 @@
   - **3 项段长与越界的专门校验缺失**（Swift）：`static_len_too_small` /
     `static_segment_overflow` / `dynamic_too_short` —— 会拒绝，但给不出向量要求的关键词；
   - **1 项行为相反**：`dynamic_unknown_sdk` —— Kotlin / TS **整份拒绝**，
-    Swift **静默忽略并计数** → **必须由合同裁决**「改 Swift」还是「改规范 + 向量」；
+    Swift **静默忽略并计数** → ✅ **2026-11-04 已裁决：改 Swift**
+    （与另两端同口径整份拒绝；**规范与向量都不改**）→ ⚠️ **尚未落地**，Swift 侧还没改；
   - **拒绝理由形态不同**（Swift 给 typed error，另两端给中文理由串）
     → runner 需要一层 `PlanLoadError → reason 关键词` 映射；
   - **校验顺序不同**（Swift 的 `dynamic_offset` 提前）→ 顺序是契约，必须对齐。
