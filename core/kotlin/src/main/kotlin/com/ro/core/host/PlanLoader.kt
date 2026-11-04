@@ -24,6 +24,9 @@ import java.security.MessageDigest
  * **任何一处对不上 → 整份计划拒绝**（返回 [PlanLoadResult.Rejected]），
  * **绝不部分加载**：半份计划比没有计划更危险——它会让一部分 SDK 被编排、
  * 另一部分被漏掉，而客户完全看不出发生了什么。
+ *
+ * 「对不上」**也包括取值域**：`priority` > 999、毫秒类字段 > 2^31-1
+ * → 同样整份拒绝（`plan-layout.md` §3.3；越界值**绝不**「截断」或「兜底」）。
  */
 object PlanLoader {
 
@@ -164,6 +167,15 @@ object PlanLoader {
         if (consentMode >= RoConsentMode.COUNT.toLong()) {
             return PlanLoadResult.Rejected("consent_mode 非法: $consentMode")
         }
+        // ---- 静态段头的取值域（plan-layout.md §3.3.1）----
+        // ⚠️ **越界即整份拒绝** —— 绝不允许「截断」「取低位」「按默认值兜底」
+        //    （兜底是最坏的一种：端上看起来正常，客户完全看不出发生了什么）。
+        if (consentTimeoutMs > MS_MAX.toLong()) {
+            return PlanLoadResult.Rejected("consent.timeout_ms 越界: $consentTimeoutMs")
+        }
+        if (budgetInitMs > MS_MAX.toLong()) {
+            return PlanLoadResult.Rejected("budget.init_budget_ms 越界: $budgetInitMs")
+        }
 
         // ---- entries ----
         val entries = ArrayList<RoSdkEntry>(entryCountInt)
@@ -188,11 +200,20 @@ object PlanLoader {
             if (adapterId > MAX_ADAPTER_ID.toLong()) {
                 return PlanLoadResult.Rejected("adapter_id 越界: $adapterId")
             }
+            if (priority > PRIORITY_MAX.toLong()) {
+                return PlanLoadResult.Rejected("entry.priority 越界: $priority")
+            }
             if (trigger >= RoTrigger.COUNT.toLong()) {
                 return PlanLoadResult.Rejected("trigger 非法: $trigger")
             }
             if (requiresMask and REQUIRES_MASK_UNKNOWN != 0L) {
                 return PlanLoadResult.Rejected("requires_mask 含未知位: $requiresMask")
+            }
+            if (timeoutMs > MS_MAX.toLong()) {
+                return PlanLoadResult.Rejected("entry.timeout_ms 越界: $timeoutMs")
+            }
+            if (conditionTimeoutMs > MS_MAX.toLong()) {
+                return PlanLoadResult.Rejected("entry.condition_timeout_ms 越界: $conditionTimeoutMs")
             }
             if (onConditionTimeout >= RoConditionTimeout.COUNT.toLong()) {
                 return PlanLoadResult.Rejected("on_condition_timeout 非法: $onConditionTimeout")
@@ -202,9 +223,12 @@ object PlanLoader {
             entries.add(
                 RoSdkEntry(
                     sdkId = sdkId.toInt(),
-                    // ⚠️ `priority` / `timeout_ms` / `deps_mask` 这类字段在 ABI 里就是 Int，
-                    //    这里 **显式截断**（与改动前的读法逐位一致）——它们没有取值域判定，
-                    //    u32 ≥ 2^31 的畸形值仍按「原样截断」处理（见交付报告里的跨端数值差说明）。
+                    // ⚠️ `priority` 有取值域（0-999）、毫秒类字段有上界（2^31-1）→
+                    //    越界的畸形值在**上面**已经被整份拒绝（plan-layout.md §3.3），
+                    //    所以这里的 `toInt()` 是**如实转换**（合法值不会被截断成负数）。
+                    // ⚠️ `deps_mask` **仍然没有取值域**：它的合法位由 `sdk_id ∈ [0,31]`
+                    //    唯一确定（bit N = 依赖 `sdk_id` N）→ 32 位**全是**合法位，
+                    //    所以这里必须原样承载（bit31 也要是置着的）。
                     priority = priority.toInt(),
                     trigger = trigger.toInt(),
                     requiresConsent = (requiresMask and 1L).toInt(),
@@ -244,14 +268,28 @@ object PlanLoader {
                 if (index < 0) {
                     return PlanLoadResult.Rejected("动态段覆盖了不存在的 sdk_id: $sdkId")
                 }
+                // ---- 覆盖值的取值域（plan-layout.md §3.3.3）----
+                // ⚠️ **mask 门控**：只有 `field_mask` **置位**的字段才是「生效的值」，
+                //    才判它的取值域；未置位的槽位里放什么都无所谓（端上不会读它）。
+                //    → 与服务端口径一致（否则「服务端放行、端上拒绝」就成立）。
+                val overridePriority = readU32(bytes, base + 12)
+                val overrideConditionTimeoutMs = readU32(bytes, base + 20)
+                if (fieldMask and 0b0010 != 0L && overridePriority > PRIORITY_MAX.toLong()) {
+                    return PlanLoadResult.Rejected("override.priority 越界: $overridePriority")
+                }
+                if (fieldMask and 0b1000 != 0L && overrideConditionTimeoutMs > MS_MAX.toLong()) {
+                    return PlanLoadResult.Rejected(
+                        "override.condition_timeout_ms 越界: $overrideConditionTimeoutMs",
+                    )
+                }
                 overrides.add(
                     Override(
                         sdkId = sdkId.toInt(),
                         fieldMask = fieldMask.toInt(),
                         trigger = readU32(bytes, base + 8).toInt(),
-                        priority = readU32(bytes, base + 12).toInt(),
+                        priority = overridePriority.toInt(),
                         enabled = readU32(bytes, base + 16).toInt(),
-                        conditionTimeoutMs = readU32(bytes, base + 20).toInt(),
+                        conditionTimeoutMs = overrideConditionTimeoutMs.toInt(),
                     ),
                 )
             }
@@ -351,4 +389,16 @@ object PlanLoader {
 
     /** `adapter_id` 上限（与 spec 里的适配器枚举表一致）。 */
     private const val MAX_ADAPTER_ID = 31
+
+    /** `priority` 取值上限（真源：spec 里 orchestrator schema 的 `priority.maximum`）。 */
+    private const val PRIORITY_MAX = 999
+
+    /**
+     * 毫秒类字段的取值上限（2^31 - 1 = 有符号 32 位能承载的最大值）。
+     *
+     * ⚠️ 这个上界**不是业务上界**——它是「有符号 32 位能如实承载的最大值」，
+     *    取它是为了消掉 Kotlin 用 `Int` 承载时的负数（跨端数值差），
+     *    同时让边界值本身**合法**（不必拒绝一个本该被接受的时长）。
+     */
+    private const val MS_MAX = 2147483647
 }

@@ -192,9 +192,11 @@ let package = Package(
         // 会话生命周期（规范 §3.2）的对等测试要跑 **宿主门面**（编排器 + 执行器），
         // 所以这个 target 也依赖 `RoCoreHost` / `RoCoreKit` / `RoAdapterKit`。
         .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetryKit", "RoDigest", "RoCoreKit", "RoAdapterKit", "RoCoreHost"]),
-        // `plan.bin` 解码器要 **逐条** 断言 `golden/plan/vectors.json`（26 条向量），
+        // `plan.bin` 解码器要 **逐条** 断言 `golden/plan/vectors.json`（**每一条**向量），
         // 而那份文件是 JSON → 复用包内的最小 JSON 解析器（`RoGoldenSupport`），
         // **不另写一份**（口径不一致比重复代码更危险）。
+        // ⚠️ **条数不要写死在这里** —— 真源在 `golden/plan/vectors.json`
+        //    与 `tools/gen_plan_vectors.py`；写死的数字必然漂（本轮就漂过一次）。
         .testTarget(name: "RoCoreHostTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetryKit", "RoCoreHost", "RoDigest", "RoGoldenSupport"]),
         // plan **runner** 的单测（`scripts/PLAN-RUNNER-CONTRACT.md`）：
         // 断言它产出的 **JSON Lines 报告** 与冻结 `expect` 逐字段相等、

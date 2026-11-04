@@ -171,27 +171,32 @@
 ### 6.3 向量断言：Swift 端已补
 
 `core/swift/Tests/RoCoreHostTests/PlanLoaderVectorTests.swift` **直接读**
-`golden/plan/vectors.json`（现场读，不是复制一份），对 **26 条向量**逐条断言：
+`golden/plan/vectors.json`（现场读，不是复制一份），对**每一条**向量逐条断言：
 加载成功的逐字段相等、拒绝的 `branchId == expect.branch` 且 `reason` 含 `expect.reason_contains`，
-另有一条断言「22 条分支**全覆盖**且集合与契约相等」。
-→ **Swift 端从「零断言」变成 26 条全断言**。
+另有一条断言「拒绝分支**全覆盖**且集合与契约相等」。
+→ **Swift 端从「零断言」变成逐条全断言**。
 
-### 6.4 constants 轮：已扩容（7 → 15 条）
+### 6.4 constants 轮：已扩容（7 → 17 条），并已补上第三道锚
 
-`tools/check_cocos_binding.py` 的 constants 轮原先只对账 7 个常量 → **现在 15 条**，
+`tools/check_cocos_binding.py` 的 constants 轮原先只对账 7 个常量 → **现在 17 条**，
 新增 `max_sdk_id` / `max_adapter_id` / `requires_mask` 允许位 / `field_mask` 允许位 /
-三个枚举上界 / `magic`。
+三个枚举上界 / `magic` / `priority_max` / `ms_max`。
 → **Swift 删掉那 6 项校验，现有门禁会红** —— 这是「补齐」可守的前提。
 每个新常量在 `tools/selftest_cocos_binding.py` 都有**对应的变异**（红且点名那个常量名）。
 
-⚠️ **这条门禁的盲区（记录在案）**：15 条常量**只做跨端互比**，没有「必须等于某个绝对值」
-的第三道锚 → **四端同时漂成同一个错值**仍然抓不到。
-（Swift 那 9 格在 §6.7 补进来后，**参与互比的端更多了** ——
-但「没有第三道锚」这个盲区**一点没变**：四端同时改成同一个错值，照样抓不到。）
+✅ **2026-11-05：这条门禁原来的盲区（A4）已经补上** ——
+原先 15 条常量**只做跨端互比**，没有「必须等于某个绝对值」的第三道锚 →
+**四端同时漂成同一个错值**仍然抓不到。
+现在每条常量都要对着 `spec/plan-constants.json` 的**机器可读真源**比
+（`sources` 指向规范里的一个 JSON 指针，或 `anchored_by` 指向一份会因值漂移而报红的冻结产物），
+而那份真源自己又要对得上它指向的规范字段 → **这才有第三方锚点**。
+（Rust 端也进了这张表 —— 它是构建端 + 解码端 + 服务端共用的上界，
+它漂了 Rust 自己的测试**照样全绿**。）
 
 ### 6.5 两端各一个 plan runner：已落地
 
-`golden/plan/vectors.json` 的 26 条向量 = 4 条加载成功 + 22 条整份拒绝，分支全覆盖。
+`golden/plan/vectors.json` 的**每一条**向量（条数与分支数见 `golden/plan/README.md`
+的**真源块** —— **不要在这里复述数字**，复述 = 多一份真源 = 迟早漂）。
 
 | 端 | runner 落在哪 | 命令 |
 |---|---|---|
@@ -201,7 +206,7 @@
 
 - **断言侧**：Swift 已补（§6.3），**Kotlin 端也已补**
   （`core/kotlin/src/test/kotlin/com/ro/test/PlanRunnerVectorTest.kt` ——
-  26 条向量逐条复现 + runner 的失败语义）；
+  逐条复现 + runner 的失败语义）；
 - **JSON 写出**：Kotlin 端复用 `com.ro.json.MiniJson`（**解析与写出都有**）；
   Swift 端原本 `MiniJson` **只有解析、没有写出** →
   新写了一个极小 writer，并把 `RoGovern` 里那份**提升**到 `RoGoldenSupport`

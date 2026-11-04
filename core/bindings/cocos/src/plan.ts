@@ -33,7 +33,12 @@
 // **本实现拒绝、Kotlin 端接受**。
 // → **Kotlin 端已修**（`readU32` 改为返回无符号 `Long`；长度算术也改到 Long 域，
 // 不再回绕 → 负的 `entry_count` 现在返回「拒绝」而不是抛异常）。
-// → **两端现在同口径**，这段「刻意不同」的历史只保留为**背景**。
+// → **三端现在同口径**（TypeScript / Kotlin / Swift），这段「刻意不同」的历史只保留为**背景**。
+//
+// ⚠️ **2026-11-05**：三端都补上了**取值域判定**（`spec/plan-layout.md` §3.3）——
+// `priority` ∈ [0, 999]、毫秒类字段 ≤ 2^31-1 → 超出即**整份拒绝**。
+// 补这条的理由与上面那段是同一个：**「规范没写下来的上界，各端会各自猜」**
+// —— 而「猜出来的上界」就是跨端数值差的起点。
 //
 // ⚠️ **教训留在这儿**：那段时间里，**两端的解码器都写着「我这边是对的、那边是缺陷」** ——
 // 真相是「**两边都在实现同一份规范，其中一边有 bug**」。
@@ -76,6 +81,27 @@ export const PLAN_MAX_SDK_ID = 31;
 
 /** `adapter_id` 取值上限（与 `spec/adapter-enum.json` 一致）。 */
 export const PLAN_MAX_ADAPTER_ID = 31;
+
+/**
+ * `priority` 取值上限（真源：`spec/orchestrator.schema.json` 的 `priority.maximum`）。
+ *
+ * ⚠️ **这不是一条新规则** —— `spec/plan-layout.md` §3.2 一直写着 0–999，
+ *    构建端也一直按它校验；只是**端上解码器一直漏判**（三端都漏）
+ *    → 端上会把一个「规范明说非法」的字节照常加载。
+ */
+export const PLAN_PRIORITY_MAX = 999;
+
+/**
+ * 毫秒类字段的取值上限（2^31 − 1 = 有符号 32 位能承载的最大值）。
+ *
+ * ⚠️ **为什么是 2^31-1，而不是「一个业务上界」**（`spec/plan-layout.md` §3.3.1）：
+ *    物理字段是 u32，而 Kotlin 端用**有符号 `Int`** 承载它
+ *    （TS 是 `number`、Swift 是 `UInt32`）
+ *    → u32 ≥ 2^31 时 **Kotlin 读成负数、另两端读成正数** = **跨端数值差**。
+ *    2^31-1 恰好是「有符号 32 位能承载的最大值」→ 负数消失，且边界值本身仍合法。
+ *    「超时最多 5 分钟」是**业务选择**，写进线格式等于替客户做决定 —— 本模块不干这事。
+ */
+export const PLAN_MS_MAX = 2147483647;
 
 // ---- 内部常量 ---------------------------------------------------------------
 
@@ -297,6 +323,16 @@ function decodePlan(bytes: Uint8Array): PlanLoadResult {
   if (consentMode >= CONSENT_MODE_COUNT) {
     return reject(`consent_mode 非法: ${consentMode}`);
   }
+  // ⚠️ **取值域也是契约**（`spec/plan-layout.md` §3.3）——
+  //    一个字段超出它的取值域，端上就没有确定的语义 → **整份拒绝**；
+  //    **绝不允许**「截断」「取低位」「按默认值兜底」
+  //    （兜底是最坏的一种：端上看起来正常，客户完全看不出发生了什么）。
+  if (consentTimeoutMs > PLAN_MS_MAX) {
+    return reject(`consent.timeout_ms 越界: ${consentTimeoutMs}`);
+  }
+  if (budgetInitMs > PLAN_MS_MAX) {
+    return reject(`budget.init_budget_ms 越界: ${budgetInitMs}`);
+  }
 
   // ---- entries ----
   const entries: PlanEntry[] = [];
@@ -327,11 +363,20 @@ function decodePlan(bytes: Uint8Array): PlanLoadResult {
     if (adapterId > PLAN_MAX_ADAPTER_ID) {
       return reject(`adapter_id 越界: ${adapterId}`);
     }
+    if (priority > PLAN_PRIORITY_MAX) {
+      return reject(`entry.priority 越界: ${priority}`);
+    }
     if (trigger >= TRIGGER_COUNT) {
       return reject(`trigger 非法: ${trigger}`);
     }
     if (((requiresMask & ~REQUIRES_MASK_ALLOWED) >>> 0) !== 0) {
       return reject(`requires_mask 含未知位: ${requiresMask}`);
+    }
+    if (timeoutMs > PLAN_MS_MAX) {
+      return reject(`entry.timeout_ms 越界: ${timeoutMs}`);
+    }
+    if (conditionTimeoutMs > PLAN_MS_MAX) {
+      return reject(`entry.condition_timeout_ms 越界: ${conditionTimeoutMs}`);
     }
     if (onConditionTimeout >= CONDITION_TIMEOUT_COUNT) {
       return reject(`on_condition_timeout 非法: ${onConditionTimeout}`);
@@ -374,6 +419,15 @@ function decodePlan(bytes: Uint8Array): PlanLoadResult {
         dynamicOffset + DYNAMIC_OVERRIDE_COUNT_SIZE + PLAN_OVERRIDE_SIZE * i;
       const sdkId = view.getUint32(base + OVERRIDE_SDK_ID, true);
       const fieldMask = view.getUint32(base + OVERRIDE_FIELD_MASK, true);
+      // ⚠️ **先把这 4 个槽位读出来，再做判定** ——
+      //    取值域判定要用到它们，而判定必须排在「目标 SDK 存不存在」之后。
+      const trigger = view.getUint32(base + OVERRIDE_TRIGGER, true);
+      const priority = view.getUint32(base + OVERRIDE_PRIORITY, true);
+      const enabled = view.getUint32(base + OVERRIDE_ENABLED, true);
+      const conditionTimeoutMs = view.getUint32(
+        base + OVERRIDE_CONDITION_TIMEOUT_MS,
+        true,
+      );
       // 动态段只允许改 4 个字段；出现未知位 = 想改静态字段 → **整段拒绝**。
       if (((fieldMask & ~FIELD_MASK_ALLOWED) >>> 0) !== 0) {
         return reject(`动态段试图覆盖静态字段（field_mask=${fieldMask}）`);
@@ -381,16 +435,27 @@ function decodePlan(bytes: Uint8Array): PlanLoadResult {
       if (!entries.some((entry) => entry.sdkId === sdkId)) {
         return reject(`动态段覆盖了不存在的 sdk_id: ${sdkId}`);
       }
+      // ⚠️ **只有 `field_mask` 置位的字段才判取值域**（`spec/plan-layout.md` §3.3.3）——
+      //    未置位的槽位里放什么都无所谓（端上根本不会读它）。
+      //    这与服务端的判定**同口径** —— 否则「服务端放行、端上拒绝」就成立。
+      //    · bit1 = priority
+      if ((fieldMask & 0b0010) !== 0 && priority > PLAN_PRIORITY_MAX) {
+        return reject(`override.priority 越界: ${priority}`);
+      }
+      //    · bit3 = condition_timeout_ms
+      if (
+        (fieldMask & 0b1000) !== 0 &&
+        conditionTimeoutMs > PLAN_MS_MAX
+      ) {
+        return reject(`override.condition_timeout_ms 越界: ${conditionTimeoutMs}`);
+      }
       overrides.push({
         sdkId,
         fieldMask,
-        trigger: view.getUint32(base + OVERRIDE_TRIGGER, true),
-        priority: view.getUint32(base + OVERRIDE_PRIORITY, true),
-        enabled: view.getUint32(base + OVERRIDE_ENABLED, true),
-        conditionTimeoutMs: view.getUint32(
-          base + OVERRIDE_CONDITION_TIMEOUT_MS,
-          true,
-        ),
+        trigger,
+        priority,
+        enabled,
+        conditionTimeoutMs,
       });
     }
   }

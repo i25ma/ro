@@ -7,18 +7,27 @@ import RoGoldenSupport
 
 /// `plan.bin` 解码器与 **冻结向量**（`golden/plan/vectors.json`）的 **逐条对齐**。
 ///
-/// 26 条向量 = 4 条「加载成功」+ 22 条「整份拒绝」；
-/// 22 条拒绝分支 **每一条都至少有一条向量**
+/// 向量文件里的 **每一条** 向量都要对上：
+/// - 「加载成功」→ 逐字段与 `expect.plan` 相等；
+/// - 「整份拒绝」→ 整份拒绝，且 **分支** 与 **理由关键词** 都要对得上。
+///
+/// 29 条拒绝分支 **每一条都至少有一条向量**
 /// （`tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES`）。
 ///
 /// > ⚠️ **为什么必须读同一份文件**：向量文件是 **唯一契约**。
 /// > 把 base64 抄进测试里 → 契约漂移时测试仍然绿 → 白测。
 /// > 所以这里 **现场读** `golden/plan/vectors.json`。
+///
+/// > ⚠️ **向量条数一律不写死**：写死的计数必然漂移（向量文件一改就红，
+/// > 而且红得没有信息量）→ 条数要么 **从文件算出来**，要么 **由契约分支集合** 推导。
 final class PlanLoaderVectorTests: XCTestCase {
 
     // MARK: - 契约
 
-    /// 22 条拒绝分支（与 `tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES` 同序同字）。
+    /// 29 条拒绝分支（与 `tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES` 同序同字）。
+    ///
+    /// > ⚠️ **顺序也是契约**：校验顺序决定「哪一条分支先命中」→
+    /// > 同一条畸形输入命中哪条分支，决定端上给出的拒绝理由。
     private static let contractBranches = [
         "too_short",
         "magic",
@@ -33,15 +42,22 @@ final class PlanLoaderVectorTests: XCTestCase {
         "entry_count",
         "static_len_mismatch",
         "consent_mode",
+        "consent_timeout_ms_range",
+        "init_budget_ms_range",
         "sdk_id",
         "adapter_id",
+        "priority_range",
         "trigger",
         "requires_mask",
+        "timeout_ms_range",
+        "condition_timeout_ms_range",
         "on_condition_timeout",
         "dynamic_too_short",
         "dynamic_len_mismatch",
         "field_mask",
         "dynamic_unknown_sdk",
+        "override_priority_range",
+        "override_condition_timeout_ms_range",
     ]
 
     /// 冻结向量里的一条。
@@ -53,11 +69,18 @@ final class PlanLoaderVectorTests: XCTestCase {
 
     // MARK: - 用例
 
-    /// 4 条「加载成功」向量 → 逐字段与 `expect` 相等。
+    /// 「加载成功」向量 → 逐字段与 `expect` 相等。
     func testEveryLoadedVectorLoadsExactlyAsExpected() throws {
         let vectors = try loadVectors()
         let loaded = vectors.filter { $0.expect["kind"]?.stringValue == "loaded" }
-        XCTAssertEqual(loaded.count, 4, "冻结向量里应当有 4 条「加载成功」向量")
+        let rejected = vectors.filter { $0.expect["kind"]?.stringValue == "rejected" }
+        // ⚠️ **条数不写死**（写死的计数必然漂移）→ 只钉「两类向量把文件分完了」。
+        XCTAssertEqual(
+            loaded.count + rejected.count,
+            vectors.count,
+            "每条向量的 kind 只能是 loaded 或 rejected"
+        )
+        XCTAssertFalse(loaded.isEmpty, "向量文件里应当有「加载成功」向量")
 
         for vector in loaded {
             let expected = try XCTUnwrap(vector.expect["plan"], "\(vector.id)：缺少 expect.plan")
@@ -95,11 +118,24 @@ final class PlanLoaderVectorTests: XCTestCase {
         }
     }
 
-    /// 22 条「整份拒绝」向量 → 拒绝，且 **分支** 与 **理由关键词** 都要对得上。
+    /// 「整份拒绝」向量 → 拒绝，且 **分支** 与 **理由关键词** 都要对得上。
     func testEveryRejectedVectorIsRejectedWithItsContractBranch() throws {
         let vectors = try loadVectors()
         let rejected = vectors.filter { $0.expect["kind"]?.stringValue == "rejected" }
-        XCTAssertEqual(rejected.count, 22, "冻结向量里应当有 22 条「整份拒绝」向量")
+        // ⚠️ **条数不写死**（写死的计数必然漂移）→ 从 **向量文件** 算：
+        // 「整份拒绝」的向量条数 == 它覆盖的 **不同分支数**，
+        // 而那个分支集合必须 **恰好** 等于契约分支集合。
+        let branchesInFile = Set(rejected.compactMap { $0.expect["branch"]?.stringValue })
+        XCTAssertEqual(
+            rejected.count,
+            branchesInFile.count,
+            "每条拒绝分支应当恰好有一条向量（向量条数与它覆盖的分支数不相等）"
+        )
+        XCTAssertEqual(
+            branchesInFile,
+            Set(Self.contractBranches),
+            "向量文件里的拒绝分支集合与契约集合不相等"
+        )
 
         for vector in rejected {
             let branch = try XCTUnwrap(vector.expect["branch"]?.stringValue, "\(vector.id)：缺少 expect.branch")
@@ -119,8 +155,8 @@ final class PlanLoaderVectorTests: XCTestCase {
         }
     }
 
-    /// 22 条拒绝分支 **每一条都被覆盖过**，且覆盖到的分支集合 **恰好** 等于契约集合。
-    func testAllTwentyTwoRejectionBranchesAreCovered() throws {
+    /// 契约里的每一条拒绝分支 **都被覆盖过**，且覆盖到的分支集合 **恰好** 等于契约集合。
+    func testEveryContractRejectionBranchIsCovered() throws {
         let vectors = try loadVectors()
         var covered: Set<String> = []
         for vector in vectors where vector.expect["kind"]?.stringValue == "rejected" {
@@ -132,7 +168,7 @@ final class PlanLoaderVectorTests: XCTestCase {
                 XCTFail("\(vector.id)：抛出了非 PlanLoadError 的错误：\(error)")
             }
         }
-        XCTAssertEqual(covered.count, 22, "实际覆盖到的拒绝分支数不对")
+        XCTAssertEqual(covered.count, Self.contractBranches.count, "实际覆盖到的拒绝分支数不对")
         for branch in Self.contractBranches {
             XCTAssertTrue(covered.contains(branch), "拒绝分支「\(branch)」没有被任何向量覆盖")
         }
@@ -167,8 +203,18 @@ final class PlanLoaderVectorTests: XCTestCase {
             .dynamicSegmentTooShort(2),
             .dynamicLenMismatch(expected: 52, actual: 28),
             .dynamicOverrideUnknownSdk(7),
+            .consentTimeoutMsOutOfRange(2_147_483_648),
+            .initBudgetMsOutOfRange(2_147_483_648),
+            .priorityOutOfRange(1000),
+            .timeoutMsOutOfRange(2_147_483_648),
+            .conditionTimeoutMsOutOfRange(2_147_483_648),
+            .overridePriorityOutOfRange(1000),
+            .overrideConditionTimeoutMsOutOfRange(2_147_483_648),
         ]
-        XCTAssertEqual(cases.count, 23, "错误 case 的数量变了 —— 记得同步这份清单")
+        // ⚠️ **条数不写死**：= 契约分支数（每条分支一个专属 case）
+        // **+ 1**（`badSegmentLayout` —— 已退役的历史 case，没有契约分支，
+        // 保留它只是为了编译期兼容）→ 契约一改，这里当场报红。
+        XCTAssertEqual(cases.count, Self.contractBranches.count + 1, "错误 case 的数量变了 —— 记得同步这份清单")
 
         let ids = cases.map { $0.branchId }
         XCTAssertEqual(Set(ids).count, ids.count, "两个 case 用了同一个 branchId")

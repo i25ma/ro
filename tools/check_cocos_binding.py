@@ -75,6 +75,25 @@ SWIFT_PLAN_LOADER = "core/swift/Sources/RoCoreHost/PlanLoader.swift"
 TS_PLAN = PKG + "/src/plan.ts"
 PY_GENERATOR = "tools/gen_plan_vectors.py"
 
+#: Rust 端的**取值域常量**住在格式 crate 的 layout 模块里
+#: （`ro-build` 与 `ro-plan-format` 共用同一份定义 → **Rust 内部没有第二份**）。
+#:
+#: ⚠️ **为什么 Rust 也要进这张表** ——
+#:    它是**构建端 + 解码端 + 服务端**共同用的上界。
+#:    它漂了 → 构建端写出设备端会拒的 plan.bin，
+#:    而 Rust 自己的测试**照样全绿**（构建端和解码端用的是同一份常量，
+#:    一起漂 = 一起错）→ 只有对着**规范**比才能抓到。
+RUST_LAYOUT = "crates/ro-plan-format/src/layout.rs"
+
+#: 常量的**机器可读真源**（A4 · 2026-11-05）。
+#:
+#: ⚠️ **为什么需要它** —— constants 轮原本只做「各端互比」：
+#:    **四端同时漂成同一个错值，它抓不到**（互比的基准是「其他端」，
+#:    而其他端也可能一起错）→ **没有第三方锚点**。
+#:    这份文件就是那个第三方锚点：每条常量要么指向一份**机器可读**的规范字段，
+#:    要么明确声明「它由冻结向量锚住」。
+PLAN_CONSTANTS = "spec/plan-constants.json"
+
 CI_WORKFLOW = ".github/workflows/ci.yml"
 
 #: 各端 plan runner 的**单端**校验脚本（`scripts/check-plan-vectors.sh --only <端>`）。
@@ -383,7 +402,7 @@ def _cross_check_reports(reports: dict) -> list[str]:
             a, b = reports[a_path], reports[b_path]
             if not a or not b:
                 # 一侧报告整个读不出来 → 「与期望对账」那一轮已经报过问题，
-                # 这里不再刷屏（否则 26 条向量会重复报 26 次）。
+                # 这里不再刷屏（否则每一条向量都会重复报一遍）。
                 continue
             for vid in sorted(set(a) | set(b)):
                 if vid not in a:
@@ -478,6 +497,16 @@ def _swift_const(name: str, typed: bool = False) -> str:
     """
     suffix = r":\s*UInt32" if typed else r""
     return r"^[ \t]*public\s+static\s+let\s+%s%s\s*=\s*(%s)\s*$" % (name, suffix, _NUM)
+
+
+def _rust_const(name: str) -> str:
+    """Rust 的 `pub const <name>: u32 = N;` —— **行首锚定**。
+
+    ⚠️ 与 `_kt_const` / `_ts_const` 同理：行首锚定 → 被注释掉的声明不算声明。
+    ⚠️ 数字允许带下划线（Rust 的惯例：`2_147_483_647`）→
+       抽出来的原文带下划线，由 `_parse_int` 统一剥掉再比。
+    """
+    return r"^[ \t]*pub\s+const\s+%s\s*:\s*u32\s*=\s*([0-9_]+)\s*;" % (name)
 
 
 def _kt_enum_count(object_name: str) -> str:
@@ -662,11 +691,45 @@ CONSTANT_SPECS = [
             "typescript": (TS_PLAN, r"^export\s+const\s+PLAN_MAGIC\s*=\s*\"([^\"]*)\"\s*;"),
         },
     },
+    # ---- 2026-11-05 新增：取值域上界的两个具名常量 --------------------------
+    #
+    # ⚠️ **为什么这两个必须进表** ——
+    #    它们是「**放行还是拒绝**」的分界线（`priority` 0–999、毫秒字段 2^31−1）。
+    #    一端把上界写成别的数 → 同一份 plan.bin **一端放行、一端拒绝**，
+    #    而「各端各写各的、各自测试全绿」**根本发现不了**。
+    #
+    # ⚠️ **它们是本仓第一批「有第三方锚点」的常量** ——
+    #    `spec/plan-constants.json` 里登记了它们的真源
+    #    （`orchestrator.schema.json` 的 `priority.maximum` 与那 4 处 ms 的 `maximum`）
+    #    → **四端一起漂成同一个错值也会被抓到**（以前抓不到）。
+    {
+        "name": "priority_max",
+        "ends": {
+            "python": (PY_GENERATOR, r"^PRIORITY_MAX\s*=\s*(%s)\s*$" % _NUM),
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("PRIORITY_MAX")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("priorityMax", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("PLAN_PRIORITY_MAX")),
+            "rust": (RUST_LAYOUT, _rust_const("PRIORITY_MAX")),
+        },
+    },
+    {
+        "name": "ms_max",
+        "ends": {
+            "python": (PY_GENERATOR, r"^MS_MAX\s*=\s*(%s)\s*$" % _NUM),
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("MS_MAX")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("msMax", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("PLAN_MS_MAX")),
+            "rust": (RUST_LAYOUT, _rust_const("MS_MAX")),
+        },
+    },
 ]
 
 
 def _parse_int(raw: str) -> int:
-    return int(raw, 0)
+    # ⚠️ **先剥下划线** —— Rust 的数字惯例是 `2_147_483_647`，
+    #    而 `int("2_147_483_647", 0)` 会直接抛 ValueError
+    #    （带 base 的解析不接受下划线）→ 门禁会**自己崩掉**而不是报红。
+    return int(raw.replace("_", ""), 0)
 
 
 def _parse_value(raw: str, kind: str):
@@ -689,13 +752,179 @@ def _extract(root: str, relative: str, pattern: str):
     return m.group(1)
 
 
+def _resolve_ref(doc, node):
+    """把 `{"$ref": "#/..."}` 解析成它指向的值（**只支持本地引用**）。
+
+    ⚠️ **为什么必须解析 `$ref`**：`orchestrator.schema.json` 里
+    `sdks.items` 是 `$ref` 到 `$defs/sdkEntry` → 不解析就取不到
+    `priority.maximum` 那个字段 → 那一轮会**静默地什么都验不到**。
+    """
+    depth = 0
+    while isinstance(node, dict) and "$ref" in node:
+        ref = node["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/"):
+            raise ValueError("只支持本地 $ref，实际是 %r" % (ref,))
+        cur = doc
+        for raw in ref[2:].split("/"):
+            part = raw.replace("~1", "/").replace("~0", "~")
+            if not isinstance(cur, dict) or part not in cur:
+                raise KeyError(ref)
+            cur = cur[part]
+        node = cur
+        depth += 1
+        if depth > 10:
+            raise ValueError("$ref 嵌套过深：%r" % ref)
+    return node
+
+
+def _resolve_pointer(doc, pointer: str):
+    """按 JSON Pointer（RFC 6901）取值，途中解析本地 `$ref`。"""
+    if not pointer.startswith("/"):
+        raise ValueError("JSON Pointer 必须以 '/' 开头：%r" % pointer)
+    cur = doc
+    for raw in pointer.split("/")[1:]:
+        part = raw.replace("~1", "/").replace("~0", "~")
+        cur = _resolve_ref(doc, cur)
+        if not isinstance(cur, dict) or part not in cur:
+            raise KeyError(pointer)
+        cur = cur[part]
+    return _resolve_ref(doc, cur)
+
+
+def load_constant_registry(root: str):
+    """读 `spec/plan-constants.json`（常量的机器可读真源）。"""
+    path = os.path.join(root, PLAN_CONSTANTS)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    with io.open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def check_constant_sources(root: str) -> list[str]:
+    """常量的**机器可读真源**对账（A4）。
+
+    ⚠️ **为什么需要这一轮** ——
+    constants 轮原本只做「各端互比」：**四端同时漂成同一个错值，它抓不到**
+    （互比的基准是「其他端」，而其他端也可能一起错 → 没有第三方锚点）。
+    这一轮补上那个锚点：
+
+    - `sources` → 指向一份**机器可读**的规范字段，**每一个**都必须解析出
+      与登记值相同的值（多列几处 = 这几处必须相等，例如毫秒字段的四处 `maximum`）；
+    - `anchored_by` → 指向一份**会因值漂移而报红**的冻结产物（改了它 → 向量轮报红）。
+
+    **二者必居其一**：两头都不占 = **死条目**（门禁扫不到它 → 永远不会红）。
+    """
+    problems: list[str] = []
+    try:
+        registry = load_constant_registry(root)
+    except FileNotFoundError:
+        return ["找不到常量的机器可读真源：%s" % PLAN_CONSTANTS]
+    except ValueError as exc:
+        return ["%s 不是合法 JSON：%s" % (PLAN_CONSTANTS, exc)]
+
+    entries = registry.get("constants")
+    if not entries:
+        # 空集合必须判红 —— 一条都没有 = 那一轮**什么都没检查**。
+        return ["%s 里一条常量都没有（空集合必须判红）" % PLAN_CONSTANTS]
+
+    by_name = {}
+    for entry in entries:
+        name = entry.get("name")
+        if not name:
+            problems.append("%s 里有条目没有 name" % PLAN_CONSTANTS)
+            continue
+        if name in by_name:
+            problems.append("%s 里常量 %r 出现了两次" % (PLAN_CONSTANTS, name))
+            continue
+        by_name[name] = entry
+
+    # ---- 注册表与 constants 表必须**集合相等** ------------------------------
+    spec_names = set(spec["name"] for spec in CONSTANT_SPECS)
+    reg_names = set(by_name)
+    for name in sorted(spec_names - reg_names):
+        problems.append("常量 %r 在 constants 表里，但**没有**登记进 %s"
+                        % (name, PLAN_CONSTANTS))
+    for name in sorted(reg_names - spec_names):
+        problems.append("常量 %r 登记在 %s 里，但 constants 表里**没有**它"
+                        % (name, PLAN_CONSTANTS))
+
+    # ---- 每条：sources 与 anchored_by **必居其一** --------------------------
+    for name in sorted(reg_names):
+        entry = by_name[name]
+        sources = entry.get("sources")
+        anchored = entry.get("anchored_by")
+        if sources and anchored:
+            problems.append("常量 %r 同时有 sources 与 anchored_by —— 口径歧义" % name)
+            continue
+        if not sources and not anchored:
+            problems.append("常量 %r 既没有 sources 也没有 anchored_by —— "
+                            "**死条目**（门禁扫不到它 = 永远不会红）" % name)
+            continue
+        if anchored:
+            if not os.path.isfile(os.path.join(root, anchored)):
+                problems.append("常量 %r 的 anchored_by 指向的文件不存在：%s"
+                                % (name, anchored))
+            continue
+        value = entry.get("value")
+        for src in sources:
+            rel = src.get("file")
+            pointer = src.get("pointer")
+            if not rel or not pointer:
+                problems.append("常量 %r 的 source 缺 file 或 pointer：%r" % (name, src))
+                continue
+            path = os.path.join(root, rel)
+            if not os.path.isfile(path):
+                problems.append("常量 %r 的 source 文件不存在：%s" % (name, rel))
+                continue
+            try:
+                with io.open(path, "r", encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                got = _resolve_pointer(doc, pointer)
+            except (KeyError, ValueError) as exc:
+                problems.append("常量 %r 的 source 解析失败：%s%s —— %s"
+                                % (name, rel, pointer, exc))
+                continue
+            if src.get("count"):
+                if not isinstance(got, list):
+                    problems.append("常量 %r 的 source 标了 count，但取到的不是数组：%s%s"
+                                    % (name, rel, pointer))
+                    continue
+                got = len(got)
+            if isinstance(got, bool):
+                got = int(got)
+            if isinstance(got, (int, float)) and "add" in src:
+                got = got + int(src["add"])
+            if got != value:
+                problems.append("常量 %r 的真源对不上：%s%s 解析出 %r，登记的是 %r"
+                                % (name, rel, pointer, got, value))
+    return problems
+
+
 def check_constants(root: str) -> list[str]:
-    """plan 布局常量四方对账（**布局常量 + 取值域上界**）。
+    """plan 布局常量四方对账（**布局常量 + 取值域上界**）+ **对机器可读真源对账**。
 
     ⚠️ 某端**不声明**这个常量（那一格是 `None`）→ 该端**不参与**比对，
        但**不许**把它算成「抽不到」（「不声明」与「改名了」是两回事）。
+
+    ⚠️ **比的是「真源表的值」，不是「其他端的值」** ——
+       原来的写法是「各端彼此相等即可」→ **四端同时漂成同一个错值时它抓不到**
+       （互比的基准是「其他端」，而其他端也可能一起错）。
+       现在每一端都必须等于 `spec/plan-constants.json` 登记的值，
+       而那份登记**自己**又要对得上它指向的机器可读规范字段
+       （`check_constant_sources` 那一轮）→ **这才有第三方锚点**。
     """
     problems: list[str] = []
+    problems.extend(check_constant_sources(root))
+    try:
+        registry = load_constant_registry(root)
+    except (FileNotFoundError, ValueError):
+        registry = {"constants": []}
+    truth = {}
+    for entry in registry.get("constants") or []:
+        name = entry.get("name")
+        if name and "value" in entry:
+            truth[name] = entry
+
     for spec in CONSTANT_SPECS:
         name = spec["name"]
         kind = spec.get("kind", "int")
@@ -717,16 +946,37 @@ def check_constants(root: str) -> list[str]:
                 )
                 continue
             values[end] = _parse_value(raw, kind)
-        if len(values) < 2:
+
+        expected = truth.get(name)
+        if expected is None:
+            problems.append("常量 %s 没有登记进真源表（%s）—— "
+                            "没有真源 = 这一条只是在「各端之间比谁都一样」"
+                            % (name, PLAN_CONSTANTS))
             continue
-        distinct = set(values.values())
-        if len(distinct) > 1:
-            detail = "，".join("%s=%s" % (k, v) for k, v in sorted(values.items()))
-            problems.append(
-                "常量 %s 各端不一致：%s —— "
-                "plan.bin 的布局是**一份**契约（spec/plan-layout.md），"
-                "某一端漂了就解出不同的计划" % (name, detail)
-            )
+        if expected.get("kind", "int") != kind:
+            problems.append("常量 %s 的 kind 在 constants 表是 %r、真源表是 %r"
+                            % (name, kind, expected.get("kind", "int")))
+        want = expected.get("value")
+
+        # ---- 各端彼此一致（保留原有的诊断信息）-----------------------------
+        if len(values) >= 2:
+            distinct = set(values.values())
+            if len(distinct) > 1:
+                detail = "，".join("%s=%s" % (k, v) for k, v in sorted(values.items()))
+                problems.append(
+                    "常量 %s 各端不一致：%s —— "
+                    "plan.bin 的布局是**一份**契约（spec/plan-layout.md），"
+                    "某一端漂了就解出不同的计划" % (name, detail)
+                )
+
+        # ---- 每一端都必须等于**真源表**的值（这才是第三方锚点）-------------
+        for end, val in sorted(values.items()):
+            if val != want:
+                problems.append(
+                    "常量 %s 在 %s 端是 %r，真源是 %r —— "
+                    "各端互比**抓不到**这种情况（大家一起错就是绿的），"
+                    "所以这里必须对着真源比" % (name, end, val, want)
+                )
     return problems
 
 

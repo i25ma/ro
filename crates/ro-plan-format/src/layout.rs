@@ -38,3 +38,35 @@ pub const NS_RO: [u8; 16] = [
 
 /// The maximum number of SDKs a plan may contain (`sdk_id` lives in `[0, 31]`).
 pub const MAX_STATIC_ENTRIES: usize = 32;
+
+/// The largest value a millisecond field may hold.
+///
+/// The physical field is a `u32`, but the Core ABI carries these fields as
+/// **signed** 32-bit values on some platforms: above 2^31-1 the very same
+/// bytes read as a negative number there and as a positive one elsewhere -
+/// one plan, two numbers. A plan outside the range is rejected, never clamped
+/// and never silently defaulted (`spec/plan-layout.md` §3.3.1).
+///
+/// ⚠️ **This is the single definition.** The builder (`ro-build`) refuses to
+///    write a value above it, the decoder below refuses to read one, and the
+///    service side (which depends on this crate) gates its override values on
+///    it. Three copies of this number would be three chances to disagree.
+pub const MS_MAX: u32 = 2_147_483_647;
+
+/// The largest value a `priority` may hold.
+///
+/// The source of truth is `spec/orchestrator.schema.json` -
+/// `sdks[].properties.priority.maximum`. `spec/plan-layout.md` §3.3.2.
+///
+/// ⚠️ **This is the single definition** (same reason as [`MS_MAX`]).
+pub const PRIORITY_MAX: u32 = 999;
+
+/// The largest value a `trigger` may hold
+/// (0 = consent, 1 = firstFrame, 2 = idle, 3 = manual).
+///
+/// The number of distinct triggers is `TRIGGER_MAX + 1` - it is the count of
+/// the `trigger` enum in `spec/orchestrator.schema.json`.
+/// `spec/plan-layout.md` §3.2.
+///
+/// ⚠️ **This is the single definition** (same reason as [`MS_MAX`]).
+pub const TRIGGER_MAX: u32 = 3;

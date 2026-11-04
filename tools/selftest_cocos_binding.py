@@ -45,6 +45,8 @@ KOTLIN_PLAN_LOADER = "core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt
 KOTLIN_RO_ENUMS = "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt"
 SWIFT_PLAN_LOADER = "core/swift/Sources/RoCoreHost/PlanLoader.swift"
 TS_PLAN = "core/bindings/cocos/src/plan.ts"
+#: Rust 端的取值域常量（2026-11-05 起也进 constants 轮）。
+RUST_LAYOUT = "crates/ro-plan-format/src/layout.rs"
 
 # ---------------------------------------------------------------------------
 # 临时树要装哪些文件
@@ -69,6 +71,17 @@ FILES = [
     "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt",
     "core/swift/Sources/RoCoreHost/PlanLoader.swift",
     ".github/workflows/ci.yml",
+    # ---- 常量的**机器可读真源**这一层要读的文件（2026-11-05 新增）----------
+    #
+    # ⚠️ **漏了它们 → constants 轮在临时树上直接报「找不到真源」→ 基线红**
+    #    → 整套变异验证失去意义（而「基线红」会被误读成「变异没抓住」）。
+    "spec/plan-constants.json",
+    "spec/orchestrator.schema.json",
+    "spec/sdk-enum.json",
+    "spec/adapter-enum.json",
+    # ⚠️ **Rust 端也进 constants 轮了** → 临时树里必须有它的常量文件，
+    #    漏了 → 「找不到 rust 端的文件」→ **基线红** → 整套变异验证失去意义。
+    "crates/ro-plan-format/src/layout.rs",
 ]
 
 DIRS = [
@@ -674,6 +687,161 @@ MUST_PASS_MULTI = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# 2026-11-05：常量的**机器可读真源**这一层
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **这一层为什么必须有变异** ——
+#    原来的 constants 轮只做「各端互比」：**四端一起漂成同一个错值，它抓不到**
+#    （互比的基准是「其他端」，而其他端也可能一起错）→ **没有第三方锚点**。
+#    新加的「对着真源比」如果**没有变异**，就无法证明它不是死模式。
+
+PLAN_CONSTANTS = "spec/plan-constants.json"
+ORCHESTRATOR_SCHEMA = "spec/orchestrator.schema.json"
+
+
+def _mutate_constant_entry(tree, name, mutate):
+    def apply(d):
+        for entry in d.get("constants") or []:
+            if entry.get("name") == name:
+                mutate(entry)
+                return
+        raise AssertionError("真源表里没有常量 %r" % name)
+    edit_json(tree, PLAN_CONSTANTS, apply)
+
+
+def m_registry_value_drift(tree):
+    """真源表里 `priority_max` 的**登记值**漂了（999 → 998）。"""
+    _mutate_constant_entry(tree, "priority_max", lambda e: e.__setitem__("value", 998))
+
+
+def m_registry_dead_entry(tree):
+    """真源表里某条常量变成**死条目**（既无 sources 也无 anchored_by）。"""
+    def mutate(entry):
+        entry.pop("sources", None)
+        entry.pop("anchored_by", None)
+    _mutate_constant_entry(tree, "ms_max", mutate)
+
+
+def m_registry_bad_pointer(tree):
+    """真源表里 source 的 JSON 指针指错（解析不到）。"""
+    _mutate_constant_entry(
+        tree, "priority_max",
+        lambda e: e["sources"][0].__setitem__(
+            "pointer", "/properties/sdks/items/properties/priority/maximumXX"))
+
+
+def m_registry_missing_entry(tree):
+    """真源表里**少登记**了一条常量（constants 表有、真源表没有）。"""
+    def apply(d):
+        d["constants"] = [e for e in d.get("constants") or []
+                          if e.get("name") != "priority_max"]
+    edit_json(tree, PLAN_CONSTANTS, apply)
+
+
+def m_registry_ambiguous_entry(tree):
+    """真源表里某条常量**同时**有 sources 与 anchored_by（口径歧义）。
+
+    ⚠️ **`sources` 必须是非空列表** ——
+       守卫判的是 `if sources and anchored`（真值判断），
+       写成 `[]` 就是**假值** → 那条守卫压根不会触发 →
+       变异「看起来改了，其实什么也没测到」。
+       （本条就是这么空转过一次：**断言空转 = 这条变异等于没写**。）
+    """
+    _mutate_constant_entry(
+        tree, "magic",
+        lambda e: e.__setitem__("sources", [{
+            "file": ORCHESTRATOR_SCHEMA,
+            "pointer": "/properties/sdks/items/properties/priority/maximum",
+        }]))
+
+
+def m_schema_priority_maximum_drift(tree):
+    """**规范里的** `priority.maximum` 漂了（999 → 1000）——
+    登记值必须被规范拽住，而不是反过来。"""
+    def apply(d):
+        d["$defs"]["sdkEntry"]["properties"]["priority"]["maximum"] = 1000
+    edit_json(tree, ORCHESTRATOR_SCHEMA, apply)
+
+
+def m_schema_ms_maximum_drift(tree):
+    """**规范里的** 毫秒字段 `maximum` 漂了（2^31−1 → 2^31−2）。"""
+    def apply(d):
+        d["$defs"]["sdkEntry"]["properties"]["timeoutMs"]["maximum"] = 2147483646
+    edit_json(tree, ORCHESTRATOR_SCHEMA, apply)
+
+
+def m_registry_why_text(tree):
+    """真源表里某条常量的 `why` 说明文字改了（**不参与判定** → 必须绿）。"""
+    _mutate_constant_entry(
+        tree, "magic", lambda e: e.__setitem__("why", "换了个说法，值没变。"))
+
+
+# ---- 新增两个常量的**各端**漂移（每个新常量至少一条）------------------------
+
+def m_py_priority_max(tree):
+    """Python 的 PRIORITY_MAX 漂了（999 → 998）。"""
+    patch(tree, PY_GENERATOR, "PRIORITY_MAX = 999", "PRIORITY_MAX = 998")
+
+
+def m_kotlin_priority_max(tree):
+    """Kotlin 的 PRIORITY_MAX 漂了（999 → 998）。"""
+    patch(tree, KOTLIN_PLAN_LOADER, "const val PRIORITY_MAX = 999",
+          "const val PRIORITY_MAX = 998")
+
+
+def m_swift_priority_max(tree):
+    """Swift 的 priorityMax 漂了（999 → 998）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let priorityMax: UInt32 = 999",
+          "public static let priorityMax: UInt32 = 998")
+
+
+def m_ts_priority_max(tree):
+    """TypeScript 的 PLAN_PRIORITY_MAX 漂了（999 → 998）。"""
+    patch(tree, TS_PLAN, "export const PLAN_PRIORITY_MAX = 999;",
+          "export const PLAN_PRIORITY_MAX = 998;")
+
+
+def m_py_ms_max(tree):
+    """Python 的 MS_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, PY_GENERATOR, "MS_MAX = 2147483647", "MS_MAX = 2147483646")
+
+
+def m_rust_priority_max(tree):
+    """Rust 的 PRIORITY_MAX 漂了（999 → 998）。
+
+    ⚠️ Rust 端的这一份是**构建端 + 解码端 + 服务端**共用的上界 ——
+       它漂了，Rust 自己的测试**照样全绿**（一起漂 = 一起错）
+       → 只有对着规范比才抓得到。
+    """
+    patch(tree, RUST_LAYOUT, "pub const PRIORITY_MAX: u32 = 999;",
+          "pub const PRIORITY_MAX: u32 = 998;")
+
+
+def m_rust_ms_max(tree):
+    """Rust 的 MS_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, RUST_LAYOUT, "pub const MS_MAX: u32 = 2_147_483_647;",
+          "pub const MS_MAX: u32 = 2_147_483_646;")
+
+
+def m_kotlin_ms_max(tree):
+    """Kotlin 的 MS_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, KOTLIN_PLAN_LOADER, "const val MS_MAX = 2147483647",
+          "const val MS_MAX = 2147483646")
+
+
+def m_swift_ms_max(tree):
+    """Swift 的 msMax 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let msMax: UInt32 = 2147483647",
+          "public static let msMax: UInt32 = 2147483646")
+
+
+def m_ts_ms_max(tree):
+    """TypeScript 的 PLAN_MS_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, TS_PLAN, "export const PLAN_MS_MAX = 2147483647;",
+          "export const PLAN_MS_MAX = 2147483646;")
+
+
 MUST_FAIL = [
     ("V1 篡改 loaded 向量的期望值", "vectors", "priority", m_vector_priority),
     ("V2 篡改 rejected 向量的期望关键词", "vectors", "不含关键词", m_vector_reason),
@@ -729,6 +897,41 @@ MUST_FAIL = [
      "on_condition_timeout_count", m_swift_condition_timeout_count),
     ("C27 Swift 把 maxSdkId 改名了（该端不再声明它）", "constants",
      "max_sdk_id", m_swift_rename_max_sdk_id),
+    # ---- 2026-11-05：新增两个取值域上界常量（每个端至少一条）----------------
+    ("C28 Python 的 PRIORITY_MAX 漂了", "constants", "priority_max", m_py_priority_max),
+    ("C29 Kotlin 的 PRIORITY_MAX 漂了", "constants", "priority_max", m_kotlin_priority_max),
+    ("C30 Swift 的 priorityMax 漂了", "constants", "priority_max", m_swift_priority_max),
+    ("C31 TypeScript 的 PLAN_PRIORITY_MAX 漂了", "constants", "priority_max",
+     m_ts_priority_max),
+    ("C32 Python 的 MS_MAX 漂了", "constants", "ms_max", m_py_ms_max),
+    ("C33 Kotlin 的 MS_MAX 漂了", "constants", "ms_max", m_kotlin_ms_max),
+    ("C34 Swift 的 msMax 漂了", "constants", "ms_max", m_swift_ms_max),
+    ("C35 TypeScript 的 PLAN_MS_MAX 漂了", "constants", "ms_max", m_ts_ms_max),
+    # ---- 2026-11-05：常量的**机器可读真源**这一层 --------------------------
+    #
+    # ⚠️ 这几条是 A4 的**全部意义**所在：
+    #    没有它们，「四端一起漂成同一个错值」永远抓不到。
+    ("C36 真源表里 priority_max 的登记值漂了", "constants",
+     "真源对不上", m_registry_value_drift),
+    ("C37 真源表里 ms_max 变成死条目（既无 sources 也无 anchored_by）", "constants",
+     "死条目", m_registry_dead_entry),
+    ("C38 真源表里 source 的 JSON 指针指错", "constants",
+     "解析失败", m_registry_bad_pointer),
+    ("C39 真源表里少登记了一条常量", "constants",
+     "没有登记进", m_registry_missing_entry),
+    ("C40 真源表里某条常量同时有 sources 与 anchored_by", "constants",
+     "口径歧义", m_registry_ambiguous_entry),
+    ("C41 **规范里的** priority.maximum 漂了（登记值必须被规范拽住）", "constants",
+     "真源对不上", m_schema_priority_maximum_drift),
+    ("C42 **规范里的** 毫秒字段 maximum 漂了", "constants",
+     "真源对不上", m_schema_ms_maximum_drift),
+    # ---- 2026-11-05：Rust 端也进 constants 轮 --------------------------------
+    #
+    # ⚠️ 这一端是**构建端 + 解码端 + 服务端**共用的上界 ——
+    #    它漂了，Rust 自己的测试**照样全绿**（一起漂 = 一起错）→
+    #    所以它比别的端**更需要**第三方锚点。
+    ("C43 Rust 的 PRIORITY_MAX 漂了", "constants", "priority_max", m_rust_priority_max),
+    ("C44 Rust 的 MS_MAX 漂了", "constants", "ms_max", m_rust_ms_max),
     ("P1 包多了一个运行时依赖", "package", "运行时依赖", m_pkg_add_dependency),
     ("P2 包不再是 private", "package", "private", m_pkg_not_private),
     ("P3 src 里 import 了 node:*", "package", "node:", m_src_import_node),
@@ -781,6 +984,9 @@ MUST_PASS = [
          tree, ".github/workflows/ci.yml",
          "\n# 备注：scripts/check-plan-vectors.sh --only kotlin 与 --only swift "
          "分别在 kotlin / swift 作业里跑。\n")),
+    # ⚠️ 下面这条覆盖「真源表里**说明文字**不参与判定」——
+    #    `why` 只是给人看的 → 改它必须绿（否则会误报）。
+    ("N10 真源表里某条常量的 why 说明文字改了", "constants", m_registry_why_text),
 ]
 
 

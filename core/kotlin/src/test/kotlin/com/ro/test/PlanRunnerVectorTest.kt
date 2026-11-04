@@ -245,7 +245,13 @@ fun planRunnerVectorSuite(r: TestRegistry) {
                 )
                 checked++
             }
-            Check.assertTrue(checked >= 22, "拒绝类向量至少要有 22 条，实际 $checked 条")
+            // ⚠️ 条数**从向量文件算出来**，不写死 —— 写死的计数必然漂移。
+            val expectedRejected = readExpectations(SourceScan.planVectorsFile())
+                .values.count { it.kind == "rejected" }
+            Check.assertTrue(
+                checked >= expectedRejected,
+                "拒绝类向量至少要有 $expectedRejected 条（按向量文件算出来的），实际 $checked 条",
+            )
         }
 
         test("plan runner：端到端产出 JSON Lines（UTF-8 无 BOM / LF 行尾 / 末尾有换行）") {
@@ -316,7 +322,9 @@ fun planRunnerVectorSuite(r: TestRegistry) {
                 Check.assertEquals(0, rc, "expect 坏了不影响 runner（它根本不读 expect）")
                 Check.assertTrue(out.isFile, "仍然必须产出结果")
                 val lines = out.readText(Charsets.UTF_8).split("\n").filter { it.isNotEmpty() }
-                Check.assertEquals(26, lines.size, "仍然必须每条向量一行")
+                // ⚠️ 条数**从向量文件算出来**，不写死 —— 写死的计数必然漂移。
+                val expectedLines = PlanVectors.load(SourceScan.planVectorsFile()).size
+                Check.assertEquals(expectedLines, lines.size, "仍然必须每条向量一行")
             }
         }
 
@@ -461,7 +469,9 @@ fun planRunnerVectorSuite(r: TestRegistry) {
                 )
                 Check.assertTrue(out.isFile, "main() 必须把结果写进 --out")
                 val lines = out.readText(Charsets.UTF_8).split("\n").filter { it.isNotEmpty() }
-                Check.assertEquals(26, lines.size, "必须每条向量一行")
+                // ⚠️ 条数**从向量文件算出来**，不写死 —— 写死的计数必然漂移。
+                val expectedLines = PlanVectors.load(SourceScan.planVectorsFile()).size
+                Check.assertEquals(expectedLines, lines.size, "必须每条向量一行")
             }
         }
     }

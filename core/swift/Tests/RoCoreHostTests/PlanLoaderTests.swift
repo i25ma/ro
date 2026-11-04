@@ -316,7 +316,14 @@ final class PlanLoaderTests: XCTestCase {
         }
     }
 
-    // MARK: - 22 条拒绝分支（逐条；与 `golden/plan/vectors.json` 同口径）
+    // MARK: - 拒绝分支（逐条；与 `golden/plan/vectors.json` 同口径）
+
+    /// 拒绝分支的 **逐条**用例。
+    ///
+    /// > ⚠️ **分支数不写死**：契约分支的镜像在 `PlanLoaderVectorTests` 里
+    /// > （与 `tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES` 同序同字）→
+    /// > 那边保证「每一条分支都被向量覆盖过」。
+    /// > 本节补的是「解码器行为」这一层（一条分支一个专属 case + 确切取值）。
 
     /// `static_len` < 40（装不下静态段头）→ **专属**分支。
     func testRejectsStaticLenTooSmall() {
@@ -415,6 +422,101 @@ final class PlanLoaderTests: XCTestCase {
             dynamicOverrides: [(sdkId: 7, fieldMask: 0b0001, trigger: 2, priority: 0, enabled: 0, conditionTimeoutMs: 0)]
         )
         assertRejected(data, .dynamicOverrideUnknownSdk(7))
+    }
+
+    // MARK: - 取值域这一族（spec §3.3）
+
+    /// `consent_timeout_ms` 超过毫秒上界（静态段头 slot 2）→ **专属**分支。
+    func testRejectsConsentTimeoutMsOutOfRange() {
+        let data = makePlanBin(consentTimeoutMs: PlanLoader.msMax + 1)
+        assertRejected(data, .consentTimeoutMsOutOfRange(PlanLoader.msMax + 1))
+    }
+
+    /// `budget_init_ms` 超过毫秒上界（静态段头 slot 7）→ **专属**分支。
+    func testRejectsInitBudgetMsOutOfRange() {
+        let data = makePlanBin(budgetInitMs: PlanLoader.msMax + 1)
+        assertRejected(data, .initBudgetMsOutOfRange(PlanLoader.msMax + 1))
+    }
+
+    /// entry 的 `priority` 不在 `[0, 999]`（entry slot 2）→ **专属**分支。
+    func testRejectsPriorityOutOfRange() {
+        let data = makePlanBin(entries: [EntrySpec(priority: PlanLoader.priorityMax + 1)])
+        assertRejected(data, .priorityOutOfRange(PlanLoader.priorityMax + 1))
+    }
+
+    /// entry 的 `timeout_ms` 超过毫秒上界（entry slot 6）→ **专属**分支。
+    func testRejectsTimeoutMsOutOfRange() {
+        let data = makePlanBin(entries: [EntrySpec(timeoutMs: PlanLoader.msMax + 1)])
+        assertRejected(data, .timeoutMsOutOfRange(PlanLoader.msMax + 1))
+    }
+
+    /// entry 的 `condition_timeout_ms` 超过毫秒上界（entry slot 7）→ **专属**分支。
+    func testRejectsConditionTimeoutMsOutOfRange() {
+        let data = makePlanBin(entries: [EntrySpec(conditionTimeoutMs: PlanLoader.msMax + 1)])
+        assertRejected(data, .conditionTimeoutMsOutOfRange(PlanLoader.msMax + 1))
+    }
+
+    /// 动态段覆盖的 `priority` 不在 `[0, 999]`（**field_mask bit1 置位**）→ **专属**分支。
+    func testRejectsOverridePriorityOutOfRange() {
+        let data = makePlanBin(
+            entries: [EntrySpec(sdkId: 0)],
+            dynamicOverrides: [
+                (sdkId: 0, fieldMask: 0b0010, trigger: 0, priority: PlanLoader.priorityMax + 1, enabled: 0, conditionTimeoutMs: 0),
+            ]
+        )
+        assertRejected(data, .overridePriorityOutOfRange(PlanLoader.priorityMax + 1))
+    }
+
+    /// 动态段覆盖的 `condition_timeout_ms` 超过毫秒上界（**field_mask bit3 置位**）→ **专属**分支。
+    func testRejectsOverrideConditionTimeoutMsOutOfRange() {
+        let data = makePlanBin(
+            entries: [EntrySpec(sdkId: 0)],
+            dynamicOverrides: [
+                (sdkId: 0, fieldMask: 0b1000, trigger: 0, priority: 0, enabled: 0, conditionTimeoutMs: PlanLoader.msMax + 1),
+            ]
+        )
+        assertRejected(data, .overrideConditionTimeoutMsOutOfRange(PlanLoader.msMax + 1))
+    }
+
+    /// ⚠️ **mask 门控**（spec §3.3.3）：动态段里 **未置位** 的槽位放越界值 → **不判**。
+    ///
+    /// 未置位的槽位 **不生效**（端上根本不会读它）→ 判它的取值域
+    /// 会凭空造出一条「拒绝」分支（与服务端口径也不一致）。
+    func testUnmaskedDynamicOverrideSlotsAreNotRangeChecked() throws {
+        let data = makePlanBin(
+            entries: [EntrySpec(sdkId: 0)],
+            dynamicOverrides: [
+                (sdkId: 0, fieldMask: 0b0001, trigger: 2, priority: UInt32.max, enabled: 0, conditionTimeoutMs: UInt32.max),
+            ]
+        )
+        // field_mask 只有 bit0（trigger）置位 → priority / condition_timeout_ms 不生效 → 放行。
+        XCTAssertNoThrow(try PlanLoader.load(data: data))
+    }
+
+    /// **上界本身仍然合法**（闭区间）→ 放行。
+    ///
+    /// ⚠️ 只配「越界就拒绝」的向量的话，把上界写成 `998` 或 `2^31-2` 也会全绿
+    /// → **上界本身从没被验过**。
+    func testRangeUpperBoundsAreStillAccepted() throws {
+        let data = makePlanBin(
+            entries: [EntrySpec(priority: PlanLoader.priorityMax, timeoutMs: PlanLoader.msMax, conditionTimeoutMs: PlanLoader.msMax)],
+            consentTimeoutMs: PlanLoader.msMax,
+            budgetInitMs: PlanLoader.msMax
+        )
+        XCTAssertNoThrow(try PlanLoader.load(data: data))
+    }
+
+    /// 不进 ABI 的三个槽位 **不判** 取值域（spec §3.3.4）。
+    ///
+    /// ⚠️ 判了也没有判定方（没有消费方的东西，判它的取值域只会凭空造出一条
+    /// 「拒绝」分支）。
+    func testBudgetSlotsOutsideTheAbiAreNotRangeChecked() throws {
+        let data = makePlanBin(
+            budgetColdStartP95Ms: UInt32.max,
+            budgetSizeKb: UInt32.max,
+            budgetInitTimeoutMs: UInt32.max
+        )
+        XCTAssertNoThrow(try PlanLoader.load(data: data))
     }
 
     /// `entry_count` 的口径 = **解析出的条目数**（Kotlin / TypeScript 同口径）。

@@ -1,0 +1,189 @@
+{
+  "$comment": "plan.bin 布局常量的**机器可读真源**。constants 轮（tools/check_cocos_binding.py 的 constants 轮）以前只做「各端互比」—— 四端同时漂成同一个错值时它抓不到（没有第三方锚点）。本文件补上那个第三方锚点：每条常量要么指向一份**机器可读**的规范字段（sources），要么明确声明「它由冻结向量锚住」（anchored_by）。**二者必居其一**，两头都不占 = 死条目（门禁扫不到 = 永远不会红）。",
+  "version": 1,
+  "rules": {
+    "one_of": "每条常量必须且只能有 sources 与 anchored_by 中的一个 —— 同时有 = 口径歧义；都没有 = 死条目",
+    "sources": "sources 是若干个「机器可读的位置」的列表；**每一个**都必须解析出与 value 相同的值（多列几处 = 这几处必须相等，例如毫秒字段的四处 maximum）",
+    "count": "count: true 表示取该位置**数组的长度**（枚举的取值个数）",
+    "add": "add: N 表示该位置的值加上 N（用于表达「上界 = 掩码宽度 = max_sdk_id + 1」这类派生关系）",
+    "anchored_by": "anchored_by 指向一份**会因值漂移而报红**的冻结产物：改了那个值 → 解码结果与冻结期望不符 → 向量轮报红",
+    "why": "每条都要写清「这个数字从哪来」—— 写不出 why 的条目多半是不该存在的"
+  },
+  "constants": [
+    {
+      "name": "format_version",
+      "kind": "int",
+      "value": 1,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "plan.bin 的物理格式版本。它只写在 spec/plan-layout.md 的散文里（没有机器可读位置）→ 改它会让向量里的 format_version 字段与解码结果不符 → 向量轮报红。"
+    },
+    {
+      "name": "core_abi_version",
+      "kind": "int",
+      "value": 3,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "Core 逻辑契约版本。同样只在散文里 → 由冻结向量锚住。"
+    },
+    {
+      "name": "header_size",
+      "kind": "int",
+      "value": 96,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "HEADER 长度。它是**所有偏移的基准**（static_offset 恒为它）→ 改它必然让向量解码不出来 → 由冻结向量锚住。"
+    },
+    {
+      "name": "static_header_size",
+      "kind": "int",
+      "value": 40,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "静态段头长度（10 个 u32）→ 改它会让「static_len 与 entry_count 自洽」的判定整体漂 → 由冻结向量锚住。"
+    },
+    {
+      "name": "entry_size",
+      "kind": "int",
+      "value": 44,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "单条 entry 长度（11 个 u32）→ 同上，由冻结向量锚住。"
+    },
+    {
+      "name": "override_size",
+      "kind": "int",
+      "value": 24,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "单条 override 长度（6 个 u32）→ 同上，由冻结向量锚住。"
+    },
+    {
+      "name": "max_entries",
+      "kind": "int",
+      "value": 32,
+      "sources": [
+        {
+          "file": "spec/sdk-enum.json",
+          "pointer": "/max_sdk_id",
+          "add": 1
+        }
+      ],
+      "why": "entries 条数上限 = sdk_id 位掩码宽度 = max_sdk_id + 1 → 机器可读锚点是 sdk-enum.json 的 max_sdk_id。"
+    },
+    {
+      "name": "max_sdk_id",
+      "kind": "int",
+      "value": 31,
+      "sources": [
+        {
+          "file": "spec/sdk-enum.json",
+          "pointer": "/max_sdk_id"
+        }
+      ],
+      "why": "sdk_id 取值上限 → 真源就是枚举表自己的 max_sdk_id。"
+    },
+    {
+      "name": "max_adapter_id",
+      "kind": "int",
+      "value": 31,
+      "sources": [
+        {
+          "file": "spec/adapter-enum.json",
+          "pointer": "/max_adapter_id"
+        }
+      ],
+      "why": "adapter_id 取值上限 → 真源就是枚举表自己的 max_adapter_id。"
+    },
+    {
+      "name": "requires_mask_allowed",
+      "kind": "int",
+      "value": 3,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "requires_mask 的合法位（bit0=consent，bit1=login）→ 只在 plan-layout.md 的散文里 → 由冻结向量锚住。"
+    },
+    {
+      "name": "field_mask_allowed",
+      "kind": "int",
+      "value": 15,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "动态段 field_mask 的合法位（4 个旋钮）→ 只在散文里 → 由冻结向量锚住。⚠️ 这一条**没有第三方机器可读锚点**（见 README「常量轮的剩余盲区」）。"
+    },
+    {
+      "name": "trigger_count",
+      "kind": "int",
+      "value": 4,
+      "sources": [
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/sdks/items/properties/trigger/enum",
+          "count": true
+        }
+      ],
+      "why": "trigger 的取值个数 = orchestrator schema 里 trigger 枚举的长度。"
+    },
+    {
+      "name": "consent_mode_count",
+      "kind": "int",
+      "value": 3,
+      "sources": [
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/consent/properties/mode/enum",
+          "count": true
+        }
+      ],
+      "why": "consent_mode 的取值个数 = orchestrator schema 里 consent.mode 枚举的长度。"
+    },
+    {
+      "name": "on_condition_timeout_count",
+      "kind": "int",
+      "value": 2,
+      "sources": [
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/sdks/items/properties/onConditionTimeout/enum",
+          "count": true
+        }
+      ],
+      "why": "on_condition_timeout 的取值个数 = orchestrator schema 里 onConditionTimeout 枚举的长度。"
+    },
+    {
+      "name": "magic",
+      "kind": "str",
+      "value": "ROPL",
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "文件魔数 → 只在散文里 → 由冻结向量锚住（向量里有一条「magic 不匹配」的拒绝用例）。"
+    },
+    {
+      "name": "priority_max",
+      "kind": "int",
+      "value": 999,
+      "sources": [
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/sdks/items/properties/priority/maximum"
+        }
+      ],
+      "why": "priority 取值上限 → 真源就是 orchestrator schema 的 priority.maximum（构建端 ro-build 一直按它校验；2026-11-05 起端上解码器也按它判）。"
+    },
+    {
+      "name": "ms_max",
+      "kind": "int",
+      "value": 2147483647,
+      "sources": [
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/sdks/items/properties/timeoutMs/maximum"
+        },
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/sdks/items/properties/conditionTimeoutMs/maximum"
+        },
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/budgets/properties/initBudgetMs/maximum"
+        },
+        {
+          "file": "spec/orchestrator.schema.json",
+          "pointer": "/properties/consent/properties/timeoutMs/maximum"
+        }
+      ],
+      "why": "毫秒类字段的取值上界 = 2^31-1（有符号 32 位能承载的最大值）→ 消掉 Kotlin 用 Int 承载时的负数。四处 maximum 必须相等 —— 这就是本条列出四个来源的原因。"
+    }
+  ]
+}

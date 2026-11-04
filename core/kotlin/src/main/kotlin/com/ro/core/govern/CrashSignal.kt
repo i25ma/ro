@@ -1,5 +1,6 @@
 package com.ro.core.govern
 
+import com.ro.core.telemetry.TelemetryFaultDomain
 import java.security.MessageDigest
 
 /**
@@ -10,17 +11,23 @@ import java.security.MessageDigest
  * | `java` | JVM 异常（可捕获） | `HealthGuard` 路径 |
  * | `objc` | Objective-C 异常（可捕获） | `HealthGuard` 路径 |
  * | `native` | **native 崩溃（进程直接死）** | NDK 信号处理器 |
+ *
+ * ⚠️ **本对象是「转发」，不是「定义」** ——
+ * 取值的**唯一真源**是 [TelemetryFaultDomain]（遥测层）：
+ * 宿主执行层（`com.ro.core.host`）也要用它，
+ * 而本对象在治理层 → 宿主层若直接引本对象就是**反向依赖**。
+ * → 本对象**保留原样对外**（既有调用方不用改），值**转发**给遥测层。
  */
 object RoFaultDomain {
 
     /** JVM 异常。 */
-    const val JAVA = "java"
+    const val JAVA = TelemetryFaultDomain.JAVA
 
     /** Objective-C 异常。 */
-    const val OBJC = "objc"
+    const val OBJC = TelemetryFaultDomain.OBJC
 
     /** native 崩溃（进程被杀）。 */
-    const val NATIVE = "native"
+    const val NATIVE = TelemetryFaultDomain.NATIVE
 }
 
 /**

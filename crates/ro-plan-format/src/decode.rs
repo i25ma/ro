@@ -6,6 +6,16 @@
 //! best-effort partial read. A partially decoded plan would be worse than none
 //! - it would make a corrupted artifact look fine.
 //!
+//! The same holds for the **value ranges**: a field outside its documented
+//! range is rejected, never clamped and never silently defaulted
+//! (`spec/plan-layout.md` §3.3). A plan that only some platforms can read
+//! correctly is a plan that fails on exactly the devices it was meant to fix.
+//!
+//! Only the **static** segment is range-checked here. The dynamic segment's
+//! override values are checked by the service side, which gates them by
+//! `field_mask` (`spec/plan-layout.md` §3.3.3) - checking them twice, with a
+//! different gate, would be a second opinion nobody asked for.
+//!
 //! The cloud dispatch service uses this to enforce "the static segment never
 //! changes" and "the dynamic segment may only touch four knobs". Because it is
 //! the *same* implementation the compiler used, those checks cannot be fooled
@@ -13,7 +23,8 @@
 
 use crate::encode::PlanHeader;
 use crate::layout::{
-    ENTRY_U32_COUNT, HEADER_LEN, MAX_STATIC_ENTRIES, OVERRIDE_U32_COUNT, STATIC_HEAD_U32_COUNT,
+    ENTRY_U32_COUNT, HEADER_LEN, MAX_STATIC_ENTRIES, MS_MAX, OVERRIDE_U32_COUNT, PRIORITY_MAX,
+    STATIC_HEAD_U32_COUNT, TRIGGER_MAX,
 };
 use crate::types::{DynamicOverrides, Entry, Override, StaticSegment};
 
@@ -162,6 +173,24 @@ fn decode_static(b: &[u8]) -> Result<StaticSegment, DecodeError> {
             value: entry_count,
         });
     }
+    // Static head slot 2 - `consent_timeout_ms` (`spec/plan-layout.md` §3.3.1).
+    if consent_timeout_ms > MS_MAX {
+        return Err(DecodeError::BadValue {
+            field: "consent_timeout_ms",
+            value: consent_timeout_ms,
+        });
+    }
+    // Static head slot 7 - `budget_init_ms` (`spec/plan-layout.md` §3.3.1).
+    if init_budget_ms > MS_MAX {
+        return Err(DecodeError::BadValue {
+            field: "budget_init_ms",
+            value: init_budget_ms,
+        });
+    }
+    // The other three slots of the head (`budget_cold_start_p95_ms`,
+    // `budget_size_kb`, `budget_init_timeout_ms`) do not enter the Core ABI,
+    // so nobody consumes them and they carry no range
+    // (`spec/plan-layout.md` §3.3.4).
 
     Ok(StaticSegment {
         entry_count,
@@ -218,7 +247,7 @@ fn decode_entries(b: &[u8], count: u32) -> Result<Vec<Entry>, DecodeError> {
                 value: sdk_id,
             });
         }
-        if trigger > 3 {
+        if trigger > TRIGGER_MAX {
             return Err(DecodeError::BadValue {
                 field: "trigger",
                 value: trigger,
@@ -234,6 +263,27 @@ fn decode_entries(b: &[u8], count: u32) -> Result<Vec<Entry>, DecodeError> {
             return Err(DecodeError::BadValue {
                 field: "requires_mask",
                 value: requires_mask,
+            });
+        }
+        // Entry slot 2 - `priority` (`spec/plan-layout.md` §3.3.2).
+        if priority > PRIORITY_MAX {
+            return Err(DecodeError::BadValue {
+                field: "priority",
+                value: priority,
+            });
+        }
+        // Entry slot 6 - `timeout_ms` (`spec/plan-layout.md` §3.3.1).
+        if timeout_ms > MS_MAX {
+            return Err(DecodeError::BadValue {
+                field: "timeout_ms",
+                value: timeout_ms,
+            });
+        }
+        // Entry slot 7 - `condition_timeout_ms` (`spec/plan-layout.md` §3.3.1).
+        if condition_timeout_ms > MS_MAX {
+            return Err(DecodeError::BadValue {
+                field: "condition_timeout_ms",
+                value: condition_timeout_ms,
             });
         }
 

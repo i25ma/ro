@@ -20,6 +20,7 @@ import com.ro.testkit.Check
 import com.ro.testkit.TestRegistry
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Executors
 
 /** **宿主执行层**的测试：plan 加载、编排、异常隔离、熔断、预算。 */
 fun hostSuite(r: TestRegistry) {
@@ -569,6 +570,98 @@ fun hostSuite(r: TestRegistry) {
                 "连续失败后应当熔断",
             )
             Check.assertEquals(2, boom.initCount, "熔断后不得再调用适配器")
+        }
+
+        // ---------------------------------------------------------------------------
+        // 熔断打开时的上报（`spec/core-abi.md` §5.6）
+        //   「熔断打开时上报 ro.sdk.circuit.open（P0，立即发送，必填
+        //    sdk_id / consecutive_failures / fault_domain）」
+        //   ⚠️ 这条义务**没有限定失败来源** → 异常 / 超时 / 适配器没注册
+        //      **三条路径都要报**。
+        //   此前：Kotlin 端只有「抛异常」那条报（另外两条漏报）；
+        //         Swift 端**三条都不报** → 同一个 SDK 因为失败来源不同而
+        //         「上报与否」不同 = **遥测在骗人**。
+        // ---------------------------------------------------------------------------
+
+        test("执行层：熔断打开 → 三条失败来源都要上报 ro.sdk.circuit.open（spec §5.6）") {
+            // 每一段都用**全新的** HealthGuard（阈值 1）→ 第一次失败就打开熔断。
+            fun circuitOpens(transport: RecordingTransport) =
+                transport.sent.filter { it.type.eventType == "ro.sdk.circuit.open" }
+
+            // ① 适配器抛异常
+            run {
+                val clock = FakeClock()
+                val transport = RecordingTransport()
+                val telemetry = TelemetryClient(
+                    session = SessionContext("a2-exception", clock),
+                    transport = transport,
+                )
+                val boom = FakeAdapter(sdkId = 0) { _, _ -> throw IllegalStateException("boom") }
+                val executor = HostExecutor(
+                    adapterFactory = FakeFactory(mapOf(0 to boom)),
+                    budget = BudgetExecutor(10_000),
+                    healthGuard = com.ro.core.host.HealthGuard(failureThreshold = 1),
+                    clock = clock,
+                    telemetry = telemetry,
+                )
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0)
+                val events = circuitOpens(transport)
+                Check.assertEquals(1, events.size, "① 抛异常 → 熔断打开 → 必须上报一条 ro.sdk.circuit.open")
+                Check.assertEquals(0, events[0].payload.sdkId, "① sdk_id 必须是出问题的那个 SDK")
+                Check.assertEquals(1, events[0].payload.consecutiveFailures, "① consecutive_failures 必须是 1")
+                Check.assertEquals("java", events[0].payload.faultDomain, "① fault_domain 必须是 java")
+            }
+
+            // ② init 超时
+            //
+            // ⚠️ **必须真的给一个工作线程池** —— 没有它时 `runInit` 在当前线程同步跑，
+            //    **超时分支根本不可达**（`HostExecutor` 的 `background = null` 语义）。
+            run {
+                val clock = FakeClock()
+                val transport = RecordingTransport()
+                val telemetry = TelemetryClient(
+                    session = SessionContext("a2-timeout", clock),
+                    transport = transport,
+                )
+                val slow = FakeAdapter(sdkId = 0) { _, _ -> Thread.sleep(400) }
+                val executor = HostExecutor(
+                    adapterFactory = FakeFactory(mapOf(0 to slow)),
+                    budget = BudgetExecutor(10_000),
+                    healthGuard = com.ro.core.host.HealthGuard(failureThreshold = 1),
+                    background = Executors.newSingleThreadExecutor(),
+                    clock = clock,
+                    telemetry = telemetry,
+                )
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 20), 0)
+                executor.close()
+                val events = circuitOpens(transport)
+                Check.assertEquals(1, events.size, "② init 超时 → 熔断打开 → 同样必须上报一条")
+                Check.assertEquals("java", events[0].payload.faultDomain, "② fault_domain 必须是 java")
+            }
+
+            // ③ 适配器压根没注册
+            //
+            // ⚠️ 这一条**也**记连续失败（§3.17 裁决：没注册适配器也是「这个 SDK 一直起不来」）
+            //    → 它**同样**能把熔断打开 → 同样必须上报。
+            run {
+                val clock = FakeClock()
+                val transport = RecordingTransport()
+                val telemetry = TelemetryClient(
+                    session = SessionContext("a2-not-found", clock),
+                    transport = transport,
+                )
+                val executor = HostExecutor(
+                    adapterFactory = FakeFactory(emptyMap()),
+                    budget = BudgetExecutor(10_000),
+                    healthGuard = com.ro.core.host.HealthGuard(failureThreshold = 1),
+                    clock = clock,
+                    telemetry = telemetry,
+                )
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0)
+                val events = circuitOpens(transport)
+                Check.assertEquals(1, events.size, "③ 适配器没注册 → 熔断打开 → 同样必须上报一条")
+                Check.assertEquals("java", events[0].payload.faultDomain, "③ fault_domain 必须是 java")
+            }
         }
 
         test("执行层：预算耗尽 → 不再 init（budget 是宿主职责）") {

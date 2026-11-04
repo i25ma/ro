@@ -27,8 +27,8 @@
      别的文档要讲规模 → 引用本块，不要自己复述数字（复述 = 多一份真源 = 迟早漂）。
      两行都由 `tools/gen_plan_vectors.py --check` 逐个核对，写错一个数字当场报红；
      少写一项也会报红 —— 探测器扫不到它 = 死模式（那条断言从此永远不会红）。 -->
-> **当前规模**：26 个向量（4 个加载成功 / 22 个整份拒绝）
-> **拒绝分支**：22 条字节级分支（每一条都被至少一个向量覆盖）
+> **当前规模**：41 个向量（12 个加载成功 / 29 个整份拒绝）
+> **拒绝分支**：29 条字节级分支（每一条都被至少一个向量覆盖）
 
 （本仓没有对 `plan.bin` 向量设「用例数下限」—— 它的下限是**分支全覆盖**，
 比「条数 ≥N」强得多：少一条分支 = **那一族畸形输入没人验证过**。）
@@ -94,12 +94,12 @@
 
 - **Kotlin / Swift 两端还没有自己的 plan 解码向量断言**（下一步）。
   ✅ **2026-11-04：Swift 端已补** —— `core/swift/Tests/RoCoreHostTests/PlanLoaderVectorTests.swift`
-  **直接读本目录的 `vectors.json`**（不是复制一份），对 26 条向量逐条断言：
+  **直接读本目录的 `vectors.json`**（不是复制一份），对**每一条**向量逐条断言：
   加载成功的逐字段相等、拒绝的 `branchId == expect.branch` 且理由含 `expect.reason_contains`，
-  另有一条断言「22 条分支**全覆盖**且集合与契约相等」。
+  另有一条断言「拒绝分支**全覆盖**且集合与契约相等」。
   ✅ **2026-11-04：Kotlin 端也已补** ——
   `core/kotlin/src/test/kotlin/com/ro/test/PlanRunnerVectorTest.kt`
-  （26 条向量逐条复现 + runner 的失败语义：用法错 → 2、输入坏了 → 1）。
+  （逐条复现 + runner 的失败语义：用法错 → 2、输入坏了 → 1）。
   ✅ **两端各还有一个 plan runner 可执行程序**（契约 §6.5）：
   Kotlin 的 Gradle `planRun` 任务、Swift 的 `ro-plan-runner` product。
 

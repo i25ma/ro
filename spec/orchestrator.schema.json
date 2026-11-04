@@ -24,7 +24,7 @@
       "additionalProperties": false,
       "properties": {
         "coldStartP95Ms": { "type": "integer", "minimum": 0, "default": 2000 },
-        "initBudgetMs": { "type": "integer", "minimum": 0, "default": 350 },
+        "initBudgetMs": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 350 },
         "sizeBudgetKb": { "type": "integer", "minimum": 0, "default": 300 },
         "initTimeoutMs": { "type": "integer", "minimum": 0, "default": 300 }
       }
@@ -40,7 +40,7 @@
           "enum": ["att", "cmp", "manual"],
           "default": "att"
         },
-        "timeoutMs": { "type": "integer", "minimum": 0, "default": 800 },
+        "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 800 },
         "onTimeout": {
           "description": "Timeout / unknown consent state -> deny. SAFETY DEFAULT, NOT CONFIGURABLE.",
           "type": "string",
@@ -157,6 +157,7 @@
           "description": "How long to wait for the state condition. 0 = do not wait.",
           "type": "integer",
           "minimum": 0,
+          "maximum": 2147483647,
           "default": 0
         },
         "onConditionTimeout": {
@@ -172,7 +173,8 @@
         "timeoutMs": {
           "description": "Per-SDK init timeout. Defaults to budgets.initTimeoutMs.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 2147483647
         },
         "enabled": {
           "type": "boolean",

@@ -1,4 +1,5 @@
 import Foundation
+import RoTelemetryKit
 
 /// **故障域**（`spec/telemetry-spec.md` §3 的 `fault_domain` 枚举）。
 ///
@@ -7,16 +8,23 @@ import Foundation
 /// | `java` | JVM 异常（可捕获） | `HealthGuard` 路径 |
 /// | `objc` | Objective-C 异常（可捕获） | `HealthGuard` 路径 |
 /// | `native` | **native 崩溃（进程直接死）** | 信号处理器（宿主侧） |
+///
+/// ⚠️ **本枚举是「转发」，不是「定义」** ——
+/// 取值的**唯一真源**是 `RoTelemetryFaultDomain`（遥测层）：
+/// 宿主执行层（`RoCoreHost`）也要用它，
+/// 而本枚举在治理层 → 宿主层若直接引本枚举就是**反向依赖**
+/// （`RoGovern` 依赖 `RoCoreHost` → 那是**依赖环**）。
+/// → 本枚举**保留原样对外**（既有调用方不用改），值**转发**给遥测层。
 public enum RoFaultDomain {
 
     /// JVM 异常。
-    public static let java = "java"
+    public static let java = RoTelemetryFaultDomain.java
 
     /// Objective-C 异常。
-    public static let objc = "objc"
+    public static let objc = RoTelemetryFaultDomain.objc
 
     /// native 崩溃（进程被杀）。
-    public static let native = "native"
+    public static let native = RoTelemetryFaultDomain.native
 }
 
 /// **崩溃信号**（宿主注入）。

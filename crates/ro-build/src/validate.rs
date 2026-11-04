@@ -10,6 +10,19 @@ use crate::spec::SpecTables;
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::HashSet;
 
+// ⚠️ **取值域上界的定义只有一份** —— 它住在 `ro-plan-format` 的 `layout` 模块
+//    （`ro-build` → `ro-plan-format` 是单向依赖，不会成环）。
+//    这里只做**再导出**：构建端与解码端必须用**同一个**上界，
+//    否则「构建端愿意写出来的」与「端上愿意读进去的」就不是同一件事。
+//
+//    - `MS_MAX` —— 毫秒类字段的上界（2^31-1 = 有符号 32 位能承载的最大值）。
+//      超过它，同一份字节在带符号的端上读成负数、在别处读成正数 ——
+//      **一份计划，两个数**。构建端直接拒写（`spec/plan-layout.md` §3.3.1）。
+//    - `PRIORITY_MAX` —— `priority` 的上界。真源是
+//      `spec/orchestrator.schema.json` 的 `sdks[].properties.priority.maximum`
+//      （`spec/plan-layout.md` §3.3.2）。
+pub use ro_plan_format::layout::{MS_MAX, PRIORITY_MAX};
+
 pub struct Validator<'a> {
     file: String,
     tables: &'a SpecTables,
@@ -142,7 +155,11 @@ impl<'a> Validator<'a> {
             return b;
         };
         b.cold_start_p95_ms = self.u32_field(m, "budgets", "coldStartP95Ms", b.cold_start_p95_ms);
-        b.init_budget_ms = self.u32_field(m, "budgets", "initBudgetMs", b.init_budget_ms);
+        // `initBudgetMs` reaches the Core ABI (static segment, slot 7) - it is
+        // bounded like every other millisecond field. The other three budgets
+        // do not enter the ABI, so they carry no range of their own
+        // (`spec/plan-layout.md` §3.3.4).
+        b.init_budget_ms = self.ms_field(m, "budgets", "initBudgetMs", b.init_budget_ms);
         b.size_budget_kb = self.u32_field(m, "budgets", "sizeBudgetKb", b.size_budget_kb);
         b.init_timeout_ms = self.u32_field(m, "budgets", "initTimeoutMs", b.init_timeout_ms);
         b
@@ -182,7 +199,7 @@ impl<'a> Validator<'a> {
             }
         }
 
-        c.timeout_ms = self.u32_field(m, "consent", "timeoutMs", c.timeout_ms);
+        c.timeout_ms = self.ms_field(m, "consent", "timeoutMs", c.timeout_ms);
 
         // The three safety defaults are LOCKED. They are not configuration.
         if let Some(v) = m.get("onTimeout") {
@@ -366,7 +383,7 @@ impl<'a> Validator<'a> {
                 }
             }
 
-            let priority = self.u32_bounded(m, &path_base, "priority", 100, 0, 999);
+            let priority = self.u32_bounded(m, &path_base, "priority", 100, 0, PRIORITY_MAX);
 
             let trigger = match m.get("trigger") {
                 Some(Value::String(s)) => match s.as_str() {
@@ -518,7 +535,7 @@ impl<'a> Validator<'a> {
                 }
             }
 
-            let condition_timeout_ms = self.u32_field(m, &path_base, "conditionTimeoutMs", 0);
+            let condition_timeout_ms = self.ms_field(m, &path_base, "conditionTimeoutMs", 0);
 
             let on_condition_timeout = match m.get("onConditionTimeout") {
                 Some(Value::String(s)) => match s.as_str() {
@@ -563,8 +580,15 @@ impl<'a> Validator<'a> {
 
             let on_main_thread = self.bool_field(m, &path_base, "onMainThread", false);
 
+            // `sdks[].timeoutMs` defaults to `budgets.initTimeoutMs`, and the
+            // default lands in the very same physical field. The budget
+            // itself carries no range of its own (it does not enter the Core
+            // ABI), but an inherited timeout above the bound never reaches the
+            // bytes: `initBudgetMs` is capped at `MS_MAX`, so a larger
+            // `initTimeoutMs` contradicts the budget and the build is
+            // refused.
             let timeout_ms = match m.get("timeoutMs") {
-                Some(_) => self.u32_field(m, &path_base, "timeoutMs", budgets.init_timeout_ms),
+                Some(_) => self.ms_field(m, &path_base, "timeoutMs", budgets.init_timeout_ms),
                 None => budgets.init_timeout_ms,
             };
 
@@ -656,6 +680,52 @@ impl<'a> Validator<'a> {
                     "value must be an integer",
                     crate::parse::kind_of(other),
                     format!("must be between {min} and {max}"),
+                );
+                default
+            }
+        }
+    }
+
+    /// Read a millisecond field, refusing anything a signed 32-bit integer
+    /// cannot carry.
+    ///
+    /// The physical field is a `u32`, but the Core ABI reads these fields
+    /// through a **signed** 32-bit value on some platforms: above 2^31-1 the
+    /// same bytes are a negative number there and a positive one elsewhere -
+    /// one plan, two numbers. So the builder refuses to write such a value
+    /// instead of shipping a plan the device reads differently than the
+    /// compiler meant it.
+    ///
+    /// Only the fields that actually reach the Core ABI are read this way:
+    /// `budgets.coldStartP95Ms`, `budgets.sizeBudgetKb` and
+    /// `budgets.initTimeoutMs` do not enter it and therefore carry no range
+    /// of their own (`spec/plan-layout.md` §3.3.4).
+    fn ms_field(&mut self, m: &Mapping, path_base: &str, key: &str, default: u32) -> u32 {
+        let path = format!("{path_base}.{key}");
+        match m.get(key) {
+            None => default,
+            Some(Value::Number(n)) => {
+                let v = n.as_u64().unwrap_or(u64::MAX);
+                if v > MS_MAX as u64 {
+                    self.err_sug(
+                        ErrorCode::E004,
+                        &path,
+                        format!("value out of range [0, {MS_MAX}]"),
+                        n.to_string(),
+                        format!("must be between 0 and {MS_MAX}"),
+                    );
+                    default
+                } else {
+                    v as u32
+                }
+            }
+            Some(other) => {
+                self.err_sug(
+                    ErrorCode::E001,
+                    &path,
+                    "value must be an integer",
+                    crate::parse::kind_of(other),
+                    "use a non-negative integer",
                 );
                 default
             }

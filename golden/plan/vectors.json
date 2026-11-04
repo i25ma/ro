@@ -235,7 +235,7 @@
       "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcHlDcN1s5oJIX7010wprbgkL1rk7n+Vdt3K6e0y/PngAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "entry_count",
+        "reason_contains": "entry_count 越界",
         "branch": "entry_count"
       }
     },
@@ -245,7 +245,7 @@
       "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAACtvjR3Oau84tBnjH03ohzc0WnzCoUJzkP7v1Jm8gr8nAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAACAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "sdk_id",
+        "reason_contains": "sdk_id 越界",
         "branch": "sdk_id"
       }
     },
@@ -315,7 +315,7 @@
       "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAJAAAAAQAAAAEAAAAAAAAAAQAAAAAAAAA=",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "sdk_id",
+        "reason_contains": "不存在的 sdk_id",
         "branch": "dynamic_unknown_sdk"
       }
     },
@@ -325,7 +325,7 @@
       "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAmcGYkdl5ZLVBL03ciYzvNZyBswDxTRSye1dKOgx552gAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "static_len",
+        "reason_contains": "static_len 与 entry_count 不匹配",
         "branch": "static_len_mismatch"
       }
     },
@@ -335,7 +335,7 @@
       "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAIAAAAAAAAAAQAAAAEAAAAAAAAAAQAAAAAAAAA=",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "dynamic_len",
+        "reason_contains": "dynamic_len 与 override_count 不匹配",
         "branch": "dynamic_len_mismatch"
       }
     },
@@ -345,7 +345,7 @@
       "plan_b64": "Uk9QTAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "太短",
+        "reason_contains": "plan 太短",
         "branch": "too_short"
       }
     },
@@ -365,7 +365,7 @@
       "plan_b64": "Uk9QTAEAAwAAAAAAYAAAACQAAACEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
       "expect": {
         "kind": "rejected",
-        "reason_contains": "static_len",
+        "reason_contains": "static_len 太小",
         "branch": "static_len_too_small"
       }
     },
@@ -407,6 +407,424 @@
         "kind": "rejected",
         "reason_contains": "dynamic_offset",
         "branch": "dynamic_offset"
+      }
+    },
+    {
+      "id": "p027_reject_priority_out_of_range",
+      "description": "entry 的 priority = 1000 超出 [0,999] → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOLI6I8RhHD0TxpfJUC0LgRWNbdmOSspmdZr491lnvOAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAA6AMAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "entry.priority",
+        "branch": "priority_range"
+      }
+    },
+    {
+      "id": "p028_reject_consent_timeout_ms_out_of_range",
+      "description": "consent_timeout_ms = 2^31 超过毫秒上界（Kotlin 端会读成负数）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB9aLOTHcSp9zynEHIujY1UqCQFiK0+bxIWkBKmJPGl7wAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAACAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "consent.timeout_ms",
+        "branch": "consent_timeout_ms_range"
+      }
+    },
+    {
+      "id": "p029_reject_init_budget_ms_out_of_range",
+      "description": "budget_init_ms = 2^31 超过毫秒上界 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAACSlyqUZb+ANCDvEE42H+0iTutbQDDjvdSuoLRLzs49JQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "budget.init_budget_ms",
+        "branch": "init_budget_ms_range"
+      }
+    },
+    {
+      "id": "p030_reject_timeout_ms_out_of_range",
+      "description": "entry 的 timeout_ms = 2^31 超过毫秒上界 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6t8g9xkT+tuhz1rE5qR4V1joQRVxdMpkp20o8qlNRFQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "entry.timeout_ms",
+        "branch": "timeout_ms_range"
+      }
+    },
+    {
+      "id": "p031_reject_condition_timeout_ms_out_of_range",
+      "description": "entry 的 condition_timeout_ms = 2^31 超过毫秒上界 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8WSY2QLf+fF/3KAzffjl0tmUQklxnWdAaYx37U15z2QAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAACAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "entry.condition_timeout_ms",
+        "branch": "condition_timeout_ms_range"
+      }
+    },
+    {
+      "id": "p032_reject_override_priority_out_of_range",
+      "description": "动态段覆盖的 priority = 1000 超出 [0,999]（field_mask bit1 置位）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAAAgAAAAAAAADoAwAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "override.priority",
+        "branch": "override_priority_range"
+      }
+    },
+    {
+      "id": "p033_reject_override_condition_timeout_ms_out_of_range",
+      "description": "动态段覆盖的 condition_timeout_ms = 2^31 超过毫秒上界（field_mask bit3 置位）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAACAAAAAAAAAAAAAAAAQAAAAAAAIA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "override.condition_timeout_ms",
+        "branch": "override_condition_timeout_ms_range"
+      }
+    },
+    {
+      "id": "p034_accept_priority_max",
+      "description": "priority 刚好等于上界 999 → 放行（上界是闭区间）。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgR1XBeaDs4bXBUyy454f52gJQts1ZDbyS+iUdB4lq6gAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAA5wMAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 999,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "604755c179a0ece1b5c1532cb8e787f9da0250b6cd590dbc92fa251d07896aea"
+      }
+    },
+    {
+      "id": "p035_accept_consent_timeout_ms_max",
+      "description": "consent_timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAACY4pNK/Ls7Bu7Q/h8LEdI0MgWdMPd7RatUCgJuBjaYvgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAD///9/AQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 2147483647,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "98e2934afcbb3b06eed0fe1f0b11d23432059d30f77b45ab540a026e063698be"
+      }
+    },
+    {
+      "id": "p036_accept_init_budget_ms_max",
+      "description": "budget_init_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC5x+jbqYdbCcHM7CtJob76TfAACz2IeRULRbkBcCaxfgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAP///38AAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 2147483647,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "b9c7e8dba9875b09c1ccec2b49a1befa4df0000b3d8879150b45b9017026b17e"
+      }
+    },
+    {
+      "id": "p037_accept_timeout_ms_max",
+      "description": "entry 的 timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAADuJ0uJY6F2E1sxJ/MrRTCReTNVfQeAmEeJiusgxtNkSAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAP///38AAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 2147483647,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "ee274b8963a176135b3127f32b4530917933557d07809847898aeb20c6d36448"
+      }
+    },
+    {
+      "id": "p038_accept_condition_timeout_ms_max",
+      "description": "entry 的 condition_timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAADT9W24bN2wTmOj3SIJ0lmXItKPI66m0BhKhOf1630JpwAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAD///9/AAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 2147483647,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "d3f56db86cddb04e63a3dd2209d2599722d28f23aea6d0184a84e7f5eb7d09a7"
+      }
+    },
+    {
+      "id": "p039_accept_override_priority_max",
+      "description": "动态段覆盖的 priority 刚好等于上界 999 → 放行。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAAAgAAAAAAAADnAwAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 3,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 1,
+              "priority": 999,
+              "trigger": 0,
+              "requires_consent": 1,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 1,
+              "adapter_id": 2,
+              "priority": 20,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 1,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 2,
+              "adapter_id": 3,
+              "priority": 30,
+              "trigger": 2,
+              "requires_consent": 0,
+              "requires_login": 1,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 1,
+              "deps_mask": 0,
+              "enabled": 0
+            }
+          ]
+        },
+        "adapter_ids": [
+          1,
+          2,
+          3
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "d1338ab0e80ed652d72fd5bb7be92decfc2ccf72982f5ba5d75c0ffec18518b6"
+      }
+    },
+    {
+      "id": "p040_accept_override_condition_timeout_ms_max",
+      "description": "动态段覆盖的 condition_timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAACAAAAAAAAAAAAAAAAQAAAP///38=",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 3,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 1,
+              "priority": 10,
+              "trigger": 0,
+              "requires_consent": 1,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 2147483647,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 1,
+              "adapter_id": 2,
+              "priority": 20,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 1,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 2,
+              "adapter_id": 3,
+              "priority": 30,
+              "trigger": 2,
+              "requires_consent": 0,
+              "requires_login": 1,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 1,
+              "deps_mask": 0,
+              "enabled": 0
+            }
+          ]
+        },
+        "adapter_ids": [
+          1,
+          2,
+          3
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "d1338ab0e80ed652d72fd5bb7be92decfc2ccf72982f5ba5d75c0ffec18518b6"
+      }
+    },
+    {
+      "id": "p041_accept_deps_mask_pointing_to_a_missing_sdk",
+      "description": "deps_mask 指向一个**不在计划里**的 sdk_id（bit20）→ 仍然放行：deps_mask 的每一位都对应某个合法 sdk_id，没有保留位，端上不校验它。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAADvaOmiqly9zyHM8+fcJW41xEFpRjF2zNrwSSlrYQFgswAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAEAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 1048576,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "ef68e9a2aa5cbdcf21ccf3e7dc256e35c44169463176ccdaf049296b610160b3"
       }
     }
   ]

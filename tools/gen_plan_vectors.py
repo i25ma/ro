@@ -70,10 +70,26 @@ MAX_ENTRIES = 32
 MAX_SDK_ID = 31
 MAX_ADAPTER_ID = 31
 
+# `priority` 的取值上限（真源：`spec/orchestrator.schema.json` 的 `priority.maximum`）。
+#
+# ⚠️ **这条一直写在 `spec/plan-layout.md` §3.2 里、构建端一直按它校验** ——
+#    只是三端解码器都漏判了 → 端上会把一个「规范明说非法」的字节照常加载。
+#    本轮补上 = **补既有规范**，不是改合同。
+PRIORITY_MAX = 999
+
+# 毫秒类字段的取值上限（真源：schema 里那四处 ms 字段的 `maximum`）。
+#
+# ⚠️ **为什么是 2^31-1 而不是「一个业务上界」**：
+#    物理字段是 u32，而 Kotlin 端用**有符号 Int** 承载它（TS 是 number、Swift 是 UInt32）
+#    → u32 ≥ 2^31 时 **Kotlin 读成负数、另两端读成正数** = **跨端数值差**。
+#    2^31-1 恰好是「有符号 32 位能承载的最大值」→ 负数消失，且边界值本身仍合法。
+#    「超时最多 5 分钟」是**业务选择**，写进线格式等于替客户做决定 —— 本模块不干这事。
+MS_MAX = 2147483647
+
 # 动态段允许覆盖的字段位（bit0=trigger bit1=priority bit2=enabled bit3=condition_timeout_ms）
 FIELD_MASK_ALLOWED = 0b1111
 
-# 拒绝分支的**全集**（22 条字节级分支）。
+# 拒绝分支的**全集**（29 条字节级分支）。
 #
 # ⚠️ **每一条都必须至少被一条向量覆盖** ——
 #    没被覆盖的分支 = **没人验证过它** = 里面可能藏着只有真跑才能发现的缺陷。
@@ -82,6 +98,13 @@ FIELD_MASK_ALLOWED = 0b1111
 # 顺序与 Kotlin `PlanLoader.load` / TypeScript `plan.ts` 的**校验顺序**一致 ——
 # 顺序很重要：同一条畸形输入可能命中**不同**的分支，
 # 而「哪一条先命中」决定了端上给出的拒绝理由。
+#
+# ⚠️ **2026-11-05 新增 7 条**（取值域那一族）：
+#    `consent_timeout_ms_range` / `init_budget_ms_range` / `priority_range` /
+#    `timeout_ms_range` / `condition_timeout_ms_range` /
+#    `override_priority_range` / `override_condition_timeout_ms_range`。
+#    它们的插入位置**按布局的相对顺序**（静态段头 → entry → 动态段），
+#    不是按「加进来的时间」—— 顺序是契约（见上）。
 REJECTION_BRANCHES = [
     "too_short",                 # 字节数不足 96
     "magic",                     # magic 不是 "ROPL"
@@ -96,15 +119,22 @@ REJECTION_BRANCHES = [
     "entry_count",               # entry_count > 32
     "static_len_mismatch",       # static_len 与 entry_count 不自洽
     "consent_mode",              # consent_mode 不在枚举里
+    "consent_timeout_ms_range",  # consent_timeout_ms 超过毫秒上界（2^31-1）
+    "init_budget_ms_range",      # budget_init_ms 超过毫秒上界（2^31-1）
     "sdk_id",                    # sdk_id > 31
     "adapter_id",                # adapter_id > 31
+    "priority_range",            # priority 不在 [0,999]
     "trigger",                   # trigger 不在枚举里
     "requires_mask",             # requires_mask 含未知位
+    "timeout_ms_range",          # timeout_ms 超过毫秒上界（2^31-1）
+    "condition_timeout_ms_range",  # condition_timeout_ms 超过毫秒上界（2^31-1）
     "on_condition_timeout",      # on_condition_timeout 不在枚举里
     "dynamic_too_short",         # dynamic_len > 0 但 < 4
     "dynamic_len_mismatch",      # dynamic_len 与 override_count 不自洽
     "field_mask",                # 动态段试图覆盖静态字段
     "dynamic_unknown_sdk",       # 动态段覆盖了不存在的 sdk_id
+    "override_priority_range",   # 动态段覆盖的 priority 不在 [0,999]
+    "override_condition_timeout_ms_range",  # 动态段覆盖的 condition_timeout_ms 超过毫秒上界
 ]
 
 
@@ -416,9 +446,9 @@ def build_vectors():
         ("p008_reject_corrupt_hash", "静态段被改过（static_hash 对不上）→ 整份拒绝。",
          encode_plan(one, corrupt_hash=True), "static_hash", "static_hash"),
         ("p009_reject_entry_count_overflow", "entry_count = 33 越界 → 整份拒绝。",
-         encode_plan(one, entry_count=33), "entry_count", "entry_count"),
+         encode_plan(one, entry_count=33), "entry_count 越界", "entry_count"),
         ("p010_reject_unknown_sdk_id", "sdk_id = 32 越界（掩码宽度是 32）→ 整份拒绝。",
-         encode_plan([entry(32)]), "sdk_id", "sdk_id"),
+         encode_plan([entry(32)]), "sdk_id 越界", "sdk_id"),
         ("p011_reject_unknown_adapter_id", "adapter_id = 32 越界 → 整份拒绝。",
          encode_plan([entry(0, adapter_id=32)]), "adapter_id", "adapter_id"),
         ("p012_reject_bad_trigger", "trigger = 4 不在枚举里 → 整份拒绝。",
@@ -434,22 +464,24 @@ def build_vectors():
          encode_plan(three, [{"sdk_id": 0, "field_mask": 0b10000}]), "field_mask",
          "field_mask"),
         ("p017_reject_dynamic_unknown_sdk", "动态段覆盖了计划里不存在的 sdk_id → 整份拒绝。",
-         encode_plan(three, [{"sdk_id": 9, "field_mask": 0b0001, "trigger": 1}]), "sdk_id",
-         "dynamic_unknown_sdk"),
+         encode_plan(three, [{"sdk_id": 9, "field_mask": 0b0001, "trigger": 1}]),
+         "不存在的 sdk_id", "dynamic_unknown_sdk"),
         ("p018_reject_static_len_mismatch",
          "entry_count = 2 但静态段只有 1 条 entry 的长度 → static_len 与 entry_count 不自洽 → 整份拒绝。",
-         encode_plan(one, entry_count=2), "static_len", "static_len_mismatch"),
+         encode_plan(one, entry_count=2), "static_len 与 entry_count 不匹配",
+         "static_len_mismatch"),
         ("p019_reject_dynamic_len_mismatch",
          "override_count = 2 但动态段只有 1 条 override 的长度 → dynamic_len 与 override_count 不自洽 → 整份拒绝。",
          encode_plan(three, [{"sdk_id": 0, "field_mask": 0b0001, "trigger": 1}],
-                     override_count=2), "dynamic_len", "dynamic_len_mismatch"),
+                     override_count=2), "dynamic_len 与 override_count 不匹配",
+         "dynamic_len_mismatch"),
         ("p020_reject_truncated", "字节数不足 96 → 整份拒绝。",
-         b"ROPL" + bytes(20), "太短", "too_short"),
+         b"ROPL" + bytes(20), "plan 太短", "too_short"),
         ("p021_reject_bad_static_offset", "static_offset 不是 96 → 整份拒绝。",
          encode_plan(one, static_offset_override=HEADER_SIZE + 4), "static_offset",
          "static_offset"),
         ("p022_reject_static_len_too_small", "static_len < 40（装不下静态段头）→ 整份拒绝。",
-         encode_plan(one, static_len_override=STATIC_HEADER_SIZE - 4), "static_len",
+         encode_plan(one, static_len_override=STATIC_HEADER_SIZE - 4), "static_len 太小",
          "static_len_too_small"),
         ("p023_reject_dynamic_too_short", "dynamic_len > 0 但 < 4（装不下 override_count）→ 整份拒绝。",
          encode_plan(three, [{"sdk_id": 0, "field_mask": 0b0001, "trigger": 1}],
@@ -465,6 +497,44 @@ def build_vectors():
          "dynamic_offset != 96 + static_len（段与段之间没有对齐填充）→ 整份拒绝。",
          encode_plan(one, dynamic_offset_override=HEADER_SIZE + 4), "dynamic_offset",
          "dynamic_offset"),
+        # ---- 取值域这一族（2026-11-05 新增）----------------------------------
+        #
+        # ⚠️ **关键词为什么带「字段路径」前缀**（`entry.priority` 而不是 `priority`）——
+        #    `reason_contains` 是**子串**匹配 → 关键词若是裸字段名，
+        #    「`timeout_ms`」会被「`condition_timeout_ms`」的拒绝理由**顺带满足**，
+        #    「`priority`」会被「`override.priority`」**顺带满足**
+        #    → 解码器**判错了字段**也会**显示通过**。
+        #    带上前缀后，两条理由互不含对方的关键词 → 判错字段必然被抓住。
+        ("p027_reject_priority_out_of_range",
+         "entry 的 priority = 1000 超出 [0,999] → 整份拒绝。",
+         encode_plan([entry(0, priority=PRIORITY_MAX + 1)]), "entry.priority",
+         "priority_range"),
+        ("p028_reject_consent_timeout_ms_out_of_range",
+         "consent_timeout_ms = 2^31 超过毫秒上界（Kotlin 端会读成负数）→ 整份拒绝。",
+         encode_plan(one, consent_timeout_ms=MS_MAX + 1), "consent.timeout_ms",
+         "consent_timeout_ms_range"),
+        ("p029_reject_init_budget_ms_out_of_range",
+         "budget_init_ms = 2^31 超过毫秒上界 → 整份拒绝。",
+         encode_plan(one, budget_init_ms=MS_MAX + 1), "budget.init_budget_ms",
+         "init_budget_ms_range"),
+        ("p030_reject_timeout_ms_out_of_range",
+         "entry 的 timeout_ms = 2^31 超过毫秒上界 → 整份拒绝。",
+         encode_plan([entry(0, timeout_ms=MS_MAX + 1)]), "entry.timeout_ms",
+         "timeout_ms_range"),
+        ("p031_reject_condition_timeout_ms_out_of_range",
+         "entry 的 condition_timeout_ms = 2^31 超过毫秒上界 → 整份拒绝。",
+         encode_plan([entry(0, condition_timeout_ms=MS_MAX + 1)]),
+         "entry.condition_timeout_ms", "condition_timeout_ms_range"),
+        ("p032_reject_override_priority_out_of_range",
+         "动态段覆盖的 priority = 1000 超出 [0,999]（field_mask bit1 置位）→ 整份拒绝。",
+         encode_plan(three, [{"sdk_id": 0, "field_mask": 0b0010,
+                              "priority": PRIORITY_MAX + 1}]),
+         "override.priority", "override_priority_range"),
+        ("p033_reject_override_condition_timeout_ms_out_of_range",
+         "动态段覆盖的 condition_timeout_ms = 2^31 超过毫秒上界（field_mask bit3 置位）→ 整份拒绝。",
+         encode_plan(three, [{"sdk_id": 0, "field_mask": 0b1000,
+                              "condition_timeout_ms": MS_MAX + 1}]),
+         "override.condition_timeout_ms", "override_condition_timeout_ms_range"),
     ]
     for vid, desc, blob, keyword, branch in rejects:
         out.append({
@@ -472,6 +542,91 @@ def build_vectors():
             "description": desc,
             "plan_b64": base64.b64encode(blob).decode("ascii"),
             "expect": rejected_expectation(keyword, branch),
+        })
+
+    # ---- 边界放行（2026-11-05 新增）---------------------------------------
+    #
+    # ⚠️ **为什么每条上界都要配一条「刚好等于上界」的放行向量** ——
+    #    只配「越界就拒绝」的话，解码器把上界写成 **999-1** 或 **2^31-2**
+    #    也会**全绿**（越界向量照样被拒）→ **上界本身从没被验过**。
+    #    「刚好等于上界 → 放行」才是把边界**钉死**的那一条。
+    #
+    # ⚠️ **追加在末尾，不重排既有 id** ——
+    #    向量 id 是**位置单调**的（`p001..pNNN`）；重排会让所有既有 id 失效
+    #    （别处可能引用它们）→ 只往后加。
+    accepts = [
+        ("p034_accept_priority_max",
+         "priority 刚好等于上界 999 → 放行（上界是闭区间）。",
+         encode_plan([entry(0, priority=PRIORITY_MAX)]),
+         [entry(0, priority=PRIORITY_MAX)]),
+        ("p035_accept_consent_timeout_ms_max",
+         "consent_timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+         encode_plan(one, consent_timeout_ms=MS_MAX),
+         one),
+        ("p036_accept_init_budget_ms_max",
+         "budget_init_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+         encode_plan(one, budget_init_ms=MS_MAX),
+         one),
+        ("p037_accept_timeout_ms_max",
+         "entry 的 timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+         encode_plan([entry(0, timeout_ms=MS_MAX)]),
+         [entry(0, timeout_ms=MS_MAX)]),
+        ("p038_accept_condition_timeout_ms_max",
+         "entry 的 condition_timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+         encode_plan([entry(0, condition_timeout_ms=MS_MAX)]),
+         [entry(0, condition_timeout_ms=MS_MAX)]),
+        ("p039_accept_override_priority_max",
+         "动态段覆盖的 priority 刚好等于上界 999 → 放行。",
+         encode_plan(three, [{"sdk_id": 0, "field_mask": 0b0010,
+                              "priority": PRIORITY_MAX}]),
+         three),
+        ("p040_accept_override_condition_timeout_ms_max",
+         "动态段覆盖的 condition_timeout_ms 刚好等于毫秒上界 2^31-1 → 放行。",
+         encode_plan(three, [{"sdk_id": 0, "field_mask": 0b1000,
+                              "condition_timeout_ms": MS_MAX}]),
+         three),
+        # ---- 2026-11-05：`deps_mask` 的「不校验」被钉住（A3）------------------
+        #
+        # ⚠️ **为什么需要这一条** ——
+        #    `deps_mask` 的 32 位**全部**对应某个 `sdk_id`（`sdk_id ∈ [0,31]`）
+        #    → **没有保留位** → 「未知位」在 u32 里**不可表达**
+        #    → 「端上要不要校验它」这个问题，答案是「没有可校验的位」。
+        #    而「依赖指向一个**不在计划里**的 sdk_id」是 Core 层的**既定行为**
+        #    （「被依赖方不在计划里 → 一直 pending」，core-abi.md §5.1）
+        #    —— **不是**非法输入 → 解码器**不校验存在性**。
+        #
+        #    这一条把「不校验」**钉死**：将来任何一端自作主张加上
+        #    「deps_mask 必须指向计划内的 sdk」→ 这条向量当场变红。
+        #
+        # ⚠️ **用 bit20 而不是 bit31** ——
+        #    bit31 对应 `sdk_id 31`（合法），但 Kotlin 的 `RoSdkEntry.depsMask`
+        #    是 **Int**（有符号）→ 承载不了 bit31 → 那一条是**另一个未决问题**
+        #    （见验收报告 §7.1 第 9 条），**不在本轮**。
+        #    本条只钉「合法位不校验存在性」，刻意避开那条边界。
+        ("p041_accept_deps_mask_pointing_to_a_missing_sdk",
+         "deps_mask 指向一个**不在计划里**的 sdk_id（bit20）→ 仍然放行："
+         "deps_mask 的每一位都对应某个合法 sdk_id，没有保留位，端上不校验它。",
+         encode_plan([entry(0, deps_mask=1 << 20)]),
+         [entry(0, deps_mask=1 << 20)]),
+    ]
+    accept_overrides = {
+        "p039_accept_override_priority_max": [
+            {"sdk_id": 0, "field_mask": 0b0010, "priority": PRIORITY_MAX}],
+        "p040_accept_override_condition_timeout_ms_max": [
+            {"sdk_id": 0, "field_mask": 0b1000, "condition_timeout_ms": MS_MAX}],
+    }
+    for vid, desc, blob, entries in accepts:
+        kwargs = {}
+        if vid == "p035_accept_consent_timeout_ms_max":
+            kwargs["consent_timeout_ms"] = MS_MAX
+        elif vid == "p036_accept_init_budget_ms_max":
+            kwargs["budget_init_ms"] = MS_MAX
+        out.append({
+            "id": vid,
+            "description": desc,
+            "plan_b64": base64.b64encode(blob).decode("ascii"),
+            "expect": loaded_expectation(
+                entries, accept_overrides.get(vid, ()), **kwargs),
         })
 
     return out

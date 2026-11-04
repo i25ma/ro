@@ -223,4 +223,104 @@ final class HostExecutorTests: XCTestCase {
         let begin = records.first { $0.eventType == RoTelemetryEventType.sdkInitBegin.rawValue }
         XCTAssertEqual(begin?.fields[RoTelemetryField.priority.rawValue], .uint(42))
     }
+
+    // MARK: - 熔断打开时的上报（`spec/core-abi.md` §5.6）
+
+    /// 「熔断打开时上报 `ro.sdk.circuit.open`（P0，立即发送，必填
+    /// `sdk_id` / `consecutive_failures` / `fault_domain`）」。
+    ///
+    /// ⚠️ 这条义务**没有限定失败来源** → 异常 / 超时 / 适配器没注册
+    ///    **三条路径都要报**。
+    ///    此前 Swift 端**三条都不报** → iOS 端在熔断打开时**一条遥测都没有**；
+    ///    而 Android 端只有「抛异常」那条报 → **同一个 SDK 两端的遥测不一样**。
+    func testCircuitOpenIsReportedForEveryFailureSource() throws {
+        // 每一段都用**全新的** HealthGuard（阈值 1）→ 第一次失败就打开熔断。
+
+        // ① 适配器抛异常
+        do {
+            let store = InMemoryRoTelemetryStore()
+            let telemetry = RoTelemetry(
+                clock: ManualRoClock(),
+                store: store,
+                transport: CallbackTelemetryTransport { _ in false }
+            )
+            let adapter = FakeAdapter(sdkId: 0)
+            adapter.thrownError = RoAdapterError("boom")
+            let (executor, _, _) = makeExecutor(
+                adapters: [adapter], failureThreshold: 1, telemetry: telemetry)
+            let entry = RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue)
+
+            executor.execute([initAction(0)], entries: [entry], adapterIds: [0])
+
+            let events = try store.all().filter {
+                $0.eventType == RoTelemetryEventType.sdkCircuitOpen.rawValue
+            }
+            XCTAssertEqual(events.count, 1, "① 抛异常 → 熔断打开 → 必须上报一条 ro.sdk.circuit.open")
+            XCTAssertEqual(
+                events.first?.fields[RoTelemetryField.faultDomain.rawValue], .string("objc"),
+                "① fault_domain 必须是 objc")
+            XCTAssertEqual(
+                events.first?.fields[RoTelemetryField.consecutiveFailures.rawValue], .uint(1),
+                "① consecutive_failures 必须是 1")
+        }
+
+        // ② init 超时
+        //
+        // ⚠️ 超时分支**必须真的走工作线程**（`DispatchRoScheduler`）——
+        //    同步调度器下超时不可达。
+        do {
+            let store = InMemoryRoTelemetryStore()
+            let telemetry = RoTelemetry(
+                clock: ManualRoClock(),
+                store: store,
+                transport: CallbackTelemetryTransport { _ in false }
+            )
+            let adapter = FakeAdapter(sdkId: 0)
+            adapter.delayMs = 400
+            let (executor, _, _) = makeExecutor(
+                adapters: [adapter],
+                failureThreshold: 1,
+                telemetry: telemetry,
+                scheduler: DispatchRoScheduler()
+            )
+            let entry = RoSdkEntry(
+                sdkId: 0, trigger: RoTrigger.firstFrame.rawValue, timeoutMs: 50)
+
+            executor.execute([initAction(0)], entries: [entry], adapterIds: [0])
+
+            let events = try store.all().filter {
+                $0.eventType == RoTelemetryEventType.sdkCircuitOpen.rawValue
+            }
+            XCTAssertEqual(events.count, 1, "② init 超时 → 熔断打开 → 同样必须上报一条")
+            XCTAssertEqual(
+                events.first?.fields[RoTelemetryField.faultDomain.rawValue], .string("objc"),
+                "② fault_domain 必须是 objc")
+        }
+
+        // ③ 适配器压根没注册
+        //
+        // ⚠️ 这一条**也**记连续失败（§3.17 裁决：没注册适配器也是「这个 SDK 一直起不来」）
+        //    → 它**同样**能把熔断打开 → 同样必须上报。
+        do {
+            let store = InMemoryRoTelemetryStore()
+            let telemetry = RoTelemetry(
+                clock: ManualRoClock(),
+                store: store,
+                transport: CallbackTelemetryTransport { _ in false }
+            )
+            let (executor, _, _) = makeExecutor(
+                adapters: [], failureThreshold: 1, telemetry: telemetry)
+            let entry = RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue)
+
+            executor.execute([initAction(0)], entries: [entry], adapterIds: [7])
+
+            let events = try store.all().filter {
+                $0.eventType == RoTelemetryEventType.sdkCircuitOpen.rawValue
+            }
+            XCTAssertEqual(events.count, 1, "③ 适配器没注册 → 熔断打开 → 同样必须上报一条")
+            XCTAssertEqual(
+                events.first?.fields[RoTelemetryField.faultDomain.rawValue], .string("objc"),
+                "③ fault_domain 必须是 objc")
+        }
+    }
 }

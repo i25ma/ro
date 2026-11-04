@@ -236,7 +236,9 @@ public final class HostExecutor {
             )
             // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（0ms / 未成功）。
             recordInitResult(elapsedMs: 0, succeeded: false)
-            healthGuard.recordFailure(sdkId: sdkId)
+            // ⚠️ 本分支也会把熔断打开（§3.17 裁决：没注册适配器也是「这个 SDK 一直起不来」
+            //    → 一样记连续失败）→ 同样要在**打开的那一刻**上报 `ro.sdk.circuit.open`。
+            onInitFailure(sdkId: sdkId)
             return Outcome(
                 sdkId: sdkId,
                 result: "exception",
@@ -280,7 +282,6 @@ public final class HostExecutor {
         budget.consume(UInt64(elapsed))
 
         if waited == .timedOut {
-            healthGuard.recordFailure(sdkId: sdkId)
             telemetry?.emitSdkInitEnd(
                 sdkId: sdkId,
                 durationMs: UInt32(elapsed),
@@ -289,11 +290,11 @@ public final class HostExecutor {
             )
             // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（超时也算占用冷启动时间）。
             recordInitResult(elapsedMs: elapsed, succeeded: false)
+            onInitFailure(sdkId: sdkId)
             return Outcome(sdkId: sdkId, result: "timeout", durationMs: UInt32(elapsed), adapterInvoked: true)
         }
 
         if let error = box.error {
-            healthGuard.recordFailure(sdkId: sdkId)
             let detail = describe(error)
             telemetry?.emitSdkInitEnd(
                 sdkId: sdkId,
@@ -303,6 +304,7 @@ public final class HostExecutor {
             )
             // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**。
             recordInitResult(elapsedMs: elapsed, succeeded: false)
+            onInitFailure(sdkId: sdkId)
             return Outcome(
                 sdkId: sdkId,
                 result: "exception",
@@ -328,6 +330,34 @@ public final class HostExecutor {
         initializedAdapters[sdkId] = adapter
         adaptersLock.unlock()
         return Outcome(sdkId: sdkId, result: "ok", durationMs: UInt32(elapsed), adapterInvoked: true)
+    }
+
+    /// 记一次初始化失败，并在**熔断打开的那一刻**上报 `ro.sdk.circuit.open`。
+    ///
+    /// ⚠️ **上报点是「熔断打开」，不是「失败」** ——
+    ///    `spec/core-abi.md` §5.6：「熔断打开时上报 `ro.sdk.circuit.open`
+    ///    （P0，立即发送，必填 `sdk_id` / `consecutive_failures` / `fault_domain`）」。
+    ///    这条义务**没有限定失败来源** → 适配器抛异常 / init 超时 / 适配器没注册，
+    ///    **三条路径任何一条**打开熔断都要报。
+    ///    （此前 Swift 端**三条都不报** → iOS 端在熔断打开时**一条遥测都没有**。）
+    ///
+    /// ⚠️ **为什么 `fault_domain` 这里恒为 `objc`** ——
+    ///    遥测规范 §3 的闭集是 `java` / `objc` / `native`：
+    ///    `native` 归**崩溃熔断器**（进程直接死那条路），
+    ///    `java` / `objc` 才是**可捕获异常**（进程存活）这条路的取值 ——
+    ///    而本端是 iOS → `objc`。
+    ///
+    /// ⚠️ **只有「这一次刚好打开」才报**（`HealthGuard.recordFailure` 的返回值）——
+    ///    熔断打开后该 SDK 不再被初始化 → 不会重复报；
+    ///    客户手动 `reset()` 之后重新计数、再打开 → 那是**另一次**熔断事件，再报一次。
+    private func onInitFailure(sdkId: UInt32) {
+        guard healthGuard.recordFailure(sdkId: sdkId) else { return }
+        telemetry?.emitCircuitOpen(
+            sdkId: sdkId,
+            consecutiveFailures: UInt32(healthGuard.consecutiveFailures(sdkId: sdkId)),
+            faultDomain: RoTelemetryFaultDomain.objc,
+            stackDigest: nil
+        )
     }
 
     /// 撤回同意：通知**已初始化**的适配器停用。

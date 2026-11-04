@@ -8,6 +8,7 @@ import com.ro.core.RoReason
 import com.ro.core.RoSdkEntry
 import com.ro.core.telemetry.RoClock
 import com.ro.core.telemetry.TelemetryClient
+import com.ro.core.telemetry.TelemetryFaultDomain
 import com.ro.core.telemetry.TelemetryNames
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -193,15 +194,17 @@ class HostExecutor(
         //    熔断记的是**失败** → 没调用照样是失败 → **要记**。
         //    **两笔账不是一回事**（预算 = 冷启动时间；熔断 = 这个 SDK 坏没坏）。
         //
-        //    ⚠️ `onFailure` 的返回值（本次是否刚好打开熔断）**这里不用** ——
-        //    Swift 端在同一个分支也**忽略**它 → 两端保持一致。
-        //    （「熔断打开时上报 `ro.sdk.circuit.open`」这条规范在 init 失败路径上的
-        //    缺口是**另一笔账**，已单独记进台账，不在这里顺手改。）
+        //    ⚠️ **上报点在「熔断打开」，不是在这个分支上** ——
+        //    `spec/core-abi.md` §5.6：「熔断打开时上报 `ro.sdk.circuit.open`
+        //    （P0，立即发送，必填 `sdk_id` / `consecutive_failures` / `fault_domain`）」。
+        //    → 这条义务**没有限定失败来源**：本分支（适配器压根没注册）也会把熔断打开
+        //    （§3.17 裁决：没注册适配器也是「这个 SDK 一直起不来」，一样记连续失败）
+        //    → 所以它**同样**要在打开的那一刻上报 → 统一走 [onInitFailure]。
         val adapter = adapterFactory.create(sdkId, adapterId)
         if (adapter == null) {
             telemetry?.sdkInitEnd(sdkId, 0, TelemetryNames.RESULT_EXCEPTION, "adapter_not_found")
             recordInitResult(0, false)
-            healthGuard.onFailure(sdkId)
+            onInitFailure(sdkId)
             return InitOutcome.ADAPTER_NOT_FOUND
         }
 
@@ -260,9 +263,9 @@ class HostExecutor(
                     InitOutcome.OK
                 }
                 RunResult.TIMEOUT -> {
-                    healthGuard.onFailure(sdkId)
                     telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_TIMEOUT)
                     recordInitResult(elapsed, false)
+                    onInitFailure(sdkId)
                     InitOutcome.TIMEOUT
                 }
                 RunResult.EXCEPTION -> {
@@ -308,13 +311,41 @@ class HostExecutor(
         background?.shutdownNow()
     }
 
-    private fun onAdapterFailure(sdkId: Int, elapsedMs: Int) {
+    /**
+     * 记一次初始化失败，并在**熔断打开的那一刻**上报 `ro.sdk.circuit.open`。
+     *
+     * ⚠️ **上报点是「熔断打开」，不是「失败」** ——
+     *    `spec/core-abi.md` §5.6：「熔断打开时上报 `ro.sdk.circuit.open`
+     *    （P0，立即发送，必填 `sdk_id` / `consecutive_failures` / `fault_domain`）」。
+     *    这条义务**没有限定失败来源** → 适配器抛异常 / init 超时 / 适配器没注册，
+     *    **三条路径任何一条**打开熔断都要报。
+     *    （此前只有「适配器抛异常」那条报，另外两条漏报 → 同一个 SDK
+     *    因为失败来源不同而**上报与否不同** = 遥测在骗人。）
+     *
+     * ⚠️ **为什么 `fault_domain` 这里恒为 `java`** ——
+     *    遥测规范 §3 的闭集是 `java` / `objc` / `native`：
+     *    `native` 归**崩溃熔断器**（进程直接死那条路），
+     *    `java` / `objc` 才是**可捕获异常**（进程存活）这条路的取值 ——
+     *    而本端是 JVM → `java`。
+     *
+     * ⚠️ **只有「这一次刚好打开」才报**（`HealthGuard.onFailure` 的返回值）——
+     *    熔断打开后该 SDK 不再被初始化 → 不会重复报；
+     *    客户手动 `reset()` 之后重新计数、再打开 → 那是**另一次**熔断事件，再报一次。
+     */
+    private fun onInitFailure(sdkId: Int) {
         val opened = healthGuard.onFailure(sdkId)
+        if (!opened) return
+        telemetry?.circuitOpen(
+            sdkId,
+            healthGuard.failureCount(sdkId),
+            TelemetryFaultDomain.JAVA,
+        )
+    }
+
+    private fun onAdapterFailure(sdkId: Int, elapsedMs: Int) {
         telemetry?.sdkInitEnd(sdkId, elapsedMs, TelemetryNames.RESULT_EXCEPTION, "exception")
         recordInitResult(elapsedMs, false)
-        if (opened) {
-            telemetry?.circuitOpen(sdkId, healthGuard.failureCount(sdkId), "java")
-        }
+        onInitFailure(sdkId)
     }
 
     /**

@@ -60,6 +60,6 @@ pub use encode::{
 };
 pub use layout::{
     CORE_ABI_VERSION, ENTRY_U32_COUNT, FORMAT_VERSION, HEADER_LEN, MAGIC, MAX_STATIC_ENTRIES,
-    NS_RO, OVERRIDE_U32_COUNT, STATIC_HEAD_U32_COUNT,
+    MS_MAX, NS_RO, OVERRIDE_U32_COUNT, PRIORITY_MAX, STATIC_HEAD_U32_COUNT, TRIGGER_MAX,
 };
 pub use types::{DynamicOverrides, Entry, Override, StaticSegment};

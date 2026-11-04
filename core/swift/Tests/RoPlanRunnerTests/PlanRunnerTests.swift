@@ -40,7 +40,7 @@ final class PlanRunnerTests: XCTestCase {
         }
     }
 
-    /// 4 条「加载成功」向量 → 报告里的 plan **逐字段**等于 `expect.plan`。
+    /// 「加载成功」向量 → 报告里的 plan **逐字段**等于 `expect.plan`。
     func testLoadedLinesMatchTheFrozenExpectFieldByField() throws {
         let vectors = try loadFrozenVectors()
         let report = try PlanRunner.report(vectors: vectors.map { $0.plan })
@@ -87,16 +87,23 @@ final class PlanRunnerTests: XCTestCase {
             XCTAssertEqual(result["plan_id"]?.stringValue, expect["plan_id"]?.stringValue, "\(id)：plan_id")
             XCTAssertEqual(result["static_hash"]?.stringValue, expect["static_hash"]?.stringValue, "\(id)：static_hash")
         }
-        XCTAssertEqual(loadedCount, 4, "冻结向量里应当有 4 条「加载成功」向量")
+        // ⚠️ **条数不写死**（写死的计数必然漂移）→ 只钉「两类向量把文件分完了」。
+        XCTAssertEqual(
+            loadedCount + rejectedVectorCount(vectors),
+            vectors.count,
+            "向量文件的 kind 只能是 loaded 或 rejected"
+        )
+        XCTAssertGreaterThan(loadedCount, 0, "向量文件里应当有「加载成功」向量")
     }
 
-    /// 22 条「整份拒绝」向量 → 报告里的理由 **含** 契约要求的关键词。
+    /// 「整份拒绝」向量 → 报告里的理由 **含** 契约要求的关键词。
     func testRejectedLinesContainTheContractKeyword() throws {
         let vectors = try loadFrozenVectors()
         let report = try PlanRunner.report(vectors: vectors.map { $0.plan })
         let results = try parseResults(report)
 
         var rejectedCount = 0
+        var rejectedBranches: Set<String> = []
         for vector in vectors {
             let expect = vector.expect
             guard expect["kind"]?.stringValue == "rejected" else { continue }
@@ -104,6 +111,7 @@ final class PlanRunnerTests: XCTestCase {
             let id = vector.plan.id
 
             let branch = try XCTUnwrap(expect["branch"]?.stringValue, "\(id)：缺 expect.branch")
+            rejectedBranches.insert(branch)
             let keyword = try XCTUnwrap(expect["reason_contains"]?.stringValue, "\(id)：缺 expect.reason_contains")
             let result = try XCTUnwrap(results[id], "报告里没有向量 \(id)")
             let kind = try XCTUnwrap(result["kind"]?.stringValue, "\(id)：缺 kind")
@@ -118,7 +126,13 @@ final class PlanRunnerTests: XCTestCase {
                 "\(id)：拒绝理由必须以分支标识「\(branch)」开头（实际「\(reason)」）"
             )
         }
-        XCTAssertEqual(rejectedCount, 22, "冻结向量里应当有 22 条「整份拒绝」向量")
+        // ⚠️ **条数不写死**（写死的计数必然漂移）→ 从 **向量文件** 算：
+        // 「整份拒绝」的向量条数 == 它覆盖的 **不同分支数**。
+        XCTAssertEqual(
+            rejectedCount,
+            rejectedBranches.count,
+            "每条拒绝分支应当恰好有一条向量（向量条数与它覆盖的分支数不相等）"
+        )
     }
 
     /// `static_hash` **独立重算一遍**（不信任解码器自己的结论）。
@@ -248,6 +262,11 @@ final class PlanRunnerTests: XCTestCase {
             vectors.append(FrozenVector(plan: plans[index], expect: expect))
         }
         return vectors
+    }
+
+    /// 向量文件里「整份拒绝」的向量条数（**从文件算** → 不写死计数）。
+    private func rejectedVectorCount(_ vectors: [FrozenVector]) -> Int {
+        vectors.filter { $0.expect["kind"]?.stringValue == "rejected" }.count
     }
 
     /// 报告 → `{向量 id: result}`。
