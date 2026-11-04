@@ -6430,9 +6430,7 @@
       ],
       "licenses": [
         {
-          "license": {
-            "name": "NOASSERTION"
-          }
+          "expression": "BSD-2-Clause OR Apache-2.0 OR MIT"
         }
       ],
       "properties": [
@@ -6442,7 +6440,7 @@
         },
         {
           "name": "ro:license_source",
-          "value": "unresolved"
+          "value": "registry-cache:zerocopy-derive-0.8.63.crate"
         }
       ]
     },
@@ -7903,5 +7901,5 @@
       "dependsOn": []
     }
   ],
-  "serialNumber": "urn:uuid:4ec5e2dd-6cc5-51d8-b45d-011e8f3d4125"
+  "serialNumber": "urn:uuid:80303c6b-be77-5f31-841a-5a049f91ef6d"
 }
