@@ -7,7 +7,7 @@
 // 的**逐条移植**，合并成一个类（JS 层没有「下游回调」的对象图需求，
 // 合成一个更省心，也更不容易漏掉「谁先谁后」）。
 //
-// ## 它做什么（core-abi.md §5.2 的宿主义务，六条一条不少）
+// ## 它做什么（core-abi.md §5.2 的宿主义务，**八条里落地了六条**）
 //
 // | # | 义务 | 本实现的落点 |
 // |---|------|--------------|
@@ -17,6 +17,25 @@
 // | 4 | 同意转为 `granted` 时**清空整个** `skipped_mask` | `onConsentChanged()` |
 // | 5 | **必须周期性 `tick()`** 否则登录超时永不触发 | `tick()` |
 // | 6 | 宿主**否决**了 `INIT_SDK`（适配器**根本没被调用**）→ 把那一位**从 `executed_mask` 撤回**、改记 `skipped_mask` | `dispatch()` → `markSkipped()`（**§5.2.2**） |
+//
+// ⚠️ **§5.2 原文有八行，本实现落地六行** —— 缺的两行**各有各的理由**，不许含糊：
+//
+// - **第 7 行「周期性调用编排器的 `tick()`（同意等待超时）」** ——
+//   规范**自己**写明「同意超时**只影响可观测性**（多一条 `ro.consent.state`），
+//   **不改变任何 SDK 的动作**」。
+//   → 本包**没有遥测子系统** → 那条事件**压根不存在** → 对任何判定**零影响**。
+//   → 所以这一行**不产生行为差异**，但它**确实没实现**（本包没有同意等待计时器）。
+// - **第 8 行「捕获到崩溃信号时，把这次崩溃记进崩溃熔断器」** ——
+//   规范 §5.6 要的是 **native 崩溃**（POSIX 信号处理器），**浏览器没有这个东西**
+//   → Web 端**不适用**。
+//   ⚠️ 「Web 端豁免还是补一条等价机制」是**待合同裁决**的一条
+//   （遥测规范 §3 的 `host_engine` 闭集里也**没有** `web` 值）。
+//
+// ⚠️ **第 6 条的否决点，本实现落地了四个里的两个**：
+// 「适配器未注册」与「**预算耗尽**」（`budget.ts`）。
+// 另两个 —— **禁用闸门命中**与**熔断打开** —— 需要「SDK 禁用注册表」与
+// 「Health Guard」这两个**本包还没有的能力**（属 T7.8 的范围），
+// 在那之前**不能假装有**（没有就写「没有」，不许写「有」）。
 //
 // ⚠️ **第 2 条的顺序很关键**：
 //    `executed_mask` 必须在**调用适配器之前**置位 ——
@@ -53,7 +72,17 @@
 // 它 **不改** Core 的同意值、**不碰** `skipped_mask`、**不**重新派发 ——
 // 所以超时前后的 Core 判定输入完全一样。
 // → JS 端没有遥测，就没有那条事件可发 → **行为与 Kotlin 端逐字节一致**。
-// （这不是「少实现了一半」，而是「少实现的那个一半不影响任何判定」。）
+// （这不是「少实现了一半」，而是「少实现的那个一半不影响任何判定」——
+//   规范 `core-abi.md` §5.2 第 7 行**自己**就是这么写的。）
+//
+// ## init 预算（宿主职责，**不属于 Core**）
+//
+// `init_budget_ms` 在 `plan.ts` 里**早就解码出来了**（`RoPlan.initBudgetMs`），
+// 但在这之前**从没有任何人消费它** —— 于是同一份计划，
+// Android / iOS 会因预算耗尽而**跳过**后续 SDK，**Web 端照常初始化**。
+// → 现在本实现接上了 `budget.ts`（与 Kotlin / Swift 同口径），
+// 并且按 `spec/adapter-interface.md` §3.3.2 第 2 条把
+// **`min(entry.timeout_ms, 剩余预算)`** 传给适配器。
 //
 // ## 为什么这个类在 JS 层（而不是走原生桥）
 //
@@ -71,6 +100,7 @@ import {
 } from "../../../typescript/src/abi.ts";
 import type { RoAction, RoPlan, RoSdkEntry, RoState } from "../../../typescript/src/abi.ts";
 import { onEvent } from "../../../typescript/src/core.ts";
+import { RoBudgetExecutor } from "./budget.ts";
 import { createRoAdapterRegistry } from "../../../../adapters/adapter-api-ts/src/index.ts";
 import type { RoAdapterRegistry } from "../../../../adapters/adapter-api-ts/src/index.ts";
 import type {
@@ -164,6 +194,14 @@ export class RoOrchestrator implements RoRuntime {
   /** 「等待登录态」的超时（毫秒）；`0` = 不计时。 */
   private readonly loginConditionTimeoutMs: number;
 
+  /**
+   * init 预算执行器（宿主职责，**不属于 Core**）。
+   *
+   * > `core-abi.md` §5.4：`budget(4)` 由宿主产出 —— Core 是零时钟的纯函数，
+   * > 它**永远不产出** `budget(4)`。
+   */
+  private readonly budget: RoBudgetExecutor;
+
   /** 当前状态（宿主持有，Core 只读）。 */
   private state: RoState = {
     consentState: RoConsentState.UNKNOWN,
@@ -186,6 +224,13 @@ export class RoOrchestrator implements RoRuntime {
     this.logger = options.logger ?? null;
     this.loginConditionTimeoutMs =
       options.loginConditionTimeoutMs ?? deriveLoginConditionTimeoutMs(this.plan);
+
+    // init 预算：**默认取计划里的 `init_budget_ms`**（Swift 端同口径），
+    // 宿主可以显式覆盖（想要更紧的预算时）。
+    // 计划缺失（fail-safe 降级）→ **不限预算**（与 Swift 端降级路径同口径）。
+    this.budget = new RoBudgetExecutor(
+      options.initBudgetMs ?? this.plan?.initBudgetMs ?? RoBudgetExecutor.UNLIMITED,
+    );
 
     this.registry = createRoAdapterRegistry(options.adapters ?? []);
 
@@ -331,11 +376,30 @@ export class RoOrchestrator implements RoRuntime {
   /**
    * 执行一次 init（转发给适配器；**适配器抛异常不得带崩宿主**）。
    *
+   * ## 否决点（本端已实现的两个）
+   *
+   * | 顺序 | 否决点 | 判据 |
+   * |---|---|---|
+   * | ① | **预算耗尽** | `budget.isExhausted()` → **适配器根本没被调用** |
+   * | ② | **适配器未注册** | 注册表里没有这个 `sdk_id` → **适配器根本没被调用** |
+   *
+   * 另两个（**禁用闸门命中** / **熔断打开**）需要本包还没有的
+   * 「SDK 禁用注册表」与「Health Guard」→ 属 T7.8 的范围。
+   *
    * @returns 适配器的 `init` **有没有被真的调用** —— 宿主回写位图的**唯一判据**
    *          （core-abi.md §5.2.2）。`false` = 宿主在动手之前就否决了
-   *          （本端唯一的否决点是「适配器未注册」）→ 那一位要改记 `skipped_mask`。
+   *          → 那一位要改记 `skipped_mask`。
    */
   private executeInit(entry: RoSdkEntry, adapterId: number): boolean {
+    // ① 预算耗尽 → 否决（**适配器根本没被调用**）。
+    //    与 Kotlin / Swift **同序**：预算在「找适配器」**之前**判
+    //    （Kotlin `HostExecutor.executeInit` 的 ② 在 ③ 之前）。
+    if (this.budget.isExhausted()) {
+      this.log("warn", `sdk_id ${entry.sdkId} 的 init 预算已耗尽 —— 跳过初始化`);
+      return false;
+    }
+
+    // ② 找适配器：未注册 → 否决（同样**根本没被调用**）。
     const adapter = this.registry.get(entry.sdkId);
     if (adapter === undefined) {
       this.log("warn", `sdk_id ${entry.sdkId} 没有注册适配器 —— 跳过初始化`);
@@ -347,18 +411,37 @@ export class RoOrchestrator implements RoRuntime {
       trigger: entry.trigger,
       // Core 产出的 init 动作，reason 恒为「对应 trigger 的原因码」（8..11）。
       reason: triggerReason(entry.trigger),
-      timeoutMs: entry.timeoutMs,
+      // ⚠️ **超时预算 = min(条目自带的超时, 剩余预算)**
+      //    （`spec/adapter-interface.md` §3.3.2 第 2 条 —— 这条**就是写给 Web 端的**）：
+      //    单个 SDK 不能吃掉整个冷启动预算。
+      timeoutMs: this.budget.effectiveTimeoutMs(entry.timeoutMs),
       nowMs: this.now(),
     };
+
+    const startedAt = this.now();
     try {
       const result = adapter.init(context);
+      const afterSync = this.now();
+      // 同步部分的耗时先记账（同步适配器到这里就结束了）。
+      this.budget.record(afterSync - startedAt);
       // 适配器可以返回 Promise；**拒绝**要被吞掉并记日志（不能变成未处理的 rejection）。
       if (result !== undefined && result !== null && typeof result.then === "function") {
-        result.then(undefined, (error: unknown) => {
-          this.log("error", `sdk_id ${entry.sdkId} 的适配器初始化失败: ${describe(error)}`);
-        });
+        result.then(
+          () => {
+            // 异步部分的耗时**也要**记账（端到端实测，与两端同口径）。
+            this.budget.record(this.now() - afterSync);
+          },
+          (error: unknown) => {
+            // ⚠️ **无论成败都记账**（`spec/adapter-interface.md` §4）。
+            this.budget.record(this.now() - afterSync);
+            this.log("error", `sdk_id ${entry.sdkId} 的适配器初始化失败: ${describe(error)}`);
+          },
+        );
       }
     } catch (error) {
+      // ⚠️ **抛异常也要记账**（`spec/adapter-interface.md` §4「无论成败 → 累加 init 预算」）：
+      //    失败的 init **同样占用了冷启动时间**，不记账就等于「白送一份预算」。
+      this.budget.record(this.now() - startedAt);
       this.log("error", `sdk_id ${entry.sdkId} 的适配器初始化抛异常: ${describe(error)}`);
     }
     // 适配器**确实被调用了**（哪怕它抛了异常 / 返回了 rejected Promise）→

@@ -27,7 +27,8 @@
 // |------|------|
 // | `src/plan.ts` | `plan.bin` 的**严格**解码器（任何一处对不上 → 整份拒绝） |
 // | `src/sha256.ts` | 纯 TypeScript 的 SHA-256（**不依赖 `node:crypto`**） |
-// | `src/orchestrator.ts` | 宿主编排器（core-abi.md §5.2 的五条宿主义务） |
+// | `src/budget.ts` | init 预算执行器（**宿主职责**，与 Kotlin / Swift 同口径） |
+// | `src/orchestrator.ts` | 宿主编排器（core-abi.md §5.2 的**六条**宿主义务落地 + **两个**否决点） |
 // | `src/cocos.ts` | Cocos 生命周期胶水（**由用户注入 `cc` 的 API**） |
 // | `src/types.ts` | 对外类型 |
 //
@@ -46,6 +47,7 @@ import { RoOrchestrator } from "./orchestrator.ts";
 import type { RoOptions, RoRuntime } from "./types.ts";
 
 export { RoOrchestrator, deriveLoginConditionTimeoutMs, normalizeLoginState } from "./orchestrator.ts";
+export { RoBudgetExecutor } from "./budget.ts";
 export { loadPlan } from "./plan.ts";
 export {
   PLAN_CORE_ABI_VERSION,

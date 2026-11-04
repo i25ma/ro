@@ -82,6 +82,17 @@ export interface RoOptions {
    * > 最早的等待到期就该翻转它。
    */
   loginConditionTimeoutMs?: number;
+  /**
+   * init 总预算（毫秒）。
+   *
+   * > **缺省** = 计划里的 `init_budget_ms`（`RoPlan.initBudgetMs`）——
+   * > 与 Swift 端 `RoOrchestrator` 的接线方式一致。
+   * > `0` ＝ **不限预算**（不是「一毫秒都不许花」——
+   * > 那会让所有 SDK 永远初始化不了）。
+   *
+   * > 想比计划更紧时显式覆盖（Kotlin / Swift 两端都允许宿主自带一份预算）。
+   */
+  initBudgetMs?: number;
 }
 
 /**

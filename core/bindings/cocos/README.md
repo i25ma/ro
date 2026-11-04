@@ -74,7 +74,8 @@ const ga4Adapter: RoAdapter = {
 | `src/plan.ts` | `plan.bin` 的**严格**解码器（任何一处对不上 → 整份拒绝） |
 | `src/sha256.ts` | 纯 TypeScript 的 SHA-256（**不依赖 `node:crypto`**） |
 | `src/plan-vectors.ts` | 冻结向量的解码 + 规范化（snake_case） |
-| `src/orchestrator.ts` | 宿主编排器（`spec/core-abi.md` §5.2 的五条宿主义务） |
+| `src/budget.ts` | init 预算执行器（**宿主职责**；与 Kotlin / Swift 同口径） |
+| `src/orchestrator.ts` | 宿主编排器（`spec/core-abi.md` §5.2 的**六条**宿主义务 + **两个**否决点） |
 | `src/cocos.ts` | Cocos 生命周期胶水（**由你注入 `cc` 的 API**） |
 | `src/types.ts` | 对外类型 |
 | `tools/plan-runner.ts` | **开发期**工具（CI 的跨端对账用）—— 不是运行期代码 |
@@ -156,8 +157,9 @@ bash scripts/check-cocos-binding.sh
 | 项 | 状态 |
 |---|---|
 | `plan.bin` 严格解码器 | ✅ 与 Python 参考编码器逐条对账 |
-| 宿主编排器（五条宿主义务） | ✅ 有单测逐条钉住 |
+| 宿主编排器（**六条**宿主义务 + **两个**否决点） | ✅ 有单测逐条钉住 |
 | Cocos 生命周期胶水 | ✅ 有单测 |
-| Kotlin / Swift 两端的 plan 解码向量断言 | ⏳ **未做**（已知会红：Swift 的解码器校验比 Kotlin 少 6 项） |
-| 遥测子系统（JS 侧） | ⏳ 未做 —— 与 Kotlin 端一致，同意等待超时**不改变任何 Core 判定** |
-| 预算闸门 / 熔断 / 远程策略 | ⏳ 未做（那是**宿主**的能力，不是 Core 的） |
+| **init 预算闸门**（`init_budget_ms` 消费 + 预算耗尽否决 + `min(条目超时, 剩余预算)`） | ✅ 已接上（与 Kotlin / Swift 同口径） |
+| Kotlin / Swift 两端的 plan 解码向量断言 | ⏳ **未做**（已知会红：Swift 的解码器与 Kotlin 的差集**比 6 项更宽** —— 见 `scripts/PLAN-RUNNER-CONTRACT.md` §6） |
+| 遥测子系统（JS 侧） | ⏳ 未做 —— 与 Kotlin 端一致，同意等待超时**不改变任何 Core 判定**（规范 §5.2 第 7 行自己写明） |
+| 熔断 / 远程策略 / SDK 禁用注册表 | ⏳ 未做（那是**宿主**的能力，不是 Core 的） |

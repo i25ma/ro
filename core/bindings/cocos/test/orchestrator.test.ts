@@ -58,8 +58,12 @@ function entry(sdkId: number, overrides: Partial<RoSdkEntry> = {}): RoSdkEntry {
   };
 }
 
-/** 造一份计划（`entry_count` 取条目数 —— 合法计划的默认形态）。 */
-function planOf(entries: RoSdkEntry[]): RoPlan {
+/**
+ * 造一份计划（`entry_count` 取条目数 —— 合法计划的默认形态）。
+ *
+ * @param overrides 计划级覆盖（`init_budget_ms` / `consent_timeout_ms` 等）。
+ */
+function planOf(entries: RoSdkEntry[], overrides: Partial<RoPlan> = {}): RoPlan {
   return {
     entries,
     entryCount: entries.length,
@@ -67,6 +71,7 @@ function planOf(entries: RoSdkEntry[]): RoPlan {
     consentTimeoutMs: 800,
     onTimeoutDeny: 1,
     initBudgetMs: 350,
+    ...overrides,
   };
 }
 
@@ -548,4 +553,150 @@ test("dispose() 之后不再派发", () => {
 
   assert.equal(rec.calls.length, 0);
   assert.equal(ro.getState().executedMask, 0);
+});
+
+// ---- 13. init 预算（宿主职责；`core-abi.md` §5.4）---------------------------
+
+test("init 预算耗尽 → 该 SDK **不被初始化**，那一位改记 skipped_mask", () => {
+  // 这条以前在 Web 端**完全不存在**：`init_budget_ms` 早就解码出来了，
+  // 却**从没有任何人消费它** → 同一份计划，Android / iOS 会因预算耗尽而跳过，
+  // Web 端照常初始化。
+  const clock = fakeClock(0);
+  const first = recorder(0, () => clock.advance(10)); // 把 10ms 的预算吃光
+  const second = recorder(1);
+  const messages: string[] = [];
+  const ro = createRo({
+    plan: planOf([entry(0), entry(1)], { initBudgetMs: 10 }),
+    adapters: [first.adapter, second.adapter],
+    now: clock.now,
+    logger: (_level, message) => {
+      messages.push(message);
+    },
+  });
+
+  ro.onFirstFrame();
+  assert.equal(first.calls.length, 1, "预算还够 → 第一个照常初始化");
+  assert.equal(second.calls.length, 0, "预算耗尽 → 第二个**不得**被初始化");
+  assert.match(
+    messages.join("\n"),
+    /预算已耗尽/,
+    "预算否决要留一条日志（否则线上只看到「某个 SDK 没起来」）",
+  );
+  assert.equal(ro.getState().executedMask, 0b01, "只有第一个算已执行");
+  assert.equal(
+    ro.getState().skippedMask,
+    0b10,
+    "被预算否决的那一位改记 skipped_mask（core-abi §5.2.2：适配器根本没被调用）",
+  );
+});
+
+test("init 预算耗尽 → 依赖方**连带跳过**（reason = 7），不得被拉起来", () => {
+  // 这是冻结向量 `v035_budget_exhausted_by_host` 在 Web 端的样子：
+  //   「宿主耗尽预算并把被依赖方标记为 skipped → 依赖方被 depend_blocked(7) 连带跳过」
+  //
+  // ⚠️ 依赖方与被依赖方**必须**用不同的 trigger，否则 Core 在**同一次**调用里
+  //    就把依赖放行了（§5.0：一次调用内的依赖满足用局部掩码）。
+  const clock = fakeClock(0);
+  const first = recorder(0, () => clock.advance(10)); // 吃光预算
+  const blocked = recorder(1); // 依赖 sdk_id 0，但自己被预算否决
+  const dependent = recorder(2); // 依赖 sdk_id 1 → 连带跳过
+  const ro = createRo({
+    plan: planOf(
+      [
+        entry(0, { trigger: 1 }), // firstFrame
+        entry(1, { trigger: 1, depsMask: 0b01 }), // firstFrame，依赖 sdk_id 0
+        entry(2, { trigger: 2, depsMask: 0b10 }), // idle，依赖 sdk_id 1
+      ],
+      { initBudgetMs: 10 },
+    ),
+    adapters: [first.adapter, blocked.adapter, dependent.adapter],
+    now: clock.now,
+  });
+
+  ro.onFirstFrame();
+  assert.equal(blocked.calls.length, 0, "预算耗尽 → sdk 1 不得被初始化");
+  assert.equal(ro.getState().skippedMask, 0b010, "sdk 1 改记 skipped");
+
+  // 第二个事件：sdk 1 仍在 skipped_mask 里 → sdk 2 被连带跳过（reason = 7）
+  ro.onIdle();
+  assert.equal(
+    dependent.calls.length,
+    0,
+    "被依赖方压根没初始化 → 依赖方**不得**被拉起来（否则依赖链是假的）",
+  );
+  assert.equal(ro.getState().skippedMask, 0b110, "两个 SDK 都记 skipped");
+});
+
+test("init 预算 = 0 → **不限预算**（不是「一毫秒都不许花」）", () => {
+  // 三端口径：Kotlin `UNLIMITED = 0` / Swift `unlimited = 0` / 本端 `UNLIMITED = 0`。
+  // ⚠️ 曾经的真实事故：Kotlin 把 `0` 判成「**已耗尽**」→ 同一份
+  //    `init_budget_ms = 0` 的计划，Android 端**一个 SDK 都初始化不了**、
+  //    iOS 端照常初始化。
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([entry(0)], { initBudgetMs: 0 }),
+    adapters: [rec.adapter],
+  });
+
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 1, "预算 0 = 不限 → 照常初始化");
+  assert.equal(ro.getState().executedMask, 0b01);
+  assert.equal(ro.getState().skippedMask, 0);
+});
+
+test("传给适配器的超时 = min(条目自带的超时, 剩余预算)", () => {
+  // `spec/adapter-interface.md` §3.3.2 第 2 条 —— 这条**就是写给 Web 端的**：
+  // 「`min(entry.timeout_ms, 剩余预算)` 再传给适配器」。
+  const clock = fakeClock(0);
+  const first = recorder(0, () => clock.advance(60)); // 吃掉 60ms
+  const second = recorder(1);
+  const ro = createRo({
+    plan: planOf(
+      [entry(0, { timeoutMs: 5000 }), entry(1, { timeoutMs: 5000 })],
+      { initBudgetMs: 100 },
+    ),
+    adapters: [first.adapter, second.adapter],
+    now: clock.now,
+  });
+
+  ro.onFirstFrame();
+  assert.equal(first.calls.length, 1);
+  assert.equal(second.calls.length, 1);
+  assert.equal(
+    first.calls[0].timeoutMs,
+    100,
+    "预算还有 100ms → 超时被夹到 min(条目自带 5000, 剩余 100) = 100",
+  );
+  assert.equal(
+    second.calls[0].timeoutMs,
+    40,
+    "第一个吃掉 60ms → 剩余 40ms → 超时被夹到 min(条目自带 5000, 剩余 40) = 40",
+  );
+});
+
+test("适配器抛异常 → 这次耗时**照样**从预算里扣掉（无论成败）", () => {
+  // `spec/adapter-interface.md` §4：「**无论成败 → 累加 init 预算**」。
+  // 失败的 init **同样占用了冷启动时间** —— 不记账就等于「白送一份预算」。
+  // ⚠️ 这条以前在 Kotlin 端是**错的**（异常分支不记账），已修（见 Kotlin `HostExecutor`）。
+  const clock = fakeClock(0);
+  const boom = recorder(0, () => {
+    clock.advance(10);
+    throw new Error("boom");
+  });
+  const next = recorder(1);
+  const ro = createRo({
+    plan: planOf([entry(0), entry(1)], { initBudgetMs: 10 }),
+    adapters: [boom.adapter, next.adapter],
+    now: clock.now,
+  });
+
+  ro.onFirstFrame();
+  assert.equal(boom.calls.length, 1, "适配器确实被调用过（抛异常也算调用）");
+  assert.equal(
+    next.calls.length,
+    0,
+    "失败的那次把预算吃光了 → 第二个**不得**被初始化（否则等于白送预算）",
+  );
+  assert.equal(ro.getState().executedMask, 0b01, "调用过 → 保持 executed（core-abi §5.2.2）");
+  assert.equal(ro.getState().skippedMask, 0b10, "被预算否决的那一位改记 skipped");
 });

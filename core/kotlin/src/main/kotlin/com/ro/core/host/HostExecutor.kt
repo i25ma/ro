@@ -143,6 +143,14 @@ class HostExecutor(
     fun executeInit(entry: RoSdkEntry, adapterId: Int): InitOutcome {
         val sdkId = entry.sdkId
 
+        // ⚠️ **下面 ⓿①②③ 这三种否决一律不记 init 预算**（它们的共同点是
+        //    「**适配器根本没被调用**」→ 压根没有耗时 → 没有东西可扣）：
+        //      · ⓿ 禁用闸门 / ① 熔断打开 / ② 预算已耗尽 / ③ 适配器未注册；
+        //      · 前三者宿主**主动**否决，③ 连实例都拿不到 —— 都不是「跑过但失败」。
+        //    Swift 端同理（`HostExecutor.swift` 的 circuit_open / budget /
+        //    adapter_not_found 三个分支都在 `budget.consume(...)` **之前**就 return 了）。
+        //    → 记预算的口径只有一条：**适配器被调用过了**（成功 / 超时 / 抛异常 都算）。
+
         // ⓿ 禁用闸门：崩溃熔断 / 远程 kill-switch 命中的 SDK 本次不初始化。
         //    原因码由闸门给出（circuit_open / disabled），遥测只报一条 skipped。
         val gate = disableGate
@@ -177,15 +185,50 @@ class HostExecutor(
         telemetry?.sdkInitBegin(sdkId, entry.trigger, entry.priority, entry.requiresConsent != 0)
 
         val startedAt = safeMonoMs()
+
+        // ④ 真正去调适配器（成功 / 超时 / 抛异常 都从这里出来）。
+        //    兜底：连「执行 init」这一步本身都炸了，也不许把游戏带崩
+        //    （例如适配器抛了 `VirtualMachineError` —— 那也是「跑过了」）。
+        val result = try {
+            runInit(adapter, timeoutMs)
+        } catch (t: Throwable) {
+            RunResult.EXCEPTION
+        }
+        val elapsed = elapsedSince(startedAt)
+
+        // ⑤ **init 预算的记账点：无论成败都累加**。
+        //
+        //    规范真源（`spec/adapter-interface.md` §4）：
+        //        「无论成败 → 累加 init 预算；预算耗尽 → 上报 ro.budget.exceeded」
+        //
+        //    ⚠️ **为什么抛异常也必须记账**：
+        //      规范的口径是「**调用过了就占预算**」——一个炸掉的 SDK 照样吃掉了冷启动时间，
+        //      放它「免费」＝ 让一份坏 SDK 白白拖长冷启动（预算被无限架空）。
+        //      Swift 端**早就**是这么做的（`core/swift/Sources/RoCoreHost/HostExecutor.swift:280`
+        //      在分支判断**之前**无条件 `budget.consume(elapsed)`，注释写着「无论成败都累加 init 预算（spec §4）」），
+        //      TS 端也在同一条位置记 —— 三端必须同口径。
+        //      → 本仓真的踩过这一刀：Kotlin 端此前**只有** OK / TIMEOUT 分支记预算，
+        //        EXCEPTION 分支只调 `onAdapterFailure()`（那是**遥测会话级汇总**
+        //        `total_init_ms` / `sdk_count` 的记账点，**不是** init 预算），
+        //        于是**抛异常的 SDK 的耗时没进预算** → 同一份计划、同样耗时，
+        //        Android 会比 iOS **多初始化几个 SDK** 才耗尽预算（三端行为分叉）。
+        //
+        //    ⚠️ **为什么记账点必须在分支之前、且只记一次**：
+        //      放在「适配器已经跑过」之后、分支之前 → 成功 / 超时 / 异常 三条分支
+        //      都**已经**记过了 → 分支里**不再**记第二次（否则同一笔耗时会被扣两遍）；
+        //      下面的兜底 `catch` 也**不**再记（它接的是宿主自己的代码炸了，
+        //      那次 init 的耗时已经记在上面这一条里了）。
+        //      ⚠️ 注意：**不要动** `recordInitResult` —— 那是遥测会话级汇总
+        //      （`total_init_ms` / `sdk_count`），它的口径是「含失败与超时」，
+        //      本来就在**正确地**累加，与 init 预算是**两笔不同的账**。
+        budget.record(elapsed)
+
         return try {
-            val result = runInit(adapter, timeoutMs)
-            val elapsed = elapsedSince(startedAt)
             when (result) {
                 RunResult.OK -> {
                     healthGuard.onSuccess(sdkId)
                     telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_OK)
                     recordInitResult(elapsed, true)
-                    budget.record(elapsed)
                     // 留住这个适配器实例：**撤回同意时**要通知它停用
                     // （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
                     // 工厂每次 `create` 都会给新实例 → 不留住就再也找不到「那一个」了。
@@ -196,7 +239,6 @@ class HostExecutor(
                     healthGuard.onFailure(sdkId)
                     telemetry?.sdkInitEnd(sdkId, elapsed, TelemetryNames.RESULT_TIMEOUT)
                     recordInitResult(elapsed, false)
-                    budget.record(elapsed)
                     InitOutcome.TIMEOUT
                 }
                 RunResult.EXCEPTION -> {
@@ -205,8 +247,9 @@ class HostExecutor(
                 }
             }
         } catch (t: Throwable) {
-            // 兜底：连「执行 init」这一步本身都炸了，也不许把游戏带崩。
-            onAdapterFailure(sdkId, elapsedSince(startedAt))
+            // 兜底：宿主自己的代码（熔断 / 遥测）炸了，也不许把游戏带崩。
+            // init 预算**已经**在上面记过了（适配器确实跑过）→ 这里不重复记。
+            onAdapterFailure(sdkId, elapsed)
             InitOutcome.EXCEPTION
         }
     }

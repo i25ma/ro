@@ -604,6 +604,236 @@ fun hostSuite(r: TestRegistry) {
             Check.assertEquals(1, adapter.initCount, "不限预算时适配器必须被调用")
         }
 
+        // ---------------------------------------------------------------------------
+        // init 预算的记账口径
+        //   规范真源：`spec/adapter-interface.md` §4
+        //     「无论成败 → 累加 init 预算；预算耗尽 → 上报 ro.budget.exceeded」
+        //   Swift 端同口径：`core/swift/Sources/RoCoreHost/HostExecutor.swift:280`
+        //     在分支判断**之前**无条件 `budget.consume(elapsed)`。
+        // ---------------------------------------------------------------------------
+
+        test("执行层：适配器 init 抛异常 → 这次耗时照样从 init 预算里扣掉（spec §4「无论成败」）") {
+            // ⚠️ 这条钉的是**真缺陷**（三端行为分叉）：
+            //   Kotlin 端此前**只有** OK / TIMEOUT 分支记 init 预算，
+            //   EXCEPTION 分支只调 `onAdapterFailure()` —— 那是**遥测会话级汇总**
+            //   （`total_init_ms` / `sdk_count`）的记账点，**不是** init 预算
+            //   → **抛异常的 SDK 的耗时没进预算**。
+            //   而 Swift 端在分支判断**之前**就无条件 `budget.consume(elapsed)`
+            //   → 同一份计划、同样耗时，Android 会比 iOS **多初始化几个 SDK** 才耗尽预算。
+            val clock = FakeClock()
+            // 这个适配器跑了 8ms 才炸 → 这 8ms **必须**从 init 预算里扣掉。
+            val boom = FakeAdapter(sdkId = 0) { _, _ ->
+                clock.advance(8)
+                throw IllegalStateException("boom")
+            }
+            val budget = BudgetExecutor(10)
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to boom)),
+                budget = budget,
+                clock = clock,
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.EXCEPTION,
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0),
+                "适配器抛异常必须是 EXCEPTION",
+            )
+            // 预算 10ms - 8ms = 2ms。**不是** 10ms（异常路径此前压根没记账）。
+            Check.assertEquals(
+                2,
+                budget.remainingMs(),
+                "适配器抛异常的耗时必须从 init 预算里扣掉（10 - 8 = 2，不是 10）",
+            )
+            Check.assertFalse(budget.isExhausted(), "还剩 2ms → 预算没耗尽")
+        }
+
+        test("执行层：异常吃光 init 预算 → 后续 SDK 被跳过（可观测的最终效果）") {
+            // 上一条断言的是「剩余预算变少」；这条断言的是**端上真正兑现的效果**：
+            // 「后面的 SDK 真的被挡住了」—— 这才是规范 §4「预算耗尽 → 上报 ro.budget.exceeded」
+            // 在宿主侧的样子。**只断言内部字段**的用例抓不住「口径整体反了」这类缺陷。
+            val clock = FakeClock()
+            val transport = RecordingTransport()
+            val telemetry = TelemetryClient(
+                session = SessionContext("session-6", clock),
+                transport = transport,
+            )
+            // 第一个 SDK：跑了 12ms（预算只有 10ms）然后炸了。
+            val boom = FakeAdapter(sdkId = 0) { _, _ ->
+                clock.advance(12)
+                throw IllegalStateException("boom")
+            }
+            val next = FakeAdapter(sdkId = 1)
+            val budget = BudgetExecutor(10)
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to boom, 1 to next)),
+                budget = budget,
+                clock = clock,
+                telemetry = telemetry,
+            )
+
+            Check.assertEquals(
+                HostExecutor.InitOutcome.EXCEPTION,
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0),
+                "第一个 SDK 抛异常",
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.BUDGET_EXCEEDED,
+                executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 1, timeoutMs = 100), 1),
+                "异常吃掉的那 12ms 必须把预算耗尽 → 第二个 SDK 被宿主否决",
+            )
+            Check.assertEquals(1, boom.initCount, "第一个适配器确实被调用过")
+            Check.assertEquals(0, next.initCount, "预算耗尽 → 第二个适配器根本不该被调用")
+
+            // 预算耗尽必须上报一条 ro.budget.exceeded（规范 §4）。
+            telemetry.flush(force = true)
+            val exceeded = transport.sent.filter { it.type.eventType == "ro.budget.exceeded" }
+            Check.assertEquals(1, exceeded.size, "预算耗尽必须上报且只上报一条 ro.budget.exceeded")
+            Check.assertEquals("init_total", exceeded[0].payload.budgetKind, "budget_kind 必须是 init_total")
+        }
+
+        test("执行层：成功与异常扣的预算一样多（「无论成败」＝ 同一个数）") {
+            // 同一个耗时（8ms），一个成功、一个炸了 → 两边扣掉的预算必须**一样多**。
+            // 这条把「无论成败」钉成**对称**的口径：
+            // 既挡住「失败不扣」，也挡住「失败扣两遍」。
+            val clockOk = FakeClock()
+            val okBudget = BudgetExecutor(10)
+            val okExecutor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to FakeAdapter(sdkId = 0) { _, _ -> clockOk.advance(8) })),
+                budget = okBudget,
+                clock = clockOk,
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.OK,
+                okExecutor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0),
+                "对照组必须成功",
+            )
+
+            val clockBoom = FakeClock()
+            val boomBudget = BudgetExecutor(10)
+            val boomExecutor = HostExecutor(
+                adapterFactory = FakeFactory(
+                    mapOf(
+                        0 to FakeAdapter(sdkId = 0) { _, _ ->
+                            clockBoom.advance(8)
+                            throw IllegalStateException("boom")
+                        },
+                    ),
+                ),
+                budget = boomBudget,
+                clock = clockBoom,
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.EXCEPTION,
+                boomExecutor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0),
+                "实验组必须抛异常",
+            )
+
+            Check.assertEquals(8, okBudget.spentMs, "成功路径扣掉 8ms")
+            Check.assertEquals(8, boomBudget.spentMs, "异常路径必须扣掉**同样多**的 8ms")
+            Check.assertEquals(
+                okBudget.remainingMs(),
+                boomBudget.remainingMs(),
+                "成功与异常的剩余预算必须一致",
+            )
+        }
+
+        test("执行层：适配器根本没被调用 → 不记 init 预算（三种否决都不扣）") {
+            // 反向钉住「**没跑过就不扣**」：③ 适配器未注册 / ① 熔断打开 / ② 预算耗尽
+            // 这三条路径**适配器压根没被调用** → 没有耗时 → 没有东西可扣。
+            // （Swift 端同理：这三个分支都在 `budget.consume(...)` **之前**就 return 了。）
+            // → 记预算的口径只有一条：**适配器被调用过了**（成功 / 超时 / 抛异常 都算）。
+
+            // ③ 适配器未注册 → 适配器没被调用 → 预算不许动。
+            val clockNotFound = FakeClock()
+            val notFoundBudget = BudgetExecutor(10)
+            val notFoundExecutor = HostExecutor(
+                adapterFactory = FakeFactory(emptyMap()),
+                budget = notFoundBudget,
+                clock = clockNotFound,
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.ADAPTER_NOT_FOUND,
+                notFoundExecutor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 0),
+                "没注册适配器 → ADAPTER_NOT_FOUND",
+            )
+            Check.assertEquals(10, notFoundBudget.remainingMs(), "适配器没被调用 → 预算不许被扣")
+
+            // ① 熔断打开 → 适配器没被调用 → 预算不许动。
+            val clockCircuit = FakeClock()
+            val circuitBudget = BudgetExecutor(10)
+            val guard = com.ro.core.host.HealthGuard(failureThreshold = 3)
+            guard.restore(mapOf(0 to 3)) // 直接把该 SDK 置成「已熔断」
+            val circuitAdapter = FakeAdapter(sdkId = 0)
+            val circuitExecutor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to circuitAdapter)),
+                healthGuard = guard,
+                budget = circuitBudget,
+                clock = clockCircuit,
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.CIRCUIT_OPEN,
+                circuitExecutor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 0),
+                "已熔断 → CIRCUIT_OPEN",
+            )
+            Check.assertEquals(0, circuitAdapter.initCount, "熔断 → 适配器不得被调用")
+            Check.assertEquals(10, circuitBudget.remainingMs(), "适配器没被调用 → 预算不许被扣")
+
+            // ② 预算已耗尽 → 适配器没被调用 → 已花的预算不许再涨。
+            val clockBudget = FakeClock()
+            val exhaustedBudget = BudgetExecutor(10)
+            exhaustedBudget.record(10) // 预算用光
+            val exhaustedAdapter = FakeAdapter(sdkId = 0)
+            val exhaustedExecutor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to exhaustedAdapter)),
+                budget = exhaustedBudget,
+                clock = clockBudget,
+            )
+            Check.assertEquals(
+                HostExecutor.InitOutcome.BUDGET_EXCEEDED,
+                exhaustedExecutor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0), 0),
+                "预算耗尽 → BUDGET_EXCEEDED",
+            )
+            Check.assertEquals(0, exhaustedAdapter.initCount, "预算耗尽 → 适配器不得被调用")
+            Check.assertEquals(10, exhaustedBudget.spentMs, "适配器没被调用 → 已花的预算不许再涨")
+        }
+
+        test("编排器：适配器抛异常吃光预算 → 后面的 SDK 被跳过（端到端）") {
+            // 走**完整的编排链路**（Core 产出动作 → 宿主执行 → 写回位图），
+            // 断言的是**用户能看见的结果**：后一个 SDK 没起来、且被记成 skipped。
+            val clock = FakeClock()
+            val boom = FakeAdapter(sdkId = 0) { _, _ ->
+                clock.advance(12)
+                throw IllegalStateException("boom")
+            }
+            val next = FakeAdapter(sdkId = 1)
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to boom, 1 to next)),
+                budget = BudgetExecutor(10),
+                clock = clock,
+            )
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.FIRST_FRAME),
+                    com.ro.core.RoSdkEntry(sdkId = 1, trigger = RoTrigger.FIRST_FRAME),
+                ),
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0, 1),
+                executor = executor,
+                clock = clock,
+            )
+
+            orchestrator.onFirstFrame()
+            Check.assertEquals(1, boom.initCount, "第一个适配器确实被调用过")
+            Check.assertEquals(0, next.initCount, "异常吃光预算 → 后一个 SDK 不得被初始化")
+            Check.assertEquals(0b1L, orchestrator.currentState().executedMask, "只有第一个 SDK 算「执行过」")
+            Check.assertEquals(
+                0b10L,
+                orchestrator.currentState().skippedMask,
+                "后一个 SDK 被宿主否决 → 改记 skipped_mask",
+            )
+        }
+
         test("编排器：宿主否决初始化（适配器未注册）→ 改记 skipped，依赖方连带跳过") {
             // core-abi.md §5.2.2。Swift / TS 两端有**同名同场景**的用例，三端必须一致。
             //
