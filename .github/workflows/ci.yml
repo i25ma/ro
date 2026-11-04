@@ -69,6 +69,38 @@ jobs:
         run: cargo test --workspace
 
   # ---------------------------------------------------------------------------
+  # 1b. workflow 文件可解析性 —— 盯的是「门禁自己」
+  # ---------------------------------------------------------------------------
+  # ⚠️ 一个**解析不了**的 workflow 文件 → GitHub Actions 在**加载阶段**就拒绝它 →
+  #    **一个作业都不会跑**（fmt / clippy / test / 边界断言…全部失效），
+  #    而本地 `scripts/run-all.sh` 照常全绿 → **两者在结果上完全一样**。
+  #    本仓真的踩过：`ci.yml` 里有一行 `- name: @ro/cocos ...`，
+  #    `@` 是 YAML 的**保留指示符**、不能作为 plain scalar 的开头 →
+  #    **整个 ci.yml 加载不了**。
+  #
+  # ⚠️ 它**守不住 ci.yml 自己**（ci.yml 坏了 → 这个作业压根不存在）——
+  #    ci.yml 由**本地**的 `scripts/check-workflow-yaml.sh` 守（进仓前就拦）。
+  #    它守的是**其余三个** workflow：那些只在触发时才加载，
+  #    坏了就是「静默地永远不跑」（release.yml 坏 = 发版流水线悄悄没了）。
+  workflow-valid:
+    name: workflow 文件可解析
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 准备 YAML 解析器（缺了就装；装不上就是硬失败，不许静默跳过）
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          python3 -c "import yaml"
+      - name: 解析 .github/workflows/*.yml + 守卫自检
+        env:
+          RO_WORKFLOW_REQUIRED: '1'
+        run: bash scripts/check-workflow-yaml.sh
+
+  # ---------------------------------------------------------------------------
   # 2. Kotlin（Android 端 Core）—— 工程尚未落地时跳过，不阻断 CI
   # ---------------------------------------------------------------------------
   kotlin:
@@ -206,7 +238,10 @@ jobs:
       #                  ⑤ 单测真的跑了（条数 > 0，空转报红）
       #                  ⑥ **变异自检**：注入缺陷 → 上面每一轮都必须报红
       #                  ⑦ `ci.yml` 里**恰好一处**调用了它（接线断了不会有人注意到）
-      - name: @ro/cocos 绑定包（跨端对账 + 包契约 + 变异自检）
+      # ⚠️ `@` 是 YAML 的**保留指示符**，不能作为 plain scalar 的开头 ——
+      #    不加引号的话**整个 ci.yml 无法被解析** → GitHub Actions 在加载阶段
+      #    就拒绝它 → **一个作业都不会跑**，而本地门禁照常全绿。
+      - name: '@ro/cocos 绑定包（跨端对账 + 包契约 + 变异自检）'
         env:
           RO_COCOS_REQUIRED: '1'
         run: bash scripts/check-cocos-binding.sh

@@ -42,6 +42,7 @@
 #  28. check-swift-build.sh               Swift 编译+测试 硬门禁（整包编译 + **全量**测试 + 空转判定 + 判定器自检）
 #  29. check-task-matrix.sh               任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
 #  30. check-naming.sh                    命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
+#  31. check-workflow-yaml.sh             workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
 #
 # 退出码
 # ------
@@ -229,6 +230,10 @@ run_one "check-task-matrix.sh" "任务矩阵结构（分布行逐行一致 / 无
 # + 旧模块名零残留 + 改名台账对账 + 三端类型名未变。
 # 「模块名 == 顶层类型名」是本仓的一种**写法习惯** → 必须机械守住，不能靠记性。
 run_one "check-naming.sh" "命名守卫（模块名 ≠ 顶层类型名 / 旧名零残留 / 三端类型名未变）"
+# workflow 可解析性：**门禁自己的接线**坏了，**门禁不会告诉你**——
+# 一个解析不了的 ci.yml → GitHub 在加载阶段就拒绝它 → 一个作业都不跑，
+# 而本地门禁照常全绿 → 「本地绿」与「CI 绿」在结果上完全一样。
+run_one "check-workflow-yaml.sh" "workflow 可解析（每个 workflow 都能被 YAML 解析 + 有作业）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"
