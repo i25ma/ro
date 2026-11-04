@@ -36,12 +36,30 @@ public final class HostExecutor {
         public let durationMs: UInt32
         /// 补充说明（进遥测的 `result_detail`）。
         public let detail: String?
+        /// 适配器的 `initialize` **有没有被真的调用**。
+        ///
+        /// 宿主回写位图的**唯一判据**（`core-abi.md` §5.2.2）：
+        /// - `false`（宿主在动手之前就否决了：熔断 / 预算 / 适配器未注册 / 计划里没这条）
+        ///   → 这一位要**从 `executed_mask` 撤回**并改记 `skipped_mask`；
+        /// - `true`（调用过了，哪怕超时或抛异常）
+        ///   → 保持 `executed_mask`（初始化机会已经用掉，不许再试第二次）。
+        ///
+        /// 三端必须**逐条对齐**（Kotlin `HostExecutor.InitOutcome.adapterInvoked` /
+        /// TS `RoOrchestrator.executeInit` 的返回值）。
+        public let adapterInvoked: Bool
 
-        public init(sdkId: UInt32, result: String, durationMs: UInt32 = 0, detail: String? = nil) {
+        public init(
+            sdkId: UInt32,
+            result: String,
+            durationMs: UInt32 = 0,
+            detail: String? = nil,
+            adapterInvoked: Bool
+        ) {
             self.sdkId = sdkId
             self.result = result
             self.durationMs = durationMs
             self.detail = detail
+            self.adapterInvoked = adapterInvoked
         }
     }
 
@@ -136,7 +154,7 @@ public final class HostExecutor {
                     reason: action.reason,
                     consentState: consentState
                 )
-                outcomes.append(Outcome(sdkId: action.sdkId, result: "skipped"))
+                outcomes.append(Outcome(sdkId: action.sdkId, result: "skipped", adapterInvoked: false))
                 continue
             }
             guard action.isInit else {
@@ -155,7 +173,14 @@ public final class HostExecutor {
                     result: "exception",
                     resultDetail: "entry_not_found"
                 )
-                outcomes.append(Outcome(sdkId: action.sdkId, result: "exception", detail: "entry_not_found"))
+                outcomes.append(
+                    Outcome(
+                        sdkId: action.sdkId,
+                        result: "exception",
+                        detail: "entry_not_found",
+                        adapterInvoked: false
+                    )
+                )
                 continue
             }
 
@@ -180,7 +205,7 @@ public final class HostExecutor {
                 reason: RoReason.circuitOpen.rawValue,
                 consentState: nil
             )
-            return Outcome(sdkId: sdkId, result: "circuit_open")
+            return Outcome(sdkId: sdkId, result: "circuit_open", adapterInvoked: false)
         }
 
         // ② 预算耗尽 → 不再初始化（reason = budget）。
@@ -196,7 +221,7 @@ public final class HostExecutor {
                 limit: budget.limitMs,
                 sdkId: sdkId
             )
-            return Outcome(sdkId: sdkId, result: "budget")
+            return Outcome(sdkId: sdkId, result: "budget", adapterInvoked: false)
         }
 
         // ③ 找不到适配器 → 上报 exception + adapter_not_found，**不崩溃**
@@ -212,7 +237,12 @@ public final class HostExecutor {
             // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（0ms / 未成功）。
             recordInitResult(elapsedMs: 0, succeeded: false)
             healthGuard.recordFailure(sdkId: sdkId)
-            return Outcome(sdkId: sdkId, result: "exception", detail: "adapter_not_found")
+            return Outcome(
+                sdkId: sdkId,
+                result: "exception",
+                detail: "adapter_not_found",
+                adapterInvoked: false
+            )
         }
 
         // ④ 真正调用适配器。
@@ -259,7 +289,7 @@ public final class HostExecutor {
             )
             // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**（超时也算占用冷启动时间）。
             recordInitResult(elapsedMs: elapsed, succeeded: false)
-            return Outcome(sdkId: sdkId, result: "timeout", durationMs: UInt32(elapsed))
+            return Outcome(sdkId: sdkId, result: "timeout", durationMs: UInt32(elapsed), adapterInvoked: true)
         }
 
         if let error = box.error {
@@ -273,7 +303,13 @@ public final class HostExecutor {
             )
             // 记账点 **必须** 与上面那次上报 **同分支、同一个耗时**。
             recordInitResult(elapsedMs: elapsed, succeeded: false)
-            return Outcome(sdkId: sdkId, result: "exception", durationMs: UInt32(elapsed), detail: detail)
+            return Outcome(
+                sdkId: sdkId,
+                result: "exception",
+                durationMs: UInt32(elapsed),
+                detail: detail,
+                adapterInvoked: true
+            )
         }
 
         healthGuard.recordSuccess(sdkId: sdkId)
@@ -291,7 +327,7 @@ public final class HostExecutor {
         adaptersLock.lock()
         initializedAdapters[sdkId] = adapter
         adaptersLock.unlock()
-        return Outcome(sdkId: sdkId, result: "ok", durationMs: UInt32(elapsed))
+        return Outcome(sdkId: sdkId, result: "ok", durationMs: UInt32(elapsed), adapterInvoked: true)
     }
 
     /// 撤回同意：通知**已初始化**的适配器停用。

@@ -118,7 +118,25 @@ class HostExecutor(
         BUDGET_EXCEEDED,
 
         /** 找不到对应的适配器（`adapter_id` 未注册）。 */
-        ADAPTER_NOT_FOUND,
+        ADAPTER_NOT_FOUND;
+
+        /**
+         * 适配器的 `init` **有没有被真的调用**。
+         *
+         * 这是宿主回写位图的**唯一判据**（core-abi.md §5.2.2）：
+         * - `false`（宿主在动手之前就否决了：禁用闸门 / 熔断 / 预算 / 适配器未注册）
+         *   → 这一位要**从 `executed_mask` 撤回**并改记 `skipped_mask`；
+         * - `true`（调用过了，哪怕超时或抛异常）
+         *   → 保持 `executed_mask`（初始化机会已经用掉，不许再试第二次）。
+         *
+         * 三端必须**逐条对齐**（Swift `HostExecutor.Outcome.adapterInvoked` /
+         * TS `RoOrchestrator.executeInit` 的返回值）。
+         */
+        val adapterInvoked: Boolean
+            get() = when (this) {
+                OK, TIMEOUT, EXCEPTION -> true
+                CIRCUIT_OPEN, BUDGET_EXCEEDED, ADAPTER_NOT_FOUND -> false
+            }
     }
 
     /** 执行一次 init。 */

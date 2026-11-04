@@ -12,6 +12,7 @@ import RoTelemetryKit
 /// | 把 `bit(event)` 置入 `state.triggered_mask` | **调用 Core 之前** | `handle(event:)` 的第一件事 |
 /// | 收到 `ACTION_SKIP_SDK` 后置入 `state.skipped_mask` | 收到动作之后 | `handle(event:)` |
 /// | 收到 `ACTION_INIT_SDK` 后置入 `state.executed_mask` | 收到动作之后 | `handle(event:)` |
+/// | 宿主**否决**了 `ACTION_INIT_SDK`（适配器**根本没被调用**）→ 把那一位**从 `executed_mask` 撤回**、改记 `state.skipped_mask` | 执行之后 | `handle(event:)` 的第 ⑤ 步（**§5.2.2**） |
 ///
 /// > **trigger 是闩锁**：一旦到达就永久置位，此后每次事件都重新评估
 /// > （core-abi.md §5.0）。「首帧后 + 登录后才初始化」这个主用例就靠它成立。
@@ -206,8 +207,11 @@ public final class RoOrchestrator {
     /// 「用户先拒绝 → 后同意」的那个 SDK 在本会话内**永远不会被初始化**——
     /// 「用户在设置里改选后热生效（无需重启）」这条验收标准直接落空。
     ///
-    /// 为什么清空**整个**掩码：掩码里只可能有「同意门闩直接跳过」（reason 1/2）
-    /// 和「连带跳过」（reason 7）两类位，两者都因同意回升而失效；
+    /// 为什么清空**整个**掩码：掩码里可能有「同意门闩直接跳过」（reason 1/2）、
+    /// 「连带跳过」（reason 7）与「宿主否决」（§5.2.2：预算耗尽 / 熔断打开 /
+    /// 适配器未注册）几类位。前两类因同意回升而失效；第三类多半**不变**
+    /// （预算与熔断状态不会因为用户改了同意而恢复），但清掉它也**无害**——
+    /// 宿主会**再否决一次**，结果与原来一样；
     /// `enabled: false` 的 SDK 根本不产生 skip 动作，不会在掩码里留下位。
     /// 详见 core-abi.md §5.2.1。
     ///
@@ -451,12 +455,35 @@ public final class RoOrchestrator {
         // > `consentState` 传的是**宿主级业务态**（`granted` / `denied` / `revoked` /
         // > `unknown`）—— Core 的三值测不出「撤回」，而 skip 事件必须报得出
         // > （`spec/gate-semantics.md` §4 的表：revoked → `consent_state=revoked`）。
-        executor.execute(
+        let outcomes = executor.execute(
             actions,
             entries: currentPlan?.entries ?? [],
             adapterIds: currentAdapterIds,
             consentState: currentConsentBusinessName()
         )
+
+        // ⑤ 宿主否决了这次初始化（适配器**根本没被调用**）→ 把那一位
+        //    **从 `executed_mask` 撤回**，改记 `skipped_mask`（core-abi §5.2.2）。
+        //
+        // > 为什么必须**撤回**：`executed_mask` 的语义是「已执行过」（幂等去重）。
+        // > 留着它 → Core 第 d 步把「被依赖方已就绪」当成事实 → **依赖方照常初始化**，
+        // > 而被依赖方其实压根没起来（冻结向量 `v035_budget_exhausted_by_host`
+        // > 写的就是另一条：宿主标记 skipped → 依赖方被 `depend_blocked(7)` 连带跳过）。
+        //
+        // > **撤回之后不会被再初始化一次**：这一位落进 `skipped_mask`，
+        // > 而 Core 第 b2 步对 `skipped_mask` 同样幂等。
+        //
+        // ⚠️ 只处理 **init** 动作：Core 产出的 skip 动作本来就没进过 `executed_mask`。
+        let vetoed = Set(outcomes.filter { !$0.adapterInvoked }.map { $0.sdkId })
+        if !vetoed.isEmpty {
+            lock.lock()
+            for action in actions where action.isInit && vetoed.contains(action.sdkId) {
+                let bit = UInt64(RoCore.maskBit(action.sdkId))
+                state.executedMask &= ~bit
+                state.skippedMask |= bit
+            }
+            lock.unlock()
+        }
     }
 
     /// 本次会话结束时**从未被调度**的 enabled SDK 数量（规范 §3.2.3 的 `deferred_count`）。

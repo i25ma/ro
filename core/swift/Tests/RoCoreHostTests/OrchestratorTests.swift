@@ -182,6 +182,99 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertEqual(adapters[0].initCount, 0, "被跳过的 SDK 不得初始化")
     }
 
+    // MARK: - 宿主否决初始化（core-abi §5.2.2）
+
+    /// 宿主**否决**了一次初始化（适配器**根本没被调用**）→
+    /// 那一位必须**从 `executedMask` 撤回**、改记 `skippedMask`。
+    ///
+    /// ## 为什么
+    ///
+    /// `skippedMask` 不只是报表 —— 它是 Core 的**调度输入**（core-abi §5.1 第 d 步：
+    /// 被依赖方被跳过 → 依赖方连带跳过）。
+    /// 留着 `executedMask` 里的那一位 → Core 会把「被依赖方已就绪」当成事实 →
+    /// **依赖方照常初始化**，而被依赖方其实压根没起来。
+    /// 冻结向量 `v035_budget_exhausted_by_host` 写的就是另一条：
+    /// 宿主标记 skipped → 依赖方被 `depend_blocked(7)` 连带跳过。
+    ///
+    /// Kotlin / TypeScript 两端有**同名同场景**的用例，三端必须一致。
+    func testHostVetoMovesBitFromExecutedMaskToSkippedMask() {
+        // 计划：sdk 0（firstFrame）→ sdk 1（idle，依赖 sdk 0）
+        // 事件：先 firstFrame，后 idle
+        let plan = RoPlan(entries: [
+            RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue),
+            RoSdkEntry(sdkId: 1, trigger: RoTrigger.idle.rawValue, depsMask: 1),
+        ])
+        // 只有 sdk 1 有适配器 —— sdk 0 的适配器没注册 → 宿主否决（适配器根本没被调用）
+        let (orchestrator, adapters) = makeOrchestrator(
+            plan: plan,
+            adapters: [FakeAdapter(sdkId: 1)],
+            adapterIds: [0, 1]
+        )
+
+        orchestrator.onFirstFrame()
+        XCTAssertEqual(
+            orchestrator.snapshot().executedMask,
+            0,
+            "适配器根本没被调用 → executedMask 不得留位（否则依赖方会被误判成「已就绪」）"
+        )
+        XCTAssertEqual(orchestrator.snapshot().skippedMask, 0b01, "宿主否决 → 改记 skippedMask")
+
+        orchestrator.onIdle()
+        XCTAssertEqual(adapters[0].initCount, 0, "被依赖方压根没起来 → 依赖方不得被拉起来")
+        XCTAssertEqual(orchestrator.snapshot().executedMask, 0, "依赖方也不得进 executedMask")
+        XCTAssertEqual(orchestrator.snapshot().skippedMask, 0b11, "两个 SDK 都记 skipped")
+    }
+
+    /// 预算是**宿主**在动手之前就否决掉的典型情形 → 同样改记 `skippedMask`。
+    func testBudgetExhaustionMovesBitFromExecutedMaskToSkippedMask() {
+        let clock = ManualRoClock()
+        let budget = BudgetExecutor(budgetMs: 10)
+        budget.consume(10) // 预算用光
+        let (registry, adapters) = makeRegistry([FakeAdapter(sdkId: 0)])
+        let executor = HostExecutor(
+            registry: registry,
+            scheduler: ImmediateRoScheduler(),
+            healthGuard: HealthGuard(),
+            budget: budget,
+            clock: clock
+        )
+        let plan = RoPlan(entries: [
+            RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue),
+        ])
+        let orchestrator = RoOrchestrator(
+            plan: plan,
+            adapterIds: [0],
+            executor: executor,
+            budget: budget,
+            clock: clock
+        )
+
+        orchestrator.onFirstFrame()
+        XCTAssertEqual(adapters[0].initCount, 0, "预算耗尽 → 适配器不得被调用")
+        XCTAssertEqual(
+            orchestrator.snapshot().executedMask,
+            0,
+            "预算耗尽 → 不得留在 executedMask（那一位的语义是「已执行过」）"
+        )
+        XCTAssertEqual(orchestrator.snapshot().skippedMask, 0b01, "预算耗尽 → 改记 skippedMask")
+    }
+
+    /// §5.2.2 的另一半：判据是「适配器**有没有被调用**」，不是「成功没有」。
+    /// 调用过了（哪怕炸了）→ 保持 `executedMask` → 同意回升清空 `skippedMask` 后也不会再初始化一次。
+    func testAdapterInvokedButFailedKeepsTheExecutedBit() {
+        let plan = RoPlan(entries: [
+            RoSdkEntry(sdkId: 0, trigger: RoTrigger.firstFrame.rawValue),
+        ])
+        let boom = FakeAdapter(sdkId: 0)
+        boom.thrownError = NSError(domain: "ro.test", code: 1)
+        let (orchestrator, adapters) = makeOrchestrator(plan: plan, adapters: [boom])
+
+        orchestrator.onFirstFrame()
+        XCTAssertEqual(adapters[0].initCount, 1, "适配器确实被调用过")
+        XCTAssertEqual(orchestrator.snapshot().executedMask, 0b1, "调用过了 → 保持 executedMask")
+        XCTAssertEqual(orchestrator.snapshot().skippedMask, 0, "不记 skipped")
+    }
+
     // MARK: - 门闩回升（core-abi §5.2.1）
 
     /// 先拒绝 → 后同意：`skippedMask` 必须清空，SDK 重新初始化（热生效）。

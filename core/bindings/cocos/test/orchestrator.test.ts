@@ -22,6 +22,8 @@
 //  10. `enabled = 0` → **连 skip 都不产出**
 //  11. 适配器抛异常 / Promise 拒绝 → **不得带崩宿主**
 //  12. `tick()` 不调 → 登录超时永不触发
+//  13. 宿主**否决**初始化（适配器根本没被调用）→ 那一位**从 `executed_mask` 撤回**、
+//      改记 `skipped_mask`，依赖方**连带跳过**（reason = 7）（core-abi.md §5.2.2）
 // =============================================================================
 
 import test from "node:test";
@@ -432,7 +434,7 @@ test("适配器返回被拒绝的 Promise → 不产生未处理的 rejection", 
   assert.match(errors[0], /async boom/);
 });
 
-test("没有注册适配器的 sdk_id → 记一条 warn，不崩", () => {
+test("没有注册适配器的 sdk_id → 记一条 warn，不崩，且那一位改记 skipped_mask", () => {
   const messages: string[] = [];
   const ro = createRo({
     plan: planOf([entry(0)]),
@@ -445,7 +447,46 @@ test("没有注册适配器的 sdk_id → 记一条 warn，不崩", () => {
   ro.onFirstFrame();
   assert.equal(messages.length, 1);
   assert.match(messages[0], /没有注册适配器/);
-  assert.equal(ro.getState().executedMask, 1, "没有适配器也算已处理（不重复尝试）");
+  assert.equal(
+    ro.getState().executedMask,
+    0,
+    "适配器**根本没被调用** → 那一位不许留在 executed_mask 里（core-abi §5.2.2）",
+  );
+  assert.equal(ro.getState().skippedMask, 1, "宿主否决 → 改记 skipped_mask");
+});
+
+test("宿主否决初始化 → 依赖方**连带跳过**（reason = 7），不得被拉起来", () => {
+  // 这是 core-abi.md §5.2.2 的核心后果，也是冻结向量
+  // `v035_budget_exhausted_by_host` 描述的那件事：
+  //   「宿主耗尽预算并把 sdk 0 标记为 skipped → sdk 0 无动作，
+  //     其依赖方 sdk 1 被 depend_blocked(7) 连带跳过」
+  //
+  // ⚠️ 依赖方与被依赖方**必须**用不同的 trigger，否则 Core 在**同一次**调用里
+  //    就把依赖放行了（§5.0：一次调用内的依赖满足用局部掩码），
+  //    根本走不到「跨事件级联」这一步。
+  const rec1 = recorder(1);
+  const ro = createRo({
+    plan: planOf([
+      entry(0, { trigger: 1 }), // firstFrame
+      entry(1, { trigger: 2, depsMask: 1 }), // idle，依赖 sdk_id 0
+    ]),
+    adapters: [rec1.adapter], // sdk_id 0 **没有**适配器 → 宿主否决
+  });
+
+  ro.onFirstFrame();
+  assert.equal(rec1.calls.length, 0, "被依赖方没起来 → 依赖方此刻不得初始化");
+  assert.equal(ro.getState().executedMask, 0, "谁都没初始化成");
+  assert.equal(ro.getState().skippedMask, 0b01, "被依赖方记 skipped");
+
+  // 第二个事件：被依赖方仍在 skipped_mask 里 → 依赖方连带跳过（reason = 7）
+  ro.onIdle();
+  assert.equal(
+    rec1.calls.length,
+    0,
+    "被依赖方压根没初始化 → 依赖方**不得**被拉起来（否则依赖链是假的）",
+  );
+  assert.equal(ro.getState().executedMask, 0, "依赖方也归 skipped");
+  assert.equal(ro.getState().skippedMask, 0b11, "两个 SDK 都记 skipped");
 });
 
 test("同一个 sdk_id 注册两个适配器 → **当场抛异常**（不静默覆盖）", () => {

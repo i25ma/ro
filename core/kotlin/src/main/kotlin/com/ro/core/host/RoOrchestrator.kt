@@ -24,6 +24,9 @@ import com.ro.core.telemetry.VariantProvider
  *    - **调用 Core 之前**把 `bit(event)` 置入 `state.triggered_mask`；
  *    - 收到 `ACTION_INIT_SDK` 后把 `bit(sdk_id)` 置入 `state.executed_mask`；
  *    - 收到 `ACTION_SKIP_SDK` 后把 `bit(sdk_id)` 置入 `state.skipped_mask`；
+ *    - 宿主**否决**了 `ACTION_INIT_SDK`（适配器**根本没被调用**：预算耗尽 / 熔断 /
+ *      禁用 / 适配器未注册）→ 把那一位**从 `executed_mask` 撤回**、改记
+ *      `state.skipped_mask`（**§5.2.2**）；
  * 3. 把 Core 产出的动作交给 [HostExecutor] 执行。
  *
  * ## fail-safe 降级
@@ -112,8 +115,11 @@ class RoOrchestrator(
      * 「用户先拒绝 → 后同意」的那个 SDK 在本会话内**永远不会被初始化**——
      * 「用户在设置里改选后热生效（无需重启）」这条验收标准直接落空。
      *
-     * 为什么清空**整个**掩码：掩码里只可能有「同意门闩直接跳过」（reason 1/2）
-     * 和「连带跳过」（reason 7）两类位，两者都因同意回升而失效；
+     * 为什么清空**整个**掩码：掩码里可能有「同意门闩直接跳过」（reason 1/2）、
+     * 「连带跳过」（reason 7）与「宿主否决」（§5.2.2：预算耗尽 / 熔断打开 /
+     * 禁用闸门命中 / 适配器未注册）几类位。前两类因同意回升而失效；
+     * 第三类多半**不变**（预算与熔断状态不会因为用户改了同意而恢复），
+     * 但清掉它也**无害**——宿主会**再否决一次**，结果与原来一样；
      * `enabled: false` 的 SDK 根本不产生 skip 动作，不会在掩码里留下位。
      * 详见 core-abi.md §5.2.1。
      *
@@ -337,9 +343,21 @@ class RoOrchestrator(
             val reason = actionBuffer.reasonAt(i)
             when (action) {
                 RoActionType.INIT_SDK -> {
+                    // ⚠️ 先置 executed_mask，再执行 —— 否则适配器 init 里同步再触发事件会重复初始化。
+                    //    否决了再**撤回**（core-abi.md §5.2.2）：适配器**没被调用** ⇒ 这一位归 skipped_mask。
                     state = state.copy(executedMask = state.executedMask or (1L shl sdkId))
-                    val entry = entryOf(plan, sdkId) ?: continue
-                    executor.executeInit(entry, adapterIdOf(sdkId))
+                    val entry = entryOf(plan, sdkId)
+                    if (entry == null) {
+                        // 计划里没有这条 entry（防御性路径）：适配器根本没被调用 → 改记 skipped。
+                        markSkipped(sdkId)
+                        continue
+                    }
+                    val outcome = executor.executeInit(entry, adapterIdOf(sdkId))
+                    if (!outcome.adapterInvoked) {
+                        // 宿主否决了这次初始化（预算耗尽 / 熔断 / 禁用 / 适配器未注册）→
+                        // 这一位不能留在 executed_mask 里（否则依赖方会被误判成「已就绪」）。
+                        markSkipped(sdkId)
+                    }
                 }
                 RoActionType.SKIP_SDK -> {
                     state = state.copy(skippedMask = state.skippedMask or (1L shl sdkId))
@@ -358,6 +376,33 @@ class RoOrchestrator(
     private fun entryOf(plan: RoPlan, sdkId: Int): RoSdkEntry? {
         val index = entryIndexBySdkId[sdkId] ?: return null
         return plan.entries.getOrNull(index)
+    }
+
+    /**
+     * 把 `sdk_id` 的位**从 `executed_mask` 撤回**，并置入 `skipped_mask`。
+     *
+     * 宿主**否决**了一次初始化（适配器**根本没被调用**：预算耗尽 / 熔断打开 /
+     * 禁用闸门命中 / 适配器未注册）时调用 —— core-abi.md §5.2.2。
+     *
+     * ## 为什么必须**撤回**，而不是「只置 skipped」
+     *
+     * `executed_mask` 的语义是「**已执行过**」（幂等去重）。
+     * 留着它 → Core 第 d 步把「被依赖方已就绪」当成事实 → **依赖方照常初始化**，
+     * 而被依赖方其实压根没起来。
+     * 冻结向量 `v035_budget_exhausted_by_host` 写的就是另一条：
+     * 宿主把 sdk 0 标记为 skipped → 依赖方 sdk 1 被 `depend_blocked(7)` 连带跳过。
+     *
+     * ## 为什么撤回之后**不会**被再初始化一次
+     *
+     * 撤回后这一位落在 `skipped_mask` 里，而 Core 第 b2 步对 `skipped_mask`
+     * 同样幂等 → 后续事件**不会**再产出这个 SDK 的 `init`。
+     */
+    private fun markSkipped(sdkId: Int) {
+        val bit = 1L shl sdkId
+        state = state.copy(
+            executedMask = state.executedMask and bit.inv(),
+            skippedMask = state.skippedMask or bit,
+        )
     }
 
     private fun adapterIdOf(sdkId: Int): Int {

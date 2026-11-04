@@ -7,7 +7,7 @@
 // 的**逐条移植**，合并成一个类（JS 层没有「下游回调」的对象图需求，
 // 合成一个更省心，也更不容易漏掉「谁先谁后」）。
 //
-// ## 它做什么（core-abi.md §5.2 的宿主义务，五条一条不少）
+// ## 它做什么（core-abi.md §5.2 的宿主义务，六条一条不少）
 //
 // | # | 义务 | 本实现的落点 |
 // |---|------|--------------|
@@ -16,11 +16,18 @@
 // | 3 | 收到 `SKIP_SDK` 后把 `bit(sdk_id)` 置入 `skipped_mask` | 同上 |
 // | 4 | 同意转为 `granted` 时**清空整个** `skipped_mask` | `onConsentChanged()` |
 // | 5 | **必须周期性 `tick()`** 否则登录超时永不触发 | `tick()` |
+// | 6 | 宿主**否决**了 `INIT_SDK`（适配器**根本没被调用**）→ 把那一位**从 `executed_mask` 撤回**、改记 `skipped_mask` | `dispatch()` → `markSkipped()`（**§5.2.2**） |
 //
 // ⚠️ **第 2 条的顺序很关键**：
 //    `executed_mask` 必须在**调用适配器之前**置位 ——
 //    否则适配器在 init 里同步再触发一次事件，Core 会认为该 SDK 还没初始化过 → **重复初始化**。
 //    Kotlin 端是同一个顺序（`RoOrchestrator.kt` 的 `dispatch`）。
+//
+// ⚠️ **第 6 条是对第 2 条的修正，不是替代**：
+//    先置位（重入安全）→ 执行 → 宿主否决了再**撤回**并改记 `skipped_mask`。
+//    撤回的原因见 `core-abi.md` §5.2.2：`executed_mask` 的语义是「已执行过」，
+//    留着它会让 Core 第 d 步把「被依赖方已就绪」当成事实 → **依赖方照常初始化**，
+//    而被依赖方其实压根没起来（冻结向量 `v035_budget_exhausted_by_host`）。
 //
 // ## 同意门闩的「回升」（core-abi.md §5.2.1）
 //
@@ -294,13 +301,23 @@ export class RoOrchestrator implements RoRuntime {
     for (const action of out) {
       if (action.action === RoActionType.INIT_SDK) {
         // ⚠️ 先置 executed_mask，再执行 —— 否则适配器里同步再触发事件会重复初始化。
+        //    否决了再**撤回**（core-abi.md §5.2.2）：适配器**没被调用** ⇒ 这一位归 skipped_mask。
         this.state = {
           ...this.state,
           executedMask: (this.state.executedMask | bitOf(action.sdkId)) >>> 0,
         };
         const entry = this.entryOf(action.sdkId);
-        if (entry === undefined) continue;
-        this.executeInit(entry, this.adapterIdOf(action.sdkId));
+        if (entry === undefined) {
+          // 计划里没有这条 entry（防御性路径）：适配器根本没被调用 → 改记 skipped。
+          this.markSkipped(action.sdkId);
+          continue;
+        }
+        const adapterInvoked = this.executeInit(entry, this.adapterIdOf(action.sdkId));
+        if (!adapterInvoked) {
+          // 宿主否决了这次初始化 → 这一位不能留在 executed_mask 里
+          // （否则依赖方会被误判成「被依赖方已就绪」）。
+          this.markSkipped(action.sdkId);
+        }
       } else if (action.action === RoActionType.SKIP_SDK) {
         this.state = {
           ...this.state,
@@ -311,12 +328,18 @@ export class RoOrchestrator implements RoRuntime {
     }
   }
 
-  /** 执行一次 init（转发给适配器；**适配器抛异常不得带崩宿主**）。 */
-  private executeInit(entry: RoSdkEntry, adapterId: number): void {
+  /**
+   * 执行一次 init（转发给适配器；**适配器抛异常不得带崩宿主**）。
+   *
+   * @returns 适配器的 `init` **有没有被真的调用** —— 宿主回写位图的**唯一判据**
+   *          （core-abi.md §5.2.2）。`false` = 宿主在动手之前就否决了
+   *          （本端唯一的否决点是「适配器未注册」）→ 那一位要改记 `skipped_mask`。
+   */
+  private executeInit(entry: RoSdkEntry, adapterId: number): boolean {
     const adapter = this.registry.get(entry.sdkId);
     if (adapter === undefined) {
       this.log("warn", `sdk_id ${entry.sdkId} 没有注册适配器 —— 跳过初始化`);
-      return;
+      return false;
     }
     const context: RoAdapterContext = {
       sdkId: entry.sdkId,
@@ -338,6 +361,37 @@ export class RoOrchestrator implements RoRuntime {
     } catch (error) {
       this.log("error", `sdk_id ${entry.sdkId} 的适配器初始化抛异常: ${describe(error)}`);
     }
+    // 适配器**确实被调用了**（哪怕它抛了异常 / 返回了 rejected Promise）→
+    // 这次初始化机会已经用掉 → 保持 `executed_mask`（core-abi.md §5.2.2）。
+    return true;
+  }
+
+  /**
+   * 把 `sdk_id` 的位**从 `executed_mask` 撤回**，并置入 `skipped_mask`。
+   *
+   * 宿主**否决**了一次初始化（适配器**根本没被调用**：预算耗尽 / 熔断打开 /
+   * 禁用闸门命中 / 适配器未注册）时调用 —— core-abi.md §5.2.2。
+   *
+   * ## 为什么必须**撤回**，而不是「只置 skipped」
+   *
+   * `executed_mask` 的语义是「**已执行过**」（幂等去重）。
+   * 留着它 → Core 第 d 步把「被依赖方已就绪」当成事实 → **依赖方照常初始化**，
+   * 而被依赖方其实压根没起来。
+   * 冻结向量 `v035_budget_exhausted_by_host` 写的就是另一条：
+   * 宿主把 sdk 0 标记为 skipped → 依赖方 sdk 1 被 `depend_blocked(7)` 连带跳过。
+   *
+   * ## 为什么撤回之后**不会**被再初始化一次
+   *
+   * 撤回后这一位落在 `skipped_mask` 里，而 Core 第 b2 步对 `skipped_mask`
+   * 同样幂等 → 后续事件**不会**再产出这个 SDK 的 `init`。
+   */
+  private markSkipped(sdkId: number): void {
+    const bit = bitOf(sdkId);
+    this.state = {
+      ...this.state,
+      executedMask: (this.state.executedMask & ~bit) >>> 0,
+      skippedMask: (this.state.skippedMask | bit) >>> 0,
+    };
   }
 
   /** 检查「等待登录态」是否已超时。 */

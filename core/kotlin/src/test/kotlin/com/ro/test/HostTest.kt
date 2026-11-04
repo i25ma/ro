@@ -574,14 +574,137 @@ fun hostSuite(r: TestRegistry) {
         test("执行层：预算耗尽 → 不再 init（budget 是宿主职责）") {
             val adapter = FakeAdapter(sdkId = 0)
             val clock = FakeClock()
+            // ⚠️ 预算必须是**真的**耗尽：`BudgetExecutor(0)` ＝「不限预算」（§5.2.2 附注），
+            //    用 0 来表示「耗尽」曾经把这条用例变成「锁定缺陷行为」。
+            val budget = BudgetExecutor(10)
+            budget.record(10) // 预算用光
             val executor = HostExecutor(
                 adapterFactory = FakeFactory(mapOf(0 to adapter)),
-                budget = BudgetExecutor(0),
+                budget = budget,
                 clock = clock,
             )
             val outcome = executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0)
             Check.assertEquals(HostExecutor.InitOutcome.BUDGET_EXCEEDED, outcome, "预算耗尽应当被拦下")
             Check.assertEquals(0, adapter.initCount, "预算耗尽时不得调用适配器")
+        }
+
+        test("执行层：预算 0 ＝ 不限预算（不是「一毫秒都不许花」）") {
+            // 三端必须同口径（Swift 的 BudgetExecutor.unlimited ＝ 0；Kotlin 的 UNLIMITED ＝ 0）。
+            // 曾经 Kotlin 把 0 判成「已耗尽」→ 一份 init_budget_ms = 0 的计划在 Android 端
+            // **一个 SDK 都初始化不了**，而 iOS 端照常初始化 —— 两端行为分叉。
+            val adapter = FakeAdapter(sdkId = 0)
+            val clock = FakeClock()
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to adapter)),
+                budget = BudgetExecutor(BudgetExecutor.UNLIMITED),
+                clock = clock,
+            )
+            val outcome = executor.executeInit(com.ro.core.RoSdkEntry(sdkId = 0, timeoutMs = 100), 0)
+            Check.assertEquals(HostExecutor.InitOutcome.OK, outcome, "不限预算时必须照常初始化")
+            Check.assertEquals(1, adapter.initCount, "不限预算时适配器必须被调用")
+        }
+
+        test("编排器：宿主否决初始化（适配器未注册）→ 改记 skipped，依赖方连带跳过") {
+            // core-abi.md §5.2.2。Swift / TS 两端有**同名同场景**的用例，三端必须一致。
+            //
+            // 计划：sdk 0（firstFrame）→ sdk 1（idle，依赖 sdk 0）
+            // 事件：先 firstFrame，后 idle
+            // 期望：sdk 0 没有适配器 → 宿主否决（适配器**根本没被调用**）→ sdk 0 记 skipped；
+            //       第二个事件里 sdk 1 看到被依赖方被跳过 → 连带跳过（reason = depend_blocked(7)）
+            val clock = FakeClock()
+            val dependent = FakeAdapter(sdkId = 1)
+            val executor = HostExecutor(
+                // 只有 sdk 1 有适配器 —— sdk 0 的适配器没注册 → 宿主否决
+                adapterFactory = FakeFactory(mapOf(1 to dependent)),
+                budget = BudgetExecutor(350),
+                clock = clock,
+            )
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.FIRST_FRAME),
+                    com.ro.core.RoSdkEntry(sdkId = 1, trigger = RoTrigger.IDLE, depsMask = 1),
+                ),
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0, 1),
+                executor = executor,
+                clock = clock,
+            )
+
+            orchestrator.onFirstFrame()
+            Check.assertEquals(
+                0L,
+                orchestrator.currentState().executedMask,
+                "适配器根本没被调用 → executed_mask 不得留位（否则依赖方会被误判成「已就绪」）",
+            )
+            Check.assertEquals(1L, orchestrator.currentState().skippedMask, "宿主否决 → 改记 skipped_mask")
+
+            orchestrator.onIdle()
+            Check.assertEquals(0, dependent.initCount, "被依赖方压根没起来 → 依赖方不得被拉起来")
+            Check.assertEquals(0L, orchestrator.currentState().executedMask, "依赖方也不得进 executed_mask")
+            Check.assertEquals(3L, orchestrator.currentState().skippedMask, "两个 SDK 都记 skipped")
+        }
+
+        test("编排器：预算耗尽 → 宿主否决 → 改记 skipped（不是 executed）") {
+            // 预算是**宿主**在动手之前就否决掉的典型情形（core-abi.md §5.2.2）。
+            val clock = FakeClock()
+            val adapter = FakeAdapter(sdkId = 0)
+            val budget = BudgetExecutor(10)
+            budget.record(10) // 预算用光
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to adapter)),
+                budget = budget,
+                clock = clock,
+            )
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.FIRST_FRAME),
+                ),
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0),
+                executor = executor,
+                clock = clock,
+            )
+
+            orchestrator.onFirstFrame()
+            Check.assertEquals(0, adapter.initCount, "预算耗尽 → 适配器不得被调用")
+            Check.assertEquals(
+                0L,
+                orchestrator.currentState().executedMask,
+                "预算耗尽 → 不得留在 executed_mask（那一位的语义是「已执行过」）",
+            )
+            Check.assertEquals(1L, orchestrator.currentState().skippedMask, "预算耗尽 → 改记 skipped_mask")
+        }
+
+        test("编排器：适配器被调用但抛异常 → 保持 executed（初始化机会已经用掉）") {
+            // §5.2.2 的另一半：判据是「适配器**有没有被调用**」，不是「成功没有」。
+            // 调用过了（哪怕炸了）→ 保持 executed → 同意回升清空 skipped_mask 后也不会再初始化一次。
+            val clock = FakeClock()
+            val boom = FakeAdapter(sdkId = 0) { _, _ -> throw IllegalStateException("boom") }
+            val executor = HostExecutor(
+                adapterFactory = FakeFactory(mapOf(0 to boom)),
+                budget = BudgetExecutor(350),
+                clock = clock,
+            )
+            val plan = com.ro.core.RoPlan(
+                entries = arrayOf(
+                    com.ro.core.RoSdkEntry(sdkId = 0, trigger = RoTrigger.FIRST_FRAME),
+                ),
+            )
+            val orchestrator = RoOrchestrator(
+                plan = plan,
+                adapterIds = intArrayOf(0),
+                executor = executor,
+                clock = clock,
+            )
+
+            orchestrator.onFirstFrame()
+            Check.assertEquals(1, boom.initCount, "适配器确实被调用过")
+            Check.assertEquals(1L, orchestrator.currentState().executedMask, "调用过了 → 保持 executed")
+            Check.assertEquals(0L, orchestrator.currentState().skippedMask, "不记 skipped")
         }
 
         test("执行层：找不到适配器 → 上报 adapter_not_found，不崩溃") {

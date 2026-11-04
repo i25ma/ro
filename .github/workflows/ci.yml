@@ -141,6 +141,46 @@ jobs:
         if: steps.probe.outputs.present == 'true'
         working-directory: core/kotlin
         run: ./gradlew --no-daemon :ro-core:build :ro-core:test
+      # T1.2 的**语句覆盖率**门禁（棘轮 0.95）。
+      #
+      # ⚠️ **JaCoCo 不进仓**（二进制 + 自带许可证 + 公开仓要求离线可构建）
+      #    → 这一格**必须有 maven 网络**，所以它长在 **kotlin** 作业里
+      #    （那一格本来就有网络：Gradle 要解析依赖）。
+      #
+      # ⚠️ **下载失败必须硬失败**：脚本本身在没有 agent 时会「显式 SKIP」——
+      #    若这一步悄悄失败，门禁就**永远不会闭合**，而报告看上去还是绿的
+      #    （这正是本仓反复吃亏的形状：「没跑」伪装成「跑过」）。
+      - name: 下载 JaCoCo（覆盖率仪器；下不到就硬失败）
+        if: steps.probe.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          jar="${{ runner.temp }}/ro-jacoco/jacoco.jar"
+          mkdir -p "$(dirname "$jar")"
+          ok=0
+          for url in \
+            "https://repo1.maven.org/maven2/org/jacoco/jacoco/0.8.12/jacoco-0.8.12.jar" \
+            "https://maven.aliyun.com/repository/public/org/jacoco/jacoco/0.8.12/jacoco-0.8.12.jar"
+          do
+            echo "尝试下载：$url"
+            if curl -fsSL --retry 2 -o "$jar" "$url"; then
+              # **落地即验证**：HTML 错误页也会「下载成功」→ 必须真的能跑。
+              if java -cp "$jar" org.jacoco.cli.Main version; then
+                ok=1
+                break
+              fi
+              echo "::warning::下载到的东西不是可用的 JaCoCo（${url}）"
+            fi
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::JaCoCo 下载失败 —— 覆盖率门禁无法闭合（请检查网络 / 换镜像）"
+            exit 1
+          fi
+          ls -l "$jar"
+      - name: Kotlin 语句覆盖率（棘轮 0.95 · 目标 0.90）
+        if: steps.probe.outputs.present == 'true'
+        env:
+          RO_JACOCO_AGENT: ${{ runner.temp }}/ro-jacoco/jacoco.jar
+        run: bash scripts/check-kotlin-coverage.sh
       - name: event_id 跨端一致性（冻结向量 ↔ Kotlin 实算）
         if: steps.probe.outputs.present == 'true'
         run: bash scripts/check-event-id.sh --only kotlin
@@ -406,6 +446,15 @@ jobs:
       #    那可能是因为报告读不出来，而不是因为阈值拦住了）。
       - name: 性能闸门失败路径自检
         run: bash scripts/check-perf-gate-selftest.sh
+      # 性能闸门**本体**（读真机报告 + 比阈值）。
+      #
+      # ⚠️ 普通 CI **没有真机报告**（报告由 `harness/{android,ios}` 在真机上产出）
+      #    → 这一步会**显式 SKIP**（退出码 0），**不是**「测过了」。
+      #    把它接进来有两个理由：
+      #    ① 门禁的**接线看得见**（接线断了没人会注意到 —— 本仓的老教训）；
+      #    ② 万一有人把一份报告提交进仓，这里会**真的**去比阈值（而不是没人看）。
+      - name: 性能闸门本体（无真机报告时显式 SKIP）
+        run: bash scripts/perf-gate.sh
 
   # ---------------------------------------------------------------------------
   # 4b. native 崩溃库（主计划 T4.4）
@@ -508,6 +557,15 @@ jobs:
 
       - name: 静态一致性 + 检查器自检
         run: bash scripts/check-unity-conformance.sh
+
+      # Unity 遥测链路的**四层逐方法对账**（C# ↔ Java 桥 ↔ Kotlin 门面 ↔ Swift 门面）。
+      #
+      # ⚠️ 它**不需要 Unity，也不需要 licence** —— 是纯文本对账，
+      #    挡住的是「四层里任何一层单独写错 → 遥测**静默失效**」那一类缺陷。
+      # ⚠️ 它**证不了**「C# / Java / Swift 真的编译得过」—— 那一环由
+      #    `unity-tests.yml`（要 licence）与 macOS 的 swift 作业闭合。
+      - name: Unity 遥测链路四层对账 + 检查器自检
+        run: bash scripts/check-unity-telemetry.sh
 
       # 自检没过 = 检查器本身坏了 → 上面那步的「全绿」不可信。
       # 这一步是独立的，所以这里再单独跑一次并显式标注。
