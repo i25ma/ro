@@ -2,10 +2,13 @@
 
 > **这份文件是 Swift Core 的主要验证证据。**
 >
-> 本机 **没有 Swift 工具链**（`swiftc` 不存在，见 §0），
-> 因此 Swift 代码 **无法在本地编译**。这里的对照表把
-> **core-abi.md §5.1 的每一个编号步骤** 映射到 **Swift 的确切表达式与行号**，
-> 供评审者逐行与参考实现 `ro/tools/gen_core_vectors.py` 的 `on_event` 比对。
+> ⚠️ **2026-11-04 订正**：本文件早先写着「本机没有 Swift 工具链，因此 Swift 代码无法在本地编译」——
+> **这条已经过时**：本机**有** Swift 6.4.1（Windows 版），
+> `swift test --package-path core/swift` 能**真的编译并跑完全部测试**。
+> 下面的对照表**仍然是**逐行对照的证据（它给出可 grep 的表达式与行号），
+> 但**不再**是「本地唯一能做的验证」——
+> 现在**本地就能编译、跑单测、跑冻结向量**。
+> 详见 §0 与 §5。
 >
 > | 参考实现 | 位置 | 角色 |
 > |---|---|---|
@@ -22,11 +25,12 @@
 
 | 事实 | 影响 |
 |---|---|
-| 本机 **无 Swift 编译器**（Swift 6.4.1 的 Windows 安装只注册了 SDK 扩展组件，`swift.exe`/`swiftc.exe` 不在磁盘上，也不在 `PATH`） | **Swift 代码从未在本地编译或运行过**。本地能做的验证是：① 逐行对照；② 用 Python 镜像跑冻结向量；③ 源码静态扫描。**编译/类型/语法这一环只能由 CI 闭合。** |
-| 本机只有 **JDK 8**（Kotlin 端要求 JDK 17） | Kotlin golden runner **无法在本地跑**，跨端比对只能由 CI 做。 |
+| ⚠️ **2026-11-04 订正**：本机**有** Swift 工具链（**6.4.1**，Windows 版，`swift.exe` / `swiftc.exe` 都在盘上）。`swift test --package-path core/swift` **能编译并跑完全部测试**（2026-11-04 实测 **210 条全绿**）。本文件早先写的「本机无 Swift 编译器、Swift 代码从未在本地编译或运行过」**已过时** | **编译 / 类型 / 语法这一环现在本地就能闭合**，不必再等 CI。CI 仍然保留 macOS + Linux 的编译，但**本地不再是盲区**。 |
+| ⚠️ **2026-11-04 订正**：本机**有 JDK 17**（`D:\workspace\learn\ai\.toolchain\jdk-17.0.20.1+1`），Kotlin 端**能在本地跑**（`:ro-core:test`，2026-11-04 实测 334 条全绿）。本文件早先写的「本机只有 JDK 8」**已过时** | **跨端比对不必再等 CI** —— Kotlin 与 Swift 两端都能本地跑，冻结向量能本地逐条对账。 |
 | 本机有 **Python 3.14** | 用来做算法镜像验证（见 §5）。 |
 
-**本地已实际执行的验证**（见 §5）：Python 镜像复现**全部**冻结用例、输出格式逐字节符合契约、
+**本地已实际执行的验证**（见 §5）：**Swift 包编译 + 全量单测**（210 条）、
+**Kotlin 全量单测**（334 条）、Python 镜像复现**全部**冻结用例、输出格式逐字节符合契约、
 SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core/swift/**`。
 
 ---
@@ -198,7 +202,7 @@ SHA-256 镜像与 `hashlib` 完全一致、`git status` 证明只改了 `ro/core
 | **SHA-256** | `tools/sha256_mirror.py` —— 复刻 `Sources/RoDigest/Sha256.swift`（**独立 `RoDigest` target**：RoCore 禁分配、RoCoreHost 依赖 RoTelemetryKit 会成环），与标准库 `hashlib` 对拍（含 `""`/`"abc"`/56 字节/1000 字节/256 字节边界） | ✅ 8/8 一致 |
 | **Core 纯净性** | `Tests/RoCoreTests/CorePurityScanTests.swift` —— 扫描 `Sources/RoCoreKit/*.swift`（去注释/字符串后）禁止 I/O、线程、时钟、`UUID()`、`print`、强解包、任何 `import` | 🔶 **源码层已满足**（人工核对）；**测试需 CI 执行** |
 | **改动范围** | `git -C ro status --short` | ✅ 只出现 `ro/core/swift/**` |
-| **Swift 编译 / 单测** | — | ❌ **本机无工具链，从未执行** |
+| **Swift 编译 / 单测** | `swift test --package-path core/swift` | ✅ **2026-11-04 起本地可跑**（Swift 6.4.1 · 210 条全绿；此前本文件写的是「❌ 本机无工具链，从未执行」——**已过时**） |
 
 ### 5.1 镜像与 Swift 的一致性维护规则
 
