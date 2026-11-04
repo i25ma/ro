@@ -174,6 +174,13 @@ tasks.register<JavaExec>("eventIdRun") {
     mainClass.set("com.ro.golden.EventIdRunnerKt")
 }
 
+tasks.register<JavaExec>("planRun") {
+    group = "verification"
+    description = "plan runner：读入 plan 冻结向量，跑自己的 PlanLoader，输出规范化结果（JSON Lines）"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.ro.golden.PlanRunnerKt")
+}
+
 tasks.named("check") {
     dependsOn("roTest")
 }

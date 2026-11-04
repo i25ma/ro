@@ -6,8 +6,10 @@
 ----------
 
 1. `wiring`    —— **CI 接线**：`ci.yml` 里**恰好一处**调用了这道门禁。
-2. `vectors`   —— **跨端对账**：TS 解码器解出来的结果，逐条对上
-   `golden/plan/vectors.json` 里的 `expect`（**Python 参考编码器**写下的契约）。
+2. `vectors`   —— **跨端对账**：各端 runner 解出来的结果，逐条对上
+   `golden/plan/vectors.json` 里的 `expect`（**Python 参考编码器**写下的契约）；
+   `--report` 可给**多份** → 各端之间再**互相对账**（只比「报告 vs 期望」
+   抓不到「两端一致地错」）。
    → 这是本仓最要紧的一类检查：各端各写各的解码器、各自测试全绿，
    却可能**解出不同的计划**。
 3. `constants` —— **plan 布局常量四方对账**：Python 参考实现 ↔ Kotlin ↔ Swift ↔ TypeScript。
@@ -62,11 +64,30 @@ PKG = "core/bindings/cocos"
 VECTORS = "golden/plan/vectors.json"
 
 KOTLIN_PLAN_LOADER = "core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt"
+#: Kotlin 的**冻结枚举**在**另一个文件**里（`PlanLoader.kt` 只有解码器）：
+#: `RoTrigger` / `RoConsentMode` / `RoConditionTimeout` 的 `COUNT` 全在 `RoEnums.kt`。
+#:
+#: ⚠️ **不新增这条路径常量 → 那三个上界永远抽不到 → 永远没人对账**
+#:    （= 门禁看起来在管这件事，其实没有 —— 本仓反复踩的形状：
+#:    「补齐了但没有守卫 → 补齐是隐形的」）。
+KOTLIN_RO_ENUMS = "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt"
 SWIFT_PLAN_LOADER = "core/swift/Sources/RoCoreHost/PlanLoader.swift"
 TS_PLAN = PKG + "/src/plan.ts"
 PY_GENERATOR = "tools/gen_plan_vectors.py"
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
+
+#: 各端 plan runner 的**单端**校验脚本（`scripts/check-plan-vectors.sh --only <端>`）。
+#:
+#: ⚠️ **为什么它们不能只在 `check-cocos-binding.sh` 里跑**：
+#:    那道门禁在 CI 的 **typescript core** 作业里跑 —— 那个作业
+#:    **既没有 JDK、也没有 Swift 工具链** → Kotlin / Swift 那两半在 CI 上永远是 SKIP。
+#:    → 每一端要在**它自己的** CI 作业里跑一次自己的 runner
+#:    （那两个作业正好各自有各自的工具链）。
+PLAN_VECTORS_SCRIPT = "scripts/check-plan-vectors.sh"
+
+#: 必须在 `ci.yml` 里**各恰好一处**接线的端。
+PLAN_VECTORS_PHASES = ["kotlin", "swift"]
 
 
 def read_text(root: str, relative: str) -> str:
@@ -115,6 +136,34 @@ def check_wiring(root: str) -> list[str]:
             "应当**恰好一处**（两处 = 白烧额度，且两处可能跑在不同配置上）"
             % (len(hits), ", ".join(str(h[0]) for h in hits))
         )
+
+    # ---- 各端 plan runner 的单端校验：每端**各恰好一处**接线 -----------------
+    #
+    # ⚠️ **为什么这条断言住在这里，而不是住在那两个 CI 作业里**：
+    #    断言「自己被接进了 CI」的那道门禁，如果就写在**被接线的那一步里** →
+    #    接线断了 → 那一步压根不跑 → 断言也不跑 → **没人发现**。
+    #    → 它必须住在**另一条已经接线**的路径上（就是这里）。
+    #    （这正是本仓反复踩的形状：「接线断了没人会注意到」。）
+    for phase in PLAN_VECTORS_PHASES:
+        needle = "%s --only %s" % (PLAN_VECTORS_SCRIPT, phase)
+        phase_hits = [
+            (i + 1, line)
+            for i, line in enumerate(text.split("\n"))
+            # ⚠️ 注释行不算接线（同上）。
+            if needle in line and not line.strip().startswith("#")
+        ]
+        if len(phase_hits) == 0:
+            problems.append(
+                "CI 里**没有**调用 `%s` —— %s 端的 plan runner 在 CI 上永远不跑，"
+                "「本机跑过了」在 CI 上并不成立"
+                % (needle, phase)
+            )
+        elif len(phase_hits) > 1:
+            problems.append(
+                "CI 里调用了 `%s` **%d 处**（行 %s）—— 应当**恰好一处**"
+                % (needle, len(phase_hits),
+                   ", ".join(str(h[0]) for h in phase_hits))
+            )
     return problems
 
 
@@ -166,11 +215,17 @@ def _diff_plan(expected: dict, actual: dict) -> list[str]:
     return problems
 
 
-def check_vectors(root: str, report_path: str) -> list[str]:
-    """把 TS runner 的输出与冻结 `expect` 逐条对账。
+def check_vectors(root: str, report_paths: list[str]) -> list[str]:
+    """把各端 runner 的输出与冻结 `expect` 逐条对账，并让**各端之间**互相对账。
 
     ⚠️ **空集合必须判红**：一份向量都没有、或 runner 一条都没产出，
     都与「全部通过」在结果上长得一模一样。
+
+    ⚠️ **多份报告时的语义**（`--report` 可给多个）：
+    1. **每份报告各自**与冻结 `expect` 对账 —— 这条语义**不变**；
+    2. **各份报告之间**再逐条互比（`_cross_check_reports`）——
+       「各端各写各的解码器、各自测试全绿，却解出不同的计划」正是本仓
+       反复踩的形状，只比「报告 vs 期望」抓不到「两端一致地错」。
     """
     problems: list[str] = []
     doc = read_json(root, VECTORS)
@@ -178,21 +233,57 @@ def check_vectors(root: str, report_path: str) -> list[str]:
     if not vectors:
         return ["%s 里一条向量都没有（空集合必须判红）" % VECTORS]
 
+    if not report_paths:
+        return ["vectors 轮需要至少一份 runner 报告（--report <输出文件>）"]
+
+    reports: dict[str, dict] = {}
+    for report_path in report_paths:
+        reported, line_count, report_problems = _read_report(report_path)
+        reports[report_path] = reported
+        problems.extend("%s：%s" % (report_path, p) for p in report_problems)
+        if line_count is not None and line_count != len(vectors):
+            problems.append(
+                "%s：runner 产出了 %d 条，向量文件里有 %d 条（数量对不上 —— "
+                "要么漏了向量，要么多产了行）" % (report_path, line_count, len(vectors))
+            )
+
+    # ---- 每份报告各自与冻结 expect 对账（既有语义不变）--------------------
+    for report_path, reported in reports.items():
+        compare_problems, covered_branches = _compare_with_expect(vectors, reported)
+        problems.extend("%s：%s" % (report_path, p) for p in compare_problems)
+
+        # ---- 拒绝分支覆盖：22 条**每一条**都要被覆盖过 --------------------
+        for branch in gpv.REJECTION_BRANCHES:
+            if branch not in covered_branches:
+                problems.append(
+                    "%s：拒绝分支「%s」没有向量覆盖（这一族根本没被验证过 —— "
+                    "「没被跑过的代码路径」是盲区）" % (report_path, branch)
+                )
+
+    # ---- 各端之间互相对账 ------------------------------------------------
+    problems.extend(_cross_check_reports(reports))
+    return problems
+
+
+def _read_report(report_path: str):
+    """读一份 runner 报告。
+
+    @return (按向量 id 索引的 result, 产出的行数, 问题清单)
+    """
+    problems: list[str] = []
+    reported: dict = {}
     if not os.path.isfile(report_path):
-        return ["找不到 runner 的输出文件：%s（runner 没跑起来 / 没产出）" % report_path]
+        return reported, None, [
+            "找不到 runner 的输出文件：%s（runner 没跑起来 / 没产出）" % report_path
+        ]
 
     with io.open(report_path, "r", encoding="utf-8") as fh:
         raw_lines = [line for line in fh.read().split("\n") if line.strip()]
     if not raw_lines:
-        return ["runner 的输出是空的（空集合必须判红 —— 「产出 0 条」和「全部通过」长得一样）"]
+        return reported, 0, [
+            "runner 的输出是空的（空集合必须判红 —— 「产出 0 条」和「全部通过」长得一样）"
+        ]
 
-    if len(raw_lines) != len(vectors):
-        problems.append(
-            "runner 产出了 %d 条，向量文件里有 %d 条（数量对不上 —— "
-            "要么漏了向量，要么多产了行）" % (len(raw_lines), len(vectors))
-        )
-
-    reported = {}
     for lineno, line in enumerate(raw_lines, 1):
         try:
             obj = json.loads(line)
@@ -206,7 +297,15 @@ def check_vectors(root: str, report_path: str) -> list[str]:
         if vid in reported:
             problems.append("runner 输出了重复的向量 id：%s" % vid)
         reported[vid] = obj.get("result")
+    return reported, len(raw_lines), problems
 
+
+def _compare_with_expect(vectors: list, reported: dict):
+    """把一份报告逐条对上冻结 `expect`。
+
+    @return (问题清单, 该报告覆盖到的拒绝分支集合)
+    """
+    problems: list[str] = []
     covered_branches = set()
     for vector in vectors:
         vid = vector.get("id")
@@ -260,14 +359,73 @@ def check_vectors(root: str, report_path: str) -> list[str]:
                 "%s：static_hash 期望 %r，实际 %r"
                 % (vid, expect.get("static_hash"), result.get("static_hash"))
             )
+    return problems, covered_branches
 
-    # ---- 拒绝分支覆盖：22 条**每一条**都要被覆盖过 ------------------------
-    for branch in gpv.REJECTION_BRANCHES:
-        if branch not in covered_branches:
-            problems.append(
-                "拒绝分支「%s」没有向量覆盖（这一族根本没被验证过 —— "
-                "「没被跑过的代码路径」是盲区）" % branch
-            )
+
+def _cross_check_reports(reports: dict) -> list[str]:
+    """**各端 runner 的报告之间**逐条互比。
+
+    ⚠️ **为什么不能只比「报告 vs 期望」**：
+    各端各写各的解码器、各自测试全绿，却可能**解出不同的计划** ——
+    而只要两端解出的东西**一致**，它们就都过不了「对期望」这一关。
+    → 「两端一致地错」只有靠**端与端互比**才抓得到。
+
+    ⚠️ **`reason` 的全文不比**：契约 §4 写明「`reason` 的全文不是契约 ——
+    各端自己的措辞不同」→ 这里只断言它**非空**。
+    """
+    problems: list[str] = []
+    paths = list(reports.keys())
+    if len(paths) < 2:
+        return problems
+    for i in range(len(paths)):
+        for j in range(i + 1, len(paths)):
+            a_path, b_path = paths[i], paths[j]
+            a, b = reports[a_path], reports[b_path]
+            if not a or not b:
+                # 一侧报告整个读不出来 → 「与期望对账」那一轮已经报过问题，
+                # 这里不再刷屏（否则 26 条向量会重复报 26 次）。
+                continue
+            for vid in sorted(set(a) | set(b)):
+                if vid not in a:
+                    problems.append(
+                        "%s 与 %s：向量 %s 只在后者产出（前者少了一条）" % (a_path, b_path, vid)
+                    )
+                    continue
+                if vid not in b:
+                    problems.append(
+                        "%s 与 %s：向量 %s 只在前者产出（后者少了一条）" % (a_path, b_path, vid)
+                    )
+                    continue
+                ra, rb = a[vid], b[vid]
+                if not isinstance(ra, dict) or not isinstance(rb, dict):
+                    continue
+                ka, kb = ra.get("kind"), rb.get("kind")
+                if ka != kb:
+                    problems.append(
+                        "%s 与 %s：向量 %s 的 kind 不一致（%s=%s，%s=%s）"
+                        % (a_path, b_path, vid, a_path, ka, b_path, kb)
+                    )
+                    continue
+                if ka != "loaded":
+                    # ⚠️ reason 的**措辞**各端不同（契约 §4）→ 只断言它非空。
+                    for path, result in ((a_path, ra), (b_path, rb)):
+                        if not (result.get("reason") or ""):
+                            problems.append(
+                                "%s 与 %s：向量 %s 在 %s 侧的拒绝理由是空的"
+                                % (a_path, b_path, vid, path)
+                            )
+                    continue
+                for key in ("adapter_ids", "plan_id", "static_hash"):
+                    va, vb = ra.get(key), rb.get(key)
+                    if va != vb:
+                        problems.append(
+                            "%s 与 %s：向量 %s 的 %s 不一致（%r vs %r）"
+                            % (a_path, b_path, vid, key, va, vb)
+                        )
+                diff = _diff_plan(ra.get("plan") or {}, rb.get("plan") or {})
+                problems.extend(
+                    "%s 与 %s：向量 %s 的 %s" % (a_path, b_path, vid, p) for p in diff
+                )
     return problems
 
 
@@ -283,6 +441,60 @@ def check_vectors(root: str, report_path: str) -> list[str]:
 #    表示「该端不单独声明这个常量」。**不许**假装它有。
 
 _NUM = r"(0[xX][0-9a-fA-F]+|\d+|0[bB][01]+)"
+
+#: Kotlin 源码里「可以整体跳过的一段」：**注释**或普通代码。
+#:
+#: ⚠️ 只在「从 `object X {` 扫到它自己的 `const val COUNT`」这条路上用 ——
+#:    目的只有一个：**注释里的 `}` 不许截断扫描**（否则会误报「抽不到」）。
+_KT_TOKEN = r"(?://[^\n]*|/\*[\s\S]*?\*/|[^{}]|\{[^}]*\})"
+
+
+def _kt_const(name: str) -> str:
+    """Kotlin 的 `const val <name> = N`（`private` 可选）—— **行首锚定**。
+
+    ⚠️ **行首锚定**是为了「被注释掉的声明」不算声明：
+       `// const val MAX_SDK_ID = 31` 这种行**不许**被当成真声明
+       （否则「加一段无害注释」就会让门禁误报 —— 会误报的门禁比没有门禁更坏）。
+    """
+    return r"^[ \t]*(?:private\s+)?const\s+val\s+%s\s*=\s*(%s)\s*$" % (name, _NUM)
+
+
+def _ts_const(name: str, exported: bool = True) -> str:
+    """TypeScript 的 `const <name> = N;`（`export` 可选）—— **行首锚定**。
+
+    ⚠️ 同 `_kt_const`：行首锚定 → 被注释掉的声明不算声明。
+    """
+    prefix = r"^export\s+" if exported else r"^"
+    return prefix + r"const\s+%s\s*=\s*(%s)\s*;" % (name, _NUM)
+
+
+def _swift_const(name: str, typed: bool = False) -> str:
+    """Swift 的 `public static let <name> = N`（或 `public static let <name>: UInt32 = N`）。
+
+    ⚠️ **行首锚定**（同 `_kt_const` / `_ts_const`）：被注释掉的声明不算声明。
+    ⚠️ **类型标注是可选的**（`typed=True` 时要求 `: UInt32`）——
+       Swift 端有的常量带类型、有的不带（`staticHeaderSize = 40` 不带，
+       `maxSdkId: UInt32 = 31` 带）→ 两种都要能抽到。
+    """
+    suffix = r":\s*UInt32" if typed else r""
+    return r"^[ \t]*public\s+static\s+let\s+%s%s\s*=\s*(%s)\s*$" % (name, suffix, _NUM)
+
+
+def _kt_enum_count(object_name: str) -> str:
+    """Kotlin 里 `object <object_name> { … const val COUNT = N }` 的那个 `N`。
+
+    ⚠️ **必须限定在那个 `object` 里面** ——
+       `RoEnums.kt` 里**好几个** `object` 各自有一个 `const val COUNT`
+       （`RoReason`=12 / `RoTrigger`=4 / `RoConsentMode`=3 / `RoConditionTimeout`=2 …）
+       → 不限定就是**静默地抽错那个**（抽到的还是个数 → 比对照样「绿」）。
+    ⚠️ **扫描时按注释整体跳过** ——
+       注释里若出现 `}`，不跳过就会**截断扫描** → 抽不到 → **误报**。
+    """
+    return (
+        r"^[ \t]*object\s+%s\s*\{(?:%s)*?const\s+val\s+COUNT\s*=\s*(%s)"
+        % (object_name, _KT_TOKEN, _NUM)
+    )
+
 
 CONSTANT_SPECS = [
     {
@@ -317,7 +529,7 @@ CONSTANT_SPECS = [
         "ends": {
             "python": (PY_GENERATOR, r"^STATIC_HEADER_SIZE\s*=\s*(%s)\s*$" % _NUM),
             "kotlin": (KOTLIN_PLAN_LOADER, r"const val STATIC_HEADER_SIZE\s*=\s*(%s)\s*$" % _NUM),
-            "swift": None,
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("staticHeaderSize")),
             "typescript": (TS_PLAN, r"^export const PLAN_STATIC_HEADER_SIZE\s*=\s*(%s)\s*;" % _NUM),
         },
     },
@@ -326,7 +538,7 @@ CONSTANT_SPECS = [
         "ends": {
             "python": (PY_GENERATOR, r"^ENTRY_SIZE\s*=\s*(%s)\s*$" % _NUM),
             "kotlin": (KOTLIN_PLAN_LOADER, r"const val ENTRY_SIZE\s*=\s*(%s)\s*$" % _NUM),
-            "swift": None,
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("entrySize")),
             "typescript": (TS_PLAN, r"^export const PLAN_ENTRY_SIZE\s*=\s*(%s)\s*;" % _NUM),
         },
     },
@@ -335,7 +547,7 @@ CONSTANT_SPECS = [
         "ends": {
             "python": (PY_GENERATOR, r"^OVERRIDE_SIZE\s*=\s*(%s)\s*$" % _NUM),
             "kotlin": (KOTLIN_PLAN_LOADER, r"const val OVERRIDE_SIZE\s*=\s*(%s)\s*$" % _NUM),
-            "swift": None,
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("overrideSize")),
             "typescript": (TS_PLAN, r"^export const PLAN_OVERRIDE_SIZE\s*=\s*(%s)\s*;" % _NUM),
         },
     },
@@ -348,11 +560,125 @@ CONSTANT_SPECS = [
             "typescript": (TS_PLAN, r"^export const PLAN_MAX_ENTRIES\s*=\s*(%s)\s*;" % _NUM),
         },
     },
+    # ---- 取值域上界与合法位（决定「放行还是拒绝」的那批）--------------------
+    #
+    # ⚠️ **为什么这些也必须对账** ——
+    #    `spec/plan-layout.md` §3.2 里的**取值域**（`sdk_id ∈ [0,31]`、
+    #    `adapter_id ∈ [0,31]`、`trigger ∈ {0..3}`、`consent_mode ∈ {0..2}`、
+    #    `on_condition_timeout ∈ {0..1}`、`requires_mask` / `field_mask` 的合法位）
+    #    就是**解码器放行 / 拒绝的分界线**。
+    #    一端把上界从 31 改成 30 → 同一份 plan.bin **一端放行、一端拒绝**，
+    #    而「各端各写各的解码器、各自测试全绿」**根本发现不了**。
+    #    → 每一条取值域都必须在本表里，否则它就是**隐形**的。
+    #
+    # ⚠️ **某端不声明这个常量 → 那一格写 `None`**（语义：「该端不单独声明」）
+    #    → **不许**假装它有（假装 = 门禁在检查一个不存在的东西 = 假绿）。
+    #
+    # ⚠️ **Swift 那几格原先是 `None`，2026-11-04 补上了** ——
+    #    Swift 的 `PlanLoader` 已按 Kotlin 口径补齐 6 项取值域校验
+    #    （`sdk_id` / `adapter_id` / `trigger` / `consent_mode` /
+    #    `on_condition_timeout` / `requires_mask` 未知位）→
+    #    它**必须**有一份显式常量：那些校验的边界若是**内联数字**，
+    #    改了没人知道、门禁也管不着（而它们就是「放行还是拒绝」的分界线）。
+    #    · `magic`：Swift 端写成**字节数组** `[0x52, 0x4F, 0x50, 0x4C]`
+    #      → 正则**抽不出字符串** → 仍是 `None`（**不许**为了它去改 Swift 源码）。
+    #    · 三个枚举上界与 `requires_mask` 合法位：**Python 端仍不声明**
+    #      （它是**编码器**，不做这些校验）→ 那一格仍是 `None`。
+    {
+        "name": "max_sdk_id",
+        "ends": {
+            "python": (PY_GENERATOR, r"^MAX_SDK_ID\s*=\s*(%s)\s*$" % _NUM),
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("MAX_SDK_ID")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("maxSdkId", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("PLAN_MAX_SDK_ID")),
+        },
+    },
+    {
+        "name": "max_adapter_id",
+        "ends": {
+            "python": (PY_GENERATOR, r"^MAX_ADAPTER_ID\s*=\s*(%s)\s*$" % _NUM),
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("MAX_ADAPTER_ID")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("maxAdapterId", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("PLAN_MAX_ADAPTER_ID")),
+        },
+    },
+    {
+        "name": "requires_mask_allowed",
+        "ends": {
+            "python": None,
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("REQUIRES_MASK_ALLOWED")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("requiresMaskAllowed", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("REQUIRES_MASK_ALLOWED", exported=False)),
+        },
+    },
+    {
+        "name": "field_mask_allowed",
+        "ends": {
+            "python": (PY_GENERATOR, r"^FIELD_MASK_ALLOWED\s*=\s*(%s)\s*$" % _NUM),
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("FIELD_MASK_ALLOWED")),
+            "swift": (SWIFT_PLAN_LOADER,
+                      r"^[ \t]*public\s+static\s+let\s+dynamicAllowedFieldMask:\s*UInt32\s*=\s*(%s)\s*$"
+                      % _NUM),
+            "typescript": (TS_PLAN, _ts_const("FIELD_MASK_ALLOWED", exported=False)),
+        },
+    },
+    {
+        "name": "trigger_count",
+        "ends": {
+            "python": None,
+            "kotlin": (KOTLIN_RO_ENUMS, _kt_enum_count("RoTrigger")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("triggerCount", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("TRIGGER_COUNT", exported=False)),
+        },
+    },
+    {
+        "name": "consent_mode_count",
+        "ends": {
+            "python": None,
+            "kotlin": (KOTLIN_RO_ENUMS, _kt_enum_count("RoConsentMode")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("consentModeCount", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("CONSENT_MODE_COUNT", exported=False)),
+        },
+    },
+    {
+        "name": "on_condition_timeout_count",
+        "ends": {
+            "python": None,
+            "kotlin": (KOTLIN_RO_ENUMS, _kt_enum_count("RoConditionTimeout")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("conditionTimeoutCount", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("CONDITION_TIMEOUT_COUNT", exported=False)),
+        },
+    },
+    {
+        # ⚠️ `magic` 是**字符串**常量（不是整数）→ 用 `kind="str"` 走字符串比对。
+        #    Python 侧写成 `b"ROPL"`（字节串字面量），Kotlin / TS 侧是 `"ROPL"`。
+        "name": "magic",
+        "kind": "str",
+        "ends": {
+            "python": (PY_GENERATOR, r"^MAGIC\s*=\s*b?[\"']([^\"']*)[\"']\s*$"),
+            "kotlin": (KOTLIN_PLAN_LOADER,
+                       r"^[ \t]*(?:private\s+)?const\s+val\s+MAGIC\s*=\s*\"([^\"]*)\"\s*$"),
+            "swift": None,
+            "typescript": (TS_PLAN, r"^export\s+const\s+PLAN_MAGIC\s*=\s*\"([^\"]*)\"\s*;"),
+        },
+    },
 ]
 
 
 def _parse_int(raw: str) -> int:
     return int(raw, 0)
+
+
+def _parse_value(raw: str, kind: str):
+    """把抽到的原始文本转成**可比较**的值。
+
+    ⚠️ `kind` 决定怎么比 —— `magic` 是**字符串**（`"ROPL"`），其余是**整数**。
+       拿 `int()` 去比字符串会当场炸 → 所以这里分流，
+       而不是「统一当成整数」（统一不了：那一格是字符串）。
+    """
+    if kind == "str":
+        return raw
+    return _parse_int(raw)
 
 
 def _extract(root: str, relative: str, pattern: str):
@@ -364,10 +690,15 @@ def _extract(root: str, relative: str, pattern: str):
 
 
 def check_constants(root: str) -> list[str]:
-    """plan 布局常量四方对账。"""
+    """plan 布局常量四方对账（**布局常量 + 取值域上界**）。
+
+    ⚠️ 某端**不声明**这个常量（那一格是 `None`）→ 该端**不参与**比对，
+       但**不许**把它算成「抽不到」（「不声明」与「改名了」是两回事）。
+    """
     problems: list[str] = []
     for spec in CONSTANT_SPECS:
         name = spec["name"]
+        kind = spec.get("kind", "int")
         values = {}
         for end, spec_end in spec["ends"].items():
             if spec_end is None:
@@ -385,7 +716,7 @@ def check_constants(root: str) -> list[str]:
                     % (name, end, relative)
                 )
                 continue
-            values[end] = _parse_int(raw)
+            values[end] = _parse_value(raw, kind)
         if len(values) < 2:
             continue
         distinct = set(values.values())
@@ -510,16 +841,22 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="@ro/cocos 绑定包门禁检查器")
     ap.add_argument("round", choices=["wiring", "vectors", "constants", "package"])
     ap.add_argument("--root", default=ROOT, help="仓库根目录")
-    ap.add_argument("--report", default=None, help="vectors 轮：runner 的输出文件")
+    ap.add_argument(
+        "--report",
+        action="extend",
+        nargs="+",
+        default=[],
+        help="vectors 轮：runner 的输出文件（可重复 / 可给多个；多份时端与端互相对账）",
+    )
     args = ap.parse_args(argv)
 
     if args.round == "wiring":
         problems = check_wiring(args.root)
     elif args.round == "vectors":
-        if args.report is None:
-            print("[FAIL] vectors 轮需要 --report <runner 输出文件>", file=sys.stderr)
+        if not args.report:
+            print("[FAIL] vectors 轮需要 --report <runner 输出文件>（可给多个）", file=sys.stderr)
             return 1
-        problems = check_vectors(args.root, args.report)
+        problems = check_vectors(args.root, list(args.report))
     elif args.round == "constants":
         problems = check_constants(args.root)
     else:

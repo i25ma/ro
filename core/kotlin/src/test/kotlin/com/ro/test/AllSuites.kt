@@ -28,4 +28,6 @@ fun registerAllSuites(r: TestRegistry) {
     coreCoverageSuite(r)       // com.ro.core + com.ro.core.host + com.ro.core.trigger
     telemetryCoverageSuite(r)  // com.ro.core.telemetry
     unityTelemetrySuite(r)     // T1.5 欠账② · Unity 遥测链路（走原生桥）
+    planLoaderOverflowSuite(r) // T7.7 · plan.bin 解码器的 u32 符号溢出
+    planRunnerVectorSuite(r)  // T7.7 · plan.bin 冻结向量的逐条复现（Kotlin 端）
 }

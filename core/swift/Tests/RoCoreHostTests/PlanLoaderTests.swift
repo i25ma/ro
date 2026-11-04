@@ -48,6 +48,10 @@ final class PlanLoaderTests: XCTestCase {
         budgetSizeKb: UInt32 = 120,
         budgetInitTimeoutMs: UInt32 = 300,
         dynamicOverrides: [(sdkId: UInt32, fieldMask: UInt32, trigger: UInt32, priority: UInt32, enabled: UInt32, conditionTimeoutMs: UInt32)] = [],
+        dynamicOverrideCountOverride: UInt32? = nil,
+        staticLenOverride: UInt32? = nil,
+        dynamicOffsetOverride: UInt32? = nil,
+        dynamicLenOverride: UInt32? = nil,
         corruptStaticHash: Bool = false,
         magic: [UInt8] = [0x52, 0x4F, 0x50, 0x4C]
     ) -> Data {
@@ -80,7 +84,7 @@ final class PlanLoaderTests: XCTestCase {
 
         // ── 动态段 ──
         var dynamicSegment: [UInt8] = []
-        dynamicSegment += u32Bytes(UInt32(dynamicOverrides.count))
+        dynamicSegment += u32Bytes(dynamicOverrideCountOverride ?? UInt32(dynamicOverrides.count))
         for override in dynamicOverrides {
             dynamicSegment += u32Bytes(override.sdkId)
             dynamicSegment += u32Bytes(override.fieldMask)
@@ -97,9 +101,9 @@ final class PlanLoaderTests: XCTestCase {
         header += u16Bytes(coreAbiVersion)
         header += u32Bytes(0)                                   // flags
         header += u32Bytes(96)                                  // static_offset
-        header += u32Bytes(UInt32(staticSegment.count))         // static_len
-        header += u32Bytes(UInt32(96 + staticSegment.count))    // dynamic_offset
-        header += u32Bytes(UInt32(dynamicSegment.count))        // dynamic_len
+        header += u32Bytes(staticLenOverride ?? UInt32(staticSegment.count))
+        header += u32Bytes(dynamicOffsetOverride ?? UInt32(96 + staticSegment.count))
+        header += u32Bytes(dynamicLenOverride ?? UInt32(dynamicSegment.count))
         header += [UInt8](repeating: 0xAB, count: 16)            // plan_id
         var hash = Sha256.hash(staticSegment)
         if corruptStaticHash { hash[0] = hash[0] ^ 0xFF }
@@ -112,6 +116,22 @@ final class PlanLoaderTests: XCTestCase {
         bytes += staticSegment
         bytes += dynamicSegment
         return Data(bytes)
+    }
+
+    /// 断言「加载失败，且失败原因是指定的那一条分支」。
+    private func assertRejected(
+        _ data: Data,
+        _ expected: PlanLoadError,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertThrowsError(try PlanLoader.load(data: data), file: file, line: line) { error in
+            guard let planError = error as? PlanLoadError else {
+                return XCTFail("期望 PlanLoadError，实际是 \(error)", file: file, line: line)
+            }
+            XCTAssertEqual(planError, expected, file: file, line: line)
+            XCTAssertFalse(planError.reason.isEmpty, "拒绝理由不能为空", file: file, line: line)
+        }
     }
 
     // MARK: - 正常解码
@@ -280,4 +300,176 @@ final class PlanLoaderTests: XCTestCase {
         XCTAssertEqual(actions[0].action, RoActionType.skipSdk.rawValue)
         XCTAssertEqual(actions[0].reason, RoReason.consentDenied.rawValue)
     }
+
+    /// 断言「加载失败，且失败落在指定的那一条分支上」。
+    private func assertRejectedBranch(
+        _ data: Data,
+        _ branchId: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertThrowsError(try PlanLoader.load(data: data), file: file, line: line) { error in
+            guard let planError = error as? PlanLoadError else {
+                return XCTFail("期望 PlanLoadError，实际是 \(error)", file: file, line: line)
+            }
+            XCTAssertEqual(planError.branchId, branchId, file: file, line: line)
+        }
+    }
+
+    // MARK: - 22 条拒绝分支（逐条；与 `golden/plan/vectors.json` 同口径）
+
+    /// `static_len` < 40（装不下静态段头）→ **专属**分支。
+    func testRejectsStaticLenTooSmall() {
+        let data = makePlanBin(staticLenOverride: 36)
+        assertRejected(data, .staticLenTooSmall(36))
+    }
+
+    /// 静态段越界（文件比 header 声称的短）→ **专属**分支。
+    func testRejectsStaticSegmentOverflow() {
+        // header 96 + 静态段 84 + 动态段头 4 = 184 字节；声明 92 → 96 + 92 = 188 > 184。
+        let data = makePlanBin(staticLenOverride: 92)
+        assertRejected(data, .staticSegmentOverflow(expected: 188, actual: 184))
+    }
+
+    /// `dynamic_offset` 不等于 `96 + static_len` → **专属**分支（不再与别的分支共用）。
+    func testRejectsBadDynamicOffset() {
+        let data = makePlanBin(dynamicOffsetOverride: 100)
+        assertRejected(data, .badDynamicOffset(expected: 180, actual: 100))
+    }
+
+    /// 动态段越界（文件比 header 声称的短）→ **专属**分支。
+    func testRejectsDynamicSegmentOverflow() {
+        let data = makePlanBin(
+            entries: [EntrySpec()],
+            dynamicOverrides: [(sdkId: 0, fieldMask: 0b0001, trigger: 2, priority: 0, enabled: 0, conditionTimeoutMs: 0)],
+            dynamicLenOverride: 32
+        )
+        // 动态段起点 180，声明 32 → 212；文件只有 96 + 84 + 28 = 208 字节。
+        assertRejected(data, .dynamicSegmentOverflow(expected: 212, actual: 208))
+    }
+
+    /// `static_len` 与 `entry_count` 不自洽 → **专属**分支。
+    func testRejectsStaticLenMismatch() {
+        let data = makePlanBin(entries: [EntrySpec()], entryCountOverride: 2)
+        assertRejected(data, .staticLenMismatch(expected: 40 + 44 * 2, actual: 84))
+    }
+
+    /// `consent_mode` 不在枚举里 → **专属**分支。
+    func testRejectsInvalidConsentMode() {
+        let data = makePlanBin(consentMode: 3)
+        assertRejected(data, .invalidConsentMode(3))
+    }
+
+    /// `sdk_id` 越界（掩码宽度是 32）→ **专属**分支。
+    func testRejectsSdkIdOutOfRange() {
+        let data = makePlanBin(entries: [EntrySpec(sdkId: 32)])
+        assertRejected(data, .sdkIdOutOfRange(32))
+    }
+
+    /// `adapter_id` 越界 → **专属**分支。
+    func testRejectsAdapterIdOutOfRange() {
+        let data = makePlanBin(entries: [EntrySpec(adapterId: 32)])
+        assertRejected(data, .adapterIdOutOfRange(32))
+    }
+
+    /// `trigger` 不在枚举里 → **专属**分支。
+    func testRejectsInvalidTrigger() {
+        let data = makePlanBin(entries: [EntrySpec(trigger: 4)])
+        assertRejected(data, .invalidTrigger(4))
+    }
+
+    /// `requires_mask` 含未知位（bit3）→ **专属**分支。
+    func testRejectsUnknownRequiresMaskBits() {
+        let data = makePlanBin(entries: [EntrySpec(requiresMask: 0b1000)])
+        assertRejected(data, .unknownRequiresMaskBits(0b1000))
+    }
+
+    /// `on_condition_timeout` 不在枚举里 → **专属**分支。
+    func testRejectsInvalidConditionTimeout() {
+        let data = makePlanBin(entries: [EntrySpec(onConditionTimeout: 2)])
+        assertRejected(data, .invalidConditionTimeout(2))
+    }
+
+    /// 动态段长度 > 0 但 < 4（装不下 `override_count`）→ **专属**分支。
+    func testRejectsDynamicSegmentTooShort() {
+        let data = makePlanBin(dynamicLenOverride: 2)
+        assertRejected(data, .dynamicSegmentTooShort(2))
+    }
+
+    /// `dynamic_len` 与 `override_count` 不自洽 → **专属**分支。
+    func testRejectsDynamicLenMismatch() {
+        let data = makePlanBin(
+            entries: [EntrySpec()],
+            dynamicOverrides: [(sdkId: 0, fieldMask: 0b0001, trigger: 2, priority: 0, enabled: 0, conditionTimeoutMs: 0)],
+            dynamicOverrideCountOverride: 2
+        )
+        assertRejected(data, .dynamicLenMismatch(expected: 4 + 24 * 2, actual: 28))
+    }
+
+    /// 动态段覆盖了不存在的 `sdk_id` → **整份拒绝**（Kotlin / TypeScript 同口径）。
+    ///
+    /// ⚠️ 旧实现是「静默忽略并计数」→ 半份计划比没有计划更危险。
+    func testRejectsDynamicOverrideForUnknownSdk() {
+        let data = makePlanBin(
+            entries: [EntrySpec(sdkId: 0)],
+            dynamicOverrides: [(sdkId: 7, fieldMask: 0b0001, trigger: 2, priority: 0, enabled: 0, conditionTimeoutMs: 0)]
+        )
+        assertRejected(data, .dynamicOverrideUnknownSdk(7))
+    }
+
+    /// `entry_count` 的口径 = **解析出的条目数**（Kotlin / TypeScript 同口径）。
+    func testEntryCountIsTheParsedEntryCount() throws {
+        let data = makePlanBin(entries: [EntrySpec(sdkId: 0), EntrySpec(sdkId: 1), EntrySpec(sdkId: 2)])
+        let loaded = try PlanLoader.load(data: data)
+        XCTAssertEqual(loaded.plan.entryCount, 3)
+        XCTAssertEqual(loaded.plan.entryCount, UInt32(loaded.plan.entries.count))
+    }
+
+    // MARK: - 绝不崩溃（spec §2.1）
+
+    /// 截断输入 → **抛 `PlanLoadError`**，绝不崩溃。
+    ///
+    /// ⚠️ 数组切片越界在 Swift 里是 **precondition failure**（直接 trap），
+    /// 所以这条用例是「解码器不会崩」的机械证据。
+    func testTruncatedInputsThrowInsteadOfCrashing() {
+        let data = makePlanBin(entries: [EntrySpec(), EntrySpec(sdkId: 1)])
+        let bytes = [UInt8](data)
+        for length in 0...bytes.count {
+            let truncated = Data(bytes[0..<length])
+            do {
+                _ = try PlanLoader.load(data: truncated)
+            } catch let error as PlanLoadError {
+                XCTAssertFalse(error.branchId.isEmpty, "拒绝理由必须可识别（截断到 \(length) 字节）")
+            } catch {
+                XCTFail("截断到 \(length) 字节时抛出了非 PlanLoadError 的错误：\(error)")
+            }
+        }
+    }
+
+    /// 极端段长（u32 上限）→ 抛错，**绝不**因为算术溢出而 trap。
+    func testExtremeSegmentLengthsThrowInsteadOfTrapping() {
+        // 合法文件是 96 + 84 + 4 = 184 字节；声明更大的 static_len → 静态段越界。
+        for staticLen in [UInt32.max, UInt32.max - 1, 1 << 31, 100, 200] {
+            let data = makePlanBin(staticLenOverride: staticLen)
+            assertRejectedBranch(data, "static_segment_overflow")
+        }
+    }
+
+    /// 动态段长度极端 → 抛错，**绝不** trap。
+    func testExtremeDynamicLengthsThrowInsteadOfTrapping() {
+        // 声明得比文件还长 → 动态段越界。
+        for dynamicLen in [UInt32.max, 1 << 31, 100] {
+            let data = makePlanBin(dynamicLenOverride: dynamicLen)
+            assertRejectedBranch(data, "dynamic_segment_overflow")
+        }
+        // 声明 > 0 但 < 4 → 装不下 override_count。
+        for dynamicLen in [UInt32(1), 2, 3] {
+            let data = makePlanBin(dynamicLenOverride: dynamicLen)
+            assertRejectedBranch(data, "dynamic_too_short")
+        }
+        // 声明恰好 4 → 合法（override_count = 0）→ 必须能加载。
+        let legal = makePlanBin(dynamicLenOverride: 4)
+        XCTAssertNoThrow(try PlanLoader.load(data: legal))
+    }
 }
+

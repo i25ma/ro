@@ -65,6 +65,22 @@ object SourceScan {
             )
     }
 
+    /** `golden/plan/vectors.json` 的位置（`plan.bin` 的唯一行为契约）。 */
+    fun planVectorsFile(): File {
+        val moduleRoot = moduleRoot()
+        val candidates = listOf(
+            File(moduleRoot, "../../golden/plan/vectors.json"),
+            File(moduleRoot, "../golden/plan/vectors.json"),
+            File(moduleRoot, "golden/plan/vectors.json"),
+            File("golden/plan/vectors.json"),
+            File("../golden/plan/vectors.json"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: throw TestFailure(
+                "找不到 golden/plan/vectors.json，试过：" + candidates.joinToString { it.path },
+            )
+    }
+
     /** `golden/telemetry/event_id_vectors.txt` 的位置（遥测规范 §5.1 的冻结向量）。 */
     fun eventIdVectorsFile(): File {
         val moduleRoot = moduleRoot()

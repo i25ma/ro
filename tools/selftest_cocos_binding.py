@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import re
 import shutil
@@ -36,6 +38,13 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+
+#: 变异要用到的几个路径（**只定义一次** —— 定义两次 = 两份真源 = 迟早漂）。
+PY_GENERATOR = "tools/gen_plan_vectors.py"
+KOTLIN_PLAN_LOADER = "core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt"
+KOTLIN_RO_ENUMS = "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt"
+SWIFT_PLAN_LOADER = "core/swift/Sources/RoCoreHost/PlanLoader.swift"
+TS_PLAN = "core/bindings/cocos/src/plan.ts"
 
 # ---------------------------------------------------------------------------
 # 临时树要装哪些文件
@@ -54,6 +63,10 @@ FILES = [
     "core/bindings/cocos/tools/plan-runner.ts",
     "core/typescript/src/abi.ts",
     "core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt",
+    # ⚠️ **Kotlin 的冻结枚举在另一个文件里** —— 漏了它 →
+    #    「constants」轮在临时树上直接报「找不到 kotlin 端的文件」→ **基线红**
+    #    → 整套变异验证失去意义（而「基线红」会被误读成「变异没抓住」）。
+    "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt",
     "core/swift/Sources/RoCoreHost/PlanLoader.swift",
     ".github/workflows/ci.yml",
 ]
@@ -98,7 +111,8 @@ def find_node() -> str | None:
 # 跑一轮检查
 # ---------------------------------------------------------------------------
 
-def run_round(tree: str, round_name: str, report: str | None = None):
+def run_round(tree: str, round_name: str, report: str | None = None,
+              reports: list[str] | None = None):
     cmd = [
         sys.executable,
         "-X",
@@ -108,10 +122,29 @@ def run_round(tree: str, round_name: str, report: str | None = None):
         "--root",
         tree,
     ]
-    if report is not None:
-        cmd += ["--report", report]
+    # ⚠️ **多份报告**（跨端对账）：`--report` 可重复给 →
+    #    检查器会把每份报告各自与冻结 expect 对账，**并且**让各端之间互相对账。
+    for one in (reports if reports is not None else ([report] if report is not None else [])):
+        cmd += ["--report", one]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def read_report_rows(path: str) -> list[dict]:
+    """读一份 runner 报告（JSON Lines）→ 逐行的对象。"""
+    rows = []
+    with io.open(path, "r", encoding="utf-8") as fh:
+        for line in fh.read().split("\n"):
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
+def write_report_rows(rows: list[dict], path: str) -> None:
+    """写一份 runner 报告（JSON Lines，UTF-8 无 BOM，LF 行尾）。"""
+    with io.open(path, "w", encoding="utf-8", newline="") as fh:
+        for row in rows:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def make_report(tree: str, node: str, out_path: str):
@@ -260,6 +293,183 @@ def m_kotlin_rename_override_size(tree):
     )
 
 
+# ---------------------------------------------------------------------------
+# 取值域上界 / 合法位 / magic 的变异
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **每个新常量都要至少一条变异** ——
+#    「加了常量但门禁不会红」= 补齐是**隐形**的（本仓反复踩的形状）。
+#    而「变异自检必须真的能红」→ 每条都要有**实际结果**（红/绿 + 点名的常量名）。
+
+def m_py_max_sdk_id(tree):
+    """Python 的 MAX_SDK_ID 漂了（31 → 30）。"""
+    patch(tree, PY_GENERATOR, "MAX_SDK_ID = 31", "MAX_SDK_ID = 30")
+
+
+def m_ts_max_sdk_id(tree):
+    """TypeScript 的 PLAN_MAX_SDK_ID 漂了（31 → 30）。"""
+    patch(tree, TS_PLAN, "export const PLAN_MAX_SDK_ID = 31;",
+          "export const PLAN_MAX_SDK_ID = 30;")
+
+
+def m_kotlin_max_adapter_id(tree):
+    """Kotlin 的 MAX_ADAPTER_ID 漂了（31 → 32）。"""
+    patch(tree, KOTLIN_PLAN_LOADER, "private const val MAX_ADAPTER_ID = 31",
+          "private const val MAX_ADAPTER_ID = 32")
+
+
+def m_ts_rename_max_adapter_id(tree):
+    """TypeScript 把 PLAN_MAX_ADAPTER_ID 改名了 → 那一端不再显式声明它。
+
+    ⚠️ 这一条覆盖的是「**某端抽不到**」那条路径 ——
+       改名 ≠ 值不一致（值还是 31）→ 只有「抽不到就报红」才能抓住它。
+    """
+    patch(tree, TS_PLAN, "export const PLAN_MAX_ADAPTER_ID = 31;",
+          "export const PLAN_MAX_ADAPTER_ID_MAX = 31;")
+
+
+def m_kotlin_requires_mask_allowed(tree):
+    """Kotlin 的 REQUIRES_MASK_ALLOWED 漂了（0b11 → 0b1）。"""
+    patch(tree, KOTLIN_PLAN_LOADER, "private const val REQUIRES_MASK_ALLOWED = 0b11",
+          "private const val REQUIRES_MASK_ALLOWED = 0b1")
+
+
+def m_ts_field_mask_allowed(tree):
+    """TypeScript 的 FIELD_MASK_ALLOWED 漂了（0b1111 → 0b0111）。"""
+    patch(tree, TS_PLAN, "const FIELD_MASK_ALLOWED = 0b1111;",
+          "const FIELD_MASK_ALLOWED = 0b0111;")
+
+
+def m_swift_dynamic_allowed_field_mask(tree):
+    """Swift 的 dynamicAllowedFieldMask 漂了（0b1111 → 0b1011）。"""
+    patch(tree, SWIFT_PLAN_LOADER,
+          "public static let dynamicAllowedFieldMask: UInt32 = 0b1111",
+          "public static let dynamicAllowedFieldMask: UInt32 = 0b1011")
+
+
+def m_kotlin_trigger_count(tree):
+    """Kotlin 的 RoTrigger.COUNT 漂了（4 → 5）。
+
+    ⚠️ 锚点必须**带上前一行文档注释** —— `RoEnums.kt` 里**好几个** `object`
+       各自有一个 `const val COUNT` → 只锚 `const val COUNT = 4` 会**抽错那个**。
+    """
+    patch(tree, KOTLIN_RO_ENUMS,
+          "    /** 触发器总数（用于校验）。 */\n    const val COUNT = 4",
+          "    /** 触发器总数（用于校验）。 */\n    const val COUNT = 5")
+
+
+def m_ts_trigger_count(tree):
+    """TypeScript 的 TRIGGER_COUNT 漂了（4 → 5）。"""
+    patch(tree, TS_PLAN, "const TRIGGER_COUNT = 4;", "const TRIGGER_COUNT = 5;")
+
+
+def m_kotlin_consent_mode_count(tree):
+    """Kotlin 的 RoConsentMode.COUNT 漂了（3 → 4）。"""
+    patch(tree, KOTLIN_RO_ENUMS,
+          "    /** 模式总数（用于校验）。 */\n    const val COUNT = 3",
+          "    /** 模式总数（用于校验）。 */\n    const val COUNT = 4")
+
+
+def m_kotlin_condition_timeout_count(tree):
+    """Kotlin 的 RoConditionTimeout.COUNT 漂了（2 → 3）。"""
+    patch(tree, KOTLIN_RO_ENUMS,
+          "    /** 策略总数（用于校验）。 */\n    const val COUNT = 2",
+          "    /** 策略总数（用于校验）。 */\n    const val COUNT = 3")
+
+
+def m_py_magic(tree):
+    """Python 的 MAGIC 漂了（"ROPL" → "ROXX"）。"""
+    patch(tree, PY_GENERATOR, 'MAGIC = b"ROPL"', 'MAGIC = b"ROXX"')
+
+
+def m_kotlin_magic(tree):
+    """Kotlin 的 MAGIC 漂了（"ROPL" → "ROXX"）。"""
+    patch(tree, KOTLIN_PLAN_LOADER, 'const val MAGIC = "ROPL"',
+          'const val MAGIC = "ROXX"')
+
+
+def m_ts_magic(tree):
+    """TypeScript 的 PLAN_MAGIC 漂了（"ROPL" → "ROXX"）。"""
+    patch(tree, TS_PLAN, 'export const PLAN_MAGIC = "ROPL";',
+          'export const PLAN_MAGIC = "ROXX";')
+
+
+# ---------------------------------------------------------------------------
+# Swift 端那 9 格（2026-11-04 从 `None` 补成抽取式）
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **每个新格子都要至少一条变异** ——
+#    「Swift 声明了这个常量，但门禁不会红」= 补齐是**隐形**的。
+#    → 而且必须**逐条**都有：9 条里漏 1 条，那 1 条就是没人守的。
+
+
+def m_swift_static_header_size(tree):
+    """Swift 的 staticHeaderSize 漂了（40 → 44）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let staticHeaderSize = 40",
+          "public static let staticHeaderSize = 44")
+
+
+def m_swift_entry_size(tree):
+    """Swift 的 entrySize 漂了（44 → 40）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let entrySize = 44",
+          "public static let entrySize = 40")
+
+
+def m_swift_override_size(tree):
+    """Swift 的 overrideSize 漂了（24 → 28）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let overrideSize = 24",
+          "public static let overrideSize = 28")
+
+
+def m_swift_max_sdk_id(tree):
+    """Swift 的 maxSdkId 漂了（31 → 30）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let maxSdkId: UInt32 = 31",
+          "public static let maxSdkId: UInt32 = 30")
+
+
+def m_swift_max_adapter_id(tree):
+    """Swift 的 maxAdapterId 漂了（31 → 32）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let maxAdapterId: UInt32 = 31",
+          "public static let maxAdapterId: UInt32 = 32")
+
+
+def m_swift_requires_mask_allowed(tree):
+    """Swift 的 requiresMaskAllowed 漂了（0b11 → 0b1）。"""
+    patch(tree, SWIFT_PLAN_LOADER,
+          "public static let requiresMaskAllowed: UInt32 = 0b11",
+          "public static let requiresMaskAllowed: UInt32 = 0b1")
+
+
+def m_swift_trigger_count(tree):
+    """Swift 的 triggerCount 漂了（4 → 5）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let triggerCount: UInt32 = 4",
+          "public static let triggerCount: UInt32 = 5")
+
+
+def m_swift_consent_mode_count(tree):
+    """Swift 的 consentModeCount 漂了（3 → 4）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let consentModeCount: UInt32 = 3",
+          "public static let consentModeCount: UInt32 = 4")
+
+
+def m_swift_condition_timeout_count(tree):
+    """Swift 的 conditionTimeoutCount 漂了（2 → 3）。"""
+    patch(tree, SWIFT_PLAN_LOADER,
+          "public static let conditionTimeoutCount: UInt32 = 2",
+          "public static let conditionTimeoutCount: UInt32 = 3")
+
+
+def m_swift_rename_max_sdk_id(tree):
+    """Swift 把 maxSdkId 改名了 → 那一端不再显式声明它。
+
+    ⚠️ 这一条覆盖的是「**某端抽不到**」那条路径 ——
+       改名 ≠ 值不一致（值还是 31）→ 只有「抽不到就报红」才能抓住它。
+       （「值漂了」与「声明没了」是**两种**坏法，两条都要有。）
+    """
+    patch(tree, SWIFT_PLAN_LOADER, "public static let maxSdkId: UInt32 = 31",
+          "public static let maxSdkIdMax: UInt32 = 31")
+
+
 def m_pkg_add_dependency(tree):
     """包多了一个运行时依赖。"""
     edit_json(
@@ -332,6 +542,138 @@ def m_ci_double_wire(tree):
     )
 
 
+# ---------------------------------------------------------------------------
+# 各端 plan runner 的单端校验接线（`check-plan-vectors.sh --only <端>`）
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **为什么这两组变异单独列**：
+#    「每一端在**它自己的** CI 作业里跑自己的 runner」是新加的一层接线 ——
+#    它一旦断了，那一端在 CI 上就**永远不跑**（而门禁照样全绿）→
+#    → 必须有变异证明「断了真的会红」。
+
+
+def m_ci_unwire_kotlin_plan_vectors(tree):
+    """Kotlin 端 plan runner 的 CI 接线被删了。"""
+    patch(
+        tree,
+        ".github/workflows/ci.yml",
+        "        run: bash scripts/check-plan-vectors.sh --only kotlin\n",
+        "",
+    )
+
+
+def m_ci_double_wire_kotlin_plan_vectors(tree):
+    """Kotlin 端 plan runner 的 CI 接线接了两处。"""
+    patch(
+        tree,
+        ".github/workflows/ci.yml",
+        "        run: bash scripts/check-plan-vectors.sh --only kotlin\n",
+        "        run: bash scripts/check-plan-vectors.sh --only kotlin\n"
+        "        run: bash scripts/check-plan-vectors.sh --only kotlin\n",
+    )
+
+
+def m_ci_unwire_swift_plan_vectors(tree):
+    """Swift 端 plan runner 的 CI 接线被删了。"""
+    patch(
+        tree,
+        ".github/workflows/ci.yml",
+        "        run: bash scripts/check-plan-vectors.sh --only swift\n",
+        "",
+    )
+
+
+def m_ci_double_wire_swift_plan_vectors(tree):
+    """Swift 端 plan runner 的 CI 接线接了两处。"""
+    patch(
+        tree,
+        ".github/workflows/ci.yml",
+        "        run: bash scripts/check-plan-vectors.sh --only swift\n",
+        "        run: bash scripts/check-plan-vectors.sh --only swift\n"
+        "        run: bash scripts/check-plan-vectors.sh --only swift\n",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 跨端对账（**多份报告**）的变异
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **为什么这些变异作用在「报告」上，而不是源码上**：
+#    这一组要证明的是**门禁的新能力** —— `vectors` 轮能接**多份** runner 报告，
+#    并让各端之间**互相对账**。
+#    一份「坏报告」正是**某端 runner 坏了**在门禁眼里的样子 →
+#    在这一层做变异，才是对着**新能力**开刀。
+#
+# ⚠️ **第二份报告从第一份派生**：本自检不重跑 Kotlin runner（那要一次 Gradle 构建）→
+#    「另一端的报告」用同一份内容派生，再按用例改**一处** →
+#    两份报告之间的差异**只有那一处** → 报红的原因只能是那一处。
+
+
+def m_report_drop_line(rows):
+    """少产出一条 → 那一族向量没人验证过。"""
+    if len(rows) < 2:
+        raise AssertionError("报告里没有足够的行可删")
+    return rows[:-1]
+
+
+def m_report_wrong_value(rows):
+    """某条「加载成功」向量的字段值错了。"""
+    for row in rows:
+        result = row.get("result") or {}
+        if result.get("kind") == "loaded" and (result.get("plan") or {}).get("entries"):
+            result["plan"]["entries"][0]["priority"] = 4242
+            return rows
+    raise AssertionError("没有可篡改的 loaded 向量")
+
+
+def m_report_wrong_field_name(rows):
+    """某条向量的**字段名**写错了（camelCase 而不是契约的 snake_case）。"""
+    for row in rows:
+        result = row.get("result") or {}
+        if result.get("kind") == "loaded" and "plan_id" in result:
+            result["planId"] = result.pop("plan_id")
+            return rows
+    raise AssertionError("没有带 plan_id 的 loaded 向量")
+
+
+def m_report_wrong_kind(rows):
+    """某条「整份拒绝」的向量被当成了「加载成功」。"""
+    for row in rows:
+        result = row.get("result") or {}
+        if result.get("kind") == "rejected":
+            result["kind"] = "loaded"
+            return rows
+    raise AssertionError("没有 rejected 向量")
+
+
+def m_report_reason_wording(rows):
+    """只有 `reason` 的**措辞**不同（契约 §4：reason 的全文不是契约）。"""
+    for row in rows:
+        result = row.get("result") or {}
+        if result.get("kind") == "rejected":
+            result["reason"] = "【另一端的措辞】" + (result.get("reason") or "")
+    return rows
+
+
+#: **跨端对账**必须报红的用例：(名称, 期望输出里出现的理由, 报告变异函数)
+MUST_FAIL_MULTI = [
+    ("X1 第二份报告少了一条（那一族向量没人验证过）", "少了一条", m_report_drop_line),
+    ("X2 第二份报告某条内容错了", "priority", m_report_wrong_value),
+    ("X3 第二份报告某条的字段名写错了", "plan_id", m_report_wrong_field_name),
+    ("X4 第二份报告某条的 kind 错了", "kind 不一致", m_report_wrong_kind),
+]
+
+#: **跨端对账**必须保持绿的对照：(名称, 报告变异函数)
+#:
+# ⚠️ N7/N8 是**误报边界** —— 会误报的门禁比没有门禁更坏：
+#:   · N7：两份报告完全一致 → 必须绿；
+#:   · N8：只有 `reason` 的措辞不同 → **必须绿**（契约 §4：reason 全文不是契约）。
+MUST_PASS_MULTI = [
+    ("N7 两份报告完全一致", lambda rows: rows),
+    ("N8 两份报告只有拒绝理由的措辞不同", m_report_reason_wording),
+]
+
+
 MUST_FAIL = [
     ("V1 篡改 loaded 向量的期望值", "vectors", "priority", m_vector_priority),
     ("V2 篡改 rejected 向量的期望关键词", "vectors", "不含关键词", m_vector_reason),
@@ -344,6 +686,49 @@ MUST_FAIL = [
     ("C1 Kotlin 的 HEADER_SIZE 漂了", "constants", "header_size", m_kotlin_header_size),
     ("C2 TypeScript 的 ENTRY_SIZE 漂了", "constants", "entry_size", m_ts_entry_size),
     ("C3 Kotlin 把 OVERRIDE_SIZE 改名了", "constants", "override_size", m_kotlin_rename_override_size),
+    # ---- 取值域上界 / 合法位 / magic（每个新常量至少一条）--------------------
+    ("C4 Python 的 MAX_SDK_ID 漂了", "constants", "max_sdk_id", m_py_max_sdk_id),
+    ("C5 TypeScript 的 PLAN_MAX_SDK_ID 漂了", "constants", "max_sdk_id", m_ts_max_sdk_id),
+    ("C6 Kotlin 的 MAX_ADAPTER_ID 漂了", "constants", "max_adapter_id",
+     m_kotlin_max_adapter_id),
+    ("C7 TypeScript 把 PLAN_MAX_ADAPTER_ID 改名了（该端不再声明它）", "constants",
+     "max_adapter_id", m_ts_rename_max_adapter_id),
+    ("C8 Kotlin 的 REQUIRES_MASK_ALLOWED 漂了", "constants", "requires_mask_allowed",
+     m_kotlin_requires_mask_allowed),
+    ("C9 TypeScript 的 FIELD_MASK_ALLOWED 漂了", "constants", "field_mask_allowed",
+     m_ts_field_mask_allowed),
+    ("C10 Swift 的 dynamicAllowedFieldMask 漂了", "constants", "field_mask_allowed",
+     m_swift_dynamic_allowed_field_mask),
+    ("C11 Kotlin 的 RoTrigger.COUNT 漂了", "constants", "trigger_count",
+     m_kotlin_trigger_count),
+    ("C12 TypeScript 的 TRIGGER_COUNT 漂了", "constants", "trigger_count",
+     m_ts_trigger_count),
+    ("C13 Kotlin 的 RoConsentMode.COUNT 漂了", "constants", "consent_mode_count",
+     m_kotlin_consent_mode_count),
+    ("C14 Kotlin 的 RoConditionTimeout.COUNT 漂了", "constants",
+     "on_condition_timeout_count", m_kotlin_condition_timeout_count),
+    ("C15 Python 的 MAGIC 漂了", "constants", "magic", m_py_magic),
+    ("C16 Kotlin 的 MAGIC 漂了", "constants", "magic", m_kotlin_magic),
+    ("C17 TypeScript 的 PLAN_MAGIC 漂了", "constants", "magic", m_ts_magic),
+    # ---- Swift 端那 9 格（2026-11-04 从 `None` 补成抽取式）--------------------
+    ("C18 Swift 的 staticHeaderSize 漂了", "constants", "static_header_size",
+     m_swift_static_header_size),
+    ("C19 Swift 的 entrySize 漂了", "constants", "entry_size", m_swift_entry_size),
+    ("C20 Swift 的 overrideSize 漂了", "constants", "override_size",
+     m_swift_override_size),
+    ("C21 Swift 的 maxSdkId 漂了", "constants", "max_sdk_id", m_swift_max_sdk_id),
+    ("C22 Swift 的 maxAdapterId 漂了", "constants", "max_adapter_id",
+     m_swift_max_adapter_id),
+    ("C23 Swift 的 requiresMaskAllowed 漂了", "constants", "requires_mask_allowed",
+     m_swift_requires_mask_allowed),
+    ("C24 Swift 的 triggerCount 漂了", "constants", "trigger_count",
+     m_swift_trigger_count),
+    ("C25 Swift 的 consentModeCount 漂了", "constants", "consent_mode_count",
+     m_swift_consent_mode_count),
+    ("C26 Swift 的 conditionTimeoutCount 漂了", "constants",
+     "on_condition_timeout_count", m_swift_condition_timeout_count),
+    ("C27 Swift 把 maxSdkId 改名了（该端不再声明它）", "constants",
+     "max_sdk_id", m_swift_rename_max_sdk_id),
     ("P1 包多了一个运行时依赖", "package", "运行时依赖", m_pkg_add_dependency),
     ("P2 包不再是 private", "package", "private", m_pkg_not_private),
     ("P3 src 里 import 了 node:*", "package", "node:", m_src_import_node),
@@ -352,6 +737,14 @@ MUST_FAIL = [
     ("P6 跨包 ABI 引用路径漂了", "package", "abi.ts", m_src_abi_path),
     ("W1 CI 接线被删了", "wiring", "没接进流水线", m_ci_unwire),
     ("W2 CI 接线接了两处", "wiring", "2 处", m_ci_double_wire),
+    ("W3 Kotlin 端 plan runner 的 CI 接线被删了", "wiring",
+     "check-plan-vectors.sh --only kotlin", m_ci_unwire_kotlin_plan_vectors),
+    ("W4 Kotlin 端 plan runner 的 CI 接线接了两处", "wiring",
+     "2 处", m_ci_double_wire_kotlin_plan_vectors),
+    ("W5 Swift 端 plan runner 的 CI 接线被删了", "wiring",
+     "check-plan-vectors.sh --only swift", m_ci_unwire_swift_plan_vectors),
+    ("W6 Swift 端 plan runner 的 CI 接线接了两处", "wiring",
+     "2 处", m_ci_double_wire_swift_plan_vectors),
 ]
 
 #: **必须保持绿**的对照（无害的改动不得被误报）。
@@ -367,6 +760,27 @@ MUST_PASS = [
      lambda tree: append_to(
          tree, "core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt",
          "\n// 这是一段无害的注释。\n")),
+    # ⚠️ 下面三条覆盖「新加的那批常量」的**误报边界** ——
+    #    会误报的门禁比没有门禁更坏。
+    ("N4 在 Kotlin 枚举的 object 里加一段含花括号的无害注释", "constants",
+     lambda tree: patch(
+         tree, KOTLIN_RO_ENUMS,
+         "    /** 触发器总数（用于校验）。 */\n    const val COUNT = 4",
+         "    /** 触发器总数（用于校验）。 */\n"
+         "    // 这是一段无害的注释，里面有个 } 花括号。\n"
+         "    const val COUNT = 4")),
+    ("N5 在 Swift 里加一段无害注释（该端声明的那批常量不该被注释影响）",
+     "constants",
+     lambda tree: append_to(tree, SWIFT_PLAN_LOADER, "\n// 这是一段无害的注释。\n")),
+    ("N6 在 TypeScript 里加一行被注释掉的常量声明", "constants",
+     lambda tree: append_to(tree, TS_PLAN, "\n// const TRIGGER_COUNT = 4;\n")),
+    # ⚠️ 下面这条覆盖「**注释行不算接线**」那条规则 ——
+    #    注释里提到那条命令**不等于**接了线 → 必须绿（否则会误报）。
+    ("N9 在 ci.yml 里加一段注释提到那条命令（注释不算接线）", "wiring",
+     lambda tree: append_to(
+         tree, ".github/workflows/ci.yml",
+         "\n# 备注：scripts/check-plan-vectors.sh --only kotlin 与 --only swift "
+         "分别在 kotlin / swift 作业里跑。\n")),
 ]
 
 
@@ -379,9 +793,9 @@ def main() -> int:
         return 1
 
     hits = 0
-    # ⚠️ **基线也算一条** —— 「未变异的树全绿」是其余 20 条用例**有意义**的前提。
+    # ⚠️ **基线也算一条** —— 「未变异的树全绿」是其余用例**有意义**的前提。
     #    基线红 → 整套变异验证失去意义（而「基线红」会被误读成「变异没抓住」）。
-    total = len(MUST_FAIL) + len(MUST_PASS) + 1
+    total = len(MUST_FAIL) + len(MUST_PASS) + len(MUST_FAIL_MULTI) + len(MUST_PASS_MULTI) + 2
     passed = 0
 
     with tempfile.TemporaryDirectory(prefix="ro-cocos-selftest-") as tmp:
@@ -411,6 +825,19 @@ def main() -> int:
             return 1
         passed += 1
         print("[PASS] 基线：四轮在未变异的树上全绿")
+
+        # ---- 基线：**两份一致**的报告必须也全绿 --------------------------
+        # ⚠️ 这是「跨端对账（多份报告）」这一格的基线 ——
+        #    两份报告一模一样时判红 = 门禁在**误报**（会误报的门禁比没有门禁更坏）。
+        baseline_second = os.path.join(tmp, "baseline-second.jsonl")
+        write_report_rows(read_report_rows(report), baseline_second)
+        rc, out = run_round(pristine, "vectors", reports=[report, baseline_second])
+        if rc != 0:
+            print("[FAIL] 基线：两份**一致**的报告在 vectors 轮就红了 —— 互相对账判据有问题")
+            print(out)
+            return 1
+        passed += 1
+        print("[PASS] 基线：两份一致的报告在 vectors 轮全绿")
 
         # ---- 必须报红的用例 ----------------------------------------------
         for name, round_name, marker, mutate in MUST_FAIL:
@@ -476,6 +903,69 @@ def main() -> int:
             if rc != 0:
                 print("[FAIL] %s：守卫**误报**了 —— 会误报的门禁比没有门禁更坏" % name)
                 print(out[:600])
+                hits += 1
+                continue
+            passed += 1
+            print("[PASS] %s：保持绿（未误报）" % name)
+
+        # ---- 跨端对账（多份报告）：必须报红 --------------------------------
+        #
+        # ⚠️ **这一组证明的是门禁的新能力**：`vectors` 轮能接**多份** runner 报告，
+        #    并让各端之间互相对账 → 「某端的报告少了一条 / 内容错了」必须当场报红。
+        for name, marker, mutate_report in MUST_FAIL_MULTI:
+            tree = os.path.join(tmp, "multi-%02d" % (hits + 1))
+            shutil.copytree(pristine, tree, dirs_exist_ok=True)
+            first = os.path.join(tmp, "multi-first-%02d.jsonl" % (hits + 1))
+            second = os.path.join(tmp, "multi-second-%02d.jsonl" % (hits + 1))
+            rc_run, out_run = make_report(tree, node, first)
+            if rc_run != 0:
+                print("[FAIL] %s：TS runner 自己崩了" % name)
+                print(out_run[:600])
+                hits += 1
+                continue
+            try:
+                rows = mutate_report(read_report_rows(first))
+            except AssertionError as exc:
+                print("[FAIL] %s：变异没能施加（%s）" % (name, exc))
+                hits += 1
+                continue
+            write_report_rows(rows, second)
+            rc_chk, out_chk = run_round(tree, "vectors", reports=[first, second])
+            if rc_chk == 0:
+                print("[FAIL] %s：守卫**没有报红** —— 这一条断言是空转的" % name)
+                hits += 1
+                continue
+            if marker not in out_chk:
+                print("[FAIL] %s：守卫报红了，但**没点名正确的理由**"
+                      "（期望输出里出现 %r）" % (name, marker))
+                print(out_chk[:600])
+                hits += 1
+                continue
+            passed += 1
+            print("[PASS] %s：报红且点名了「%s」" % (name, marker))
+
+        # ---- 跨端对账（多份报告）：必须保持绿 --------------------------------
+        for name, mutate_report in MUST_PASS_MULTI:
+            tree = os.path.join(tmp, "multi-neg-%02d" % (passed + 1))
+            shutil.copytree(pristine, tree, dirs_exist_ok=True)
+            first = os.path.join(tmp, "multi-neg-first-%02d.jsonl" % (passed + 1))
+            second = os.path.join(tmp, "multi-neg-second-%02d.jsonl" % (passed + 1))
+            rc_run, out_run = make_report(tree, node, first)
+            if rc_run != 0:
+                print("[FAIL] %s：TS runner 自己崩了" % name)
+                hits += 1
+                continue
+            try:
+                rows = mutate_report(read_report_rows(first))
+            except AssertionError as exc:
+                print("[FAIL] %s：对照没能施加（%s）" % (name, exc))
+                hits += 1
+                continue
+            write_report_rows(rows, second)
+            rc_chk, out_chk = run_round(tree, "vectors", reports=[first, second])
+            if rc_chk != 0:
+                print("[FAIL] %s：守卫**误报**了 —— 会误报的门禁比没有门禁更坏" % name)
+                print(out_chk[:600])
                 hits += 1
                 continue
             passed += 1

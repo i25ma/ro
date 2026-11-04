@@ -38,6 +38,8 @@ class PlanBinaryBuilder {
      * 拼出一份 `plan.bin`。
      *
      * @param entryCount 头部里的 `entry_count`（可以故意写错，用来测非法计划）。
+     * @param dynamicOverrideCount 动态段头里的 `override_count`（`null` = 按实际条数写；
+     *   可以故意写错，用来测非法计划——比如写一个 u32 ≥ 2^31 的回绕值）。
      * @param corruptHash 把 `static_hash` 写错（模拟包被改过）。
      * @param overrides 动态段覆盖（空 = 无动态段）。
      */
@@ -51,6 +53,7 @@ class PlanBinaryBuilder {
         formatVersion: Int = 1,
         coreAbiVersion: Int = 3,
         dynamicOverrides: List<Override> = emptyList(),
+        dynamicOverrideCount: Int? = null,
         corruptHash: Boolean = false,
     ): ByteArray {
         // ---- 静态段 ----
@@ -82,8 +85,9 @@ class PlanBinaryBuilder {
 
         // ---- 动态段 ----
         val dynamicOut = ByteArrayOutputStream()
-        if (dynamicOverrides.isNotEmpty()) {
-            writeU32(dynamicOut, dynamicOverrides.size)
+        if (dynamicOverrides.isNotEmpty() || dynamicOverrideCount != null) {
+            // `dynamicOverrideCount` 允许故意写错（测非法计划）；`null` = 按实际条数写。
+            writeU32(dynamicOut, dynamicOverrideCount ?: dynamicOverrides.size)
             for (o in dynamicOverrides) {
                 writeU32(dynamicOut, o.sdkId)
                 writeU32(dynamicOut, o.fieldMask)

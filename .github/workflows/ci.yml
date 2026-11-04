@@ -184,6 +184,22 @@ jobs:
       - name: event_id 跨端一致性（冻结向量 ↔ Kotlin 实算）
         if: steps.probe.outputs.present == 'true'
         run: bash scripts/check-event-id.sh --only kotlin
+      # `plan.bin` 解码向量（冻结契约 ↔ Kotlin 实算）。
+      #
+      # ⚠️ **为什么这一步不能省**：
+      #   `golden/plan/vectors.json` 是 `plan.bin` 的**唯一**字节契约。
+      #   `check-cocos-binding.sh` 也在跑它 —— 但那道门禁在 **typescript core**
+      #   作业里跑，那个作业**没有 JDK** → Kotlin 那一半在 CI 上永远是 SKIP。
+      #   → 「本机跑过了」在 CI 上并不成立，而**接线断了没人会注意到**。
+      #   → 每一端要在**它自己的**作业里跑一次自己的 runner。
+      #
+      # ⚠️ `RO_PLAN_VECTORS_REQUIRED=1`：CI runner 上没有 JDK 17 是 runner 的问题，
+      #   不是环境限制 → 按**失败**处理（否则这一格会「假绿」）。
+      - name: plan 解码向量（冻结契约 ↔ Kotlin 实算）
+        if: steps.probe.outputs.present == 'true'
+        env:
+          RO_PLAN_VECTORS_REQUIRED: '1'
+        run: bash scripts/check-plan-vectors.sh --only kotlin
       - name: 跳过说明
         if: steps.probe.outputs.present != 'true'
         run: |
@@ -236,6 +252,20 @@ jobs:
       - name: event_id 跨端一致性（冻结向量 ↔ Swift 实算）
         if: steps.probe.outputs.present == 'true'
         run: bash scripts/check-event-id.sh --only swift
+      # `plan.bin` 解码向量（冻结契约 ↔ Swift 实算）。
+      #
+      # ⚠️ **为什么这一步不能省**：理由同 kotlin 作业里的那一步 ——
+      #   `check-cocos-binding.sh` 在 **typescript core** 作业里跑，那里既没有
+      #   JDK 也没有 Swift 工具链 → Swift 那一半在 CI 上永远是 SKIP。
+      #   → 每一端要在**它自己的**作业里跑一次自己的 runner。
+      #
+      # ⚠️ `RO_PLAN_VECTORS_REQUIRED=1`：CI runner 上没有 Swift 工具链是 runner
+      #   的问题，不是环境限制 → 按**失败**处理。
+      - name: plan 解码向量（冻结契约 ↔ Swift 实算）
+        if: steps.probe.outputs.present == 'true'
+        env:
+          RO_PLAN_VECTORS_REQUIRED: '1'
+        run: bash scripts/check-plan-vectors.sh --only swift
       - name: 跳过说明
         if: steps.probe.outputs.present != 'true'
         run: |

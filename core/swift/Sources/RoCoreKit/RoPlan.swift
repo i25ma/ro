@@ -10,10 +10,16 @@ public struct RoPlan: Sendable {
     /// 头部声明的条目数。**与 `entries.count` 可能不一致**——
     /// Core 的合法性判定只看「是否超过 32」，不要求二者相等（与参考实现一致）。
     ///
-    /// > ⚠️ **不要用 `entries.count` 代替它**：`golden/core/vectors.json` 里的
+    /// > ⚠️ **Core 路径**（`golden/core/vectors.json`）必须 **原样透传** 文件里的 `entry_count`：
     /// > `v017_illegal_entry_count` 故意让 `entry_count = 99` 而 `entries` 只有 1 条，
     /// > Core 正是靠 `entry_count > 32` 判定非法输入（core-abi.md §3）。
-    /// > 读取 plan.bin / vectors.json 的代码路径必须 **原样透传** 文件里的 `entry_count`。
+    /// >
+    /// > ⚠️ **plan.bin 解码路径**（`RoCoreHost.PlanLoader`）**取解析出的条目数** ——
+    /// > 与 Kotlin / TypeScript 两端同口径（2026-11-04 三端对齐）。
+    /// > 这**不矛盾**：解码器**先**校验 `static_len == 40 + 44 * entry_count`，
+    /// > 通过之后「声明值」与「解析值」必然相等 → 取哪一个都一样；
+    /// > 声明值不等的那份（`entry_count = 99`）**在解码阶段就被拒**，
+    /// > 根本到不了 Core。
     public var entryCount: UInt32
 
     /// 同意模式：0=att 1=cmp 2=manual。

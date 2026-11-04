@@ -19,8 +19,10 @@
 // | `RoLogin`       | 登录态来源抽象与协调器（T3.9）                                | ✅ 允许                 |
 // | `RoGovern`      | 崩溃熔断（T4.4）+ 远程降级与开关（T4.5）                       | ✅ 允许                 |
 // | `RoContent`     | 运行期内容通道（T5.4 的客户端一半）                             | ✅ 允许                 |
-// | `RoGoldenSupport` | golden runner 的可复用部分：JSON 解析 / 向量模型 / 输出格式  | ✅ 只读输入             |
+// | `RoGoldenSupport` | golden runner 的可复用部分：JSON 解析 / **JSON 写出** / 向量模型 / 输出格式 | ✅ 只读输入 |
 // | `RoGoldenRunner`| golden runner 可执行文件（scripts/GOLDEN-RUNNER-CONTRACT.md） | ✅ 允许（只读输入 + 写输出）|
+// | `RoPlanSupport` | plan runner 的可复用部分：plan 向量解码 + **规范化** + 报告   | ✅ 只读输入             |
+// | `RoPlanRunner`  | plan runner 可执行文件（scripts/PLAN-RUNNER-CONTRACT.md）   | ✅ 允许（只读输入 + 写输出）|
 //
 // > **为什么多一个 `RoGoldenSupport`**：输出格式（`action,sdk_id,reason` 的分隔符、
 // > 空动作行要不要尾随空格）是 **跨端逐字节比对** 的契约，必须能被 **单测** 覆盖；
@@ -136,6 +138,16 @@ let package = Package(
         // `core/swift/.build/debug/ro-golden-runner`；target 名 `RoGoldenRunner` 只决定
         // 源码目录，**产物名由 product 决定**。
         .executable(name: "ro-golden-runner", targets: ["RoGoldenRunner"]),
+        // plan runner（`scripts/PLAN-RUNNER-CONTRACT.md`）。
+        //
+        // ⚠️ **产物名必须是 `ro-plan-runner`**：门禁脚本按这个名字找二进制
+        // （`core/swift/.build/debug/ro-plan-runner`）；target 名 `RoPlanRunner` 只决定
+        // 源码目录，**产物名由 product 决定**。
+        //
+        // > 它与 golden runner **并列**（两个契约、两份向量文件、两种输出格式）
+        // > → 合成一个 binary 加 `--mode plan` 会让「跑哪个契约」变成运行期开关：
+        // > 开关写错 → 跑的是另一份契约的输出，而门禁照样绿。
+        .executable(name: "ro-plan-runner", targets: ["RoPlanRunner"]),
     ],
     targets: [
         .target(name: "RoCoreKit"),
@@ -159,18 +171,36 @@ let package = Package(
         // 登录态：条件超时计时用遥测子系统的双时钟。
         .target(name: "RoLogin", dependencies: ["RoCoreKit", "RoTelemetryKit"]),
         // 熔断 / 远程策略：SHA-256 复用 `RoDigest` 的纯 Swift 实现，
-        // JSON 解析复用包内的最小解析器（`RoGoldenSupport`）。
+        // JSON 解析 **与 JSON 写出** 复用包内的最小实现（`RoGoldenSupport`）。
         .target(name: "RoGovern", dependencies: ["RoCoreKit", "RoTelemetryKit", "RoCoreHost", "RoGoldenSupport", "RoDigest"]),
         // 内容通道：过期判断用遥测子系统的双时钟。
         .target(name: "RoContent", dependencies: ["RoTelemetryKit"]),
         .target(name: "RoGoldenSupport", dependencies: ["RoCoreKit"]),
         .executableTarget(name: "RoGoldenRunner", dependencies: ["RoCoreKit", "RoGoldenSupport"]),
+        // plan runner 的**可复用部分**：解码 + **规范化**（camelCase → snake_case）+ 报告。
+        //
+        // ⚠️ **为什么单独一个库 target**：executable target **不能** 被 test target 依赖
+        // → 逻辑必须放库 target，runner 与单测 **跑同一份代码**
+        // （与 `RoGoldenSupport` / `RoGoldenRunner` 同构，见文件头的说明）。
+        //
+        // ⚠️ **它依赖 `RoCoreHost`**（`PlanLoader` 在那里）→ 所以它 **不能** 进
+        // `RoGoldenSupport`：那会让「JSON 解析 / JSON 写出」这一层反过来依赖宿主执行层。
+        .target(name: "RoPlanSupport", dependencies: ["RoCoreKit", "RoCoreHost", "RoGoldenSupport"]),
+        .executableTarget(name: "RoPlanRunner", dependencies: ["RoPlanSupport", "RoGoldenSupport"]),
         .testTarget(name: "RoCoreTests", dependencies: ["RoCoreKit", "RoGoldenSupport"]),
         .testTarget(name: "RoDigestTests", dependencies: ["RoDigest"]),
         // 会话生命周期（规范 §3.2）的对等测试要跑 **宿主门面**（编排器 + 执行器），
         // 所以这个 target 也依赖 `RoCoreHost` / `RoCoreKit` / `RoAdapterKit`。
         .testTarget(name: "RoTelemetryTests", dependencies: ["RoTelemetryKit", "RoDigest", "RoCoreKit", "RoAdapterKit", "RoCoreHost"]),
-        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetryKit", "RoCoreHost", "RoDigest"]),
+        // `plan.bin` 解码器要 **逐条** 断言 `golden/plan/vectors.json`（26 条向量），
+        // 而那份文件是 JSON → 复用包内的最小 JSON 解析器（`RoGoldenSupport`），
+        // **不另写一份**（口径不一致比重复代码更危险）。
+        .testTarget(name: "RoCoreHostTests", dependencies: ["RoCoreKit", "RoAdapterKit", "RoTelemetryKit", "RoCoreHost", "RoDigest", "RoGoldenSupport"]),
+        // plan **runner** 的单测（`scripts/PLAN-RUNNER-CONTRACT.md`）：
+        // 断言它产出的 **JSON Lines 报告** 与冻结 `expect` 逐字段相等、
+        // 坏输入 **当场炸**、用法错 → 退出码 2。
+        // `RoDigest` 用于 **独立重算** 静态段 hash（不信任解码器自己的结论）。
+        .testTarget(name: "RoPlanRunnerTests", dependencies: ["RoCoreKit", "RoCoreHost", "RoDigest", "RoPlanSupport", "RoGoldenSupport"]),
         // `RoDigest` 是 plan.bin 的 `static_hash` 校验所需（SHA-256）——
         // 没有它就没法在测试里造出一份 **合法** 的 plan.bin，
         // 于是 C ABI 的 **成功路径**（建会话 → 读字段）就永远测不到。

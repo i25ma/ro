@@ -57,6 +57,15 @@ object PlanLoader {
     /** 动态段 `field_mask` 的合法位（trigger / priority / enabled / condition_timeout_ms）。 */
     private const val FIELD_MASK_ALLOWED = 0b1111
 
+    /** 32 位全 1 掩码（把 u32 的位宽钉死在 32 位，不让它渗进 Long 的高位）。 */
+    private const val MASK32 = 0xFFFFFFFFL
+
+    /** `requires_mask` 里「不允许出现的位」（32 位域内的补集）。 */
+    private val REQUIRES_MASK_UNKNOWN = (REQUIRES_MASK_ALLOWED.toLong().inv()) and MASK32
+
+    /** 动态段 `field_mask` 里「不允许出现的位」（32 位域内的补集）。 */
+    private val FIELD_MASK_UNKNOWN = (FIELD_MASK_ALLOWED.toLong().inv()) and MASK32
+
     /** 解码结果。 */
     sealed class PlanLoadResult {
         /** 加载成功。 */
@@ -109,52 +118,58 @@ object PlanLoader {
         val dynamicOffset = readU32(bytes, 20)
         val dynamicLen = readU32(bytes, 24)
 
-        if (staticOffset != HEADER_SIZE) {
+        // ⚠️ 头部里的长度 / 偏移都是 **u32**，一律按 **无符号** 参与比较与加法（Long）。
+        //    若读成有符号 Int，u32 ≥ 2^31 会变成负数 → 越界判断被绕过。
+        if (staticOffset != HEADER_SIZE.toLong()) {
             return PlanLoadResult.Rejected("static_offset 必须是 $HEADER_SIZE，实际 $staticOffset")
         }
-        if (staticLen < STATIC_HEADER_SIZE) {
+        if (staticLen < STATIC_HEADER_SIZE.toLong()) {
             return PlanLoadResult.Rejected("static_len 太小: $staticLen")
         }
-        if (staticOffset + staticLen > bytes.size) {
+        if (staticOffset + staticLen > bytes.size.toLong()) {
             return PlanLoadResult.Rejected("静态段越界: ${staticOffset + staticLen} > ${bytes.size}")
         }
         if (dynamicOffset != staticOffset + staticLen) {
             return PlanLoadResult.Rejected("dynamic_offset 必须是 ${staticOffset + staticLen}，实际 $dynamicOffset")
         }
-        if (dynamicOffset + dynamicLen > bytes.size) {
+        if (dynamicOffset + dynamicLen > bytes.size.toLong()) {
             return PlanLoadResult.Rejected("动态段越界: ${dynamicOffset + dynamicLen} > ${bytes.size}")
         }
 
         // 静态段 hash 校验：打包时算一次、端上算一次，对不上说明包被改过或损坏。
+        // （static_offset 已锁定为 96、static_len 已锁定在文件长度内 → 转 Int 安全）
         val expectedHash = readHex(bytes, 44, 32)
-        val actualHash = sha256Hex(bytes, staticOffset, staticLen)
+        val actualHash = sha256Hex(bytes, staticOffset.toInt(), staticLen.toInt())
         if (expectedHash != actualHash) {
             return PlanLoadResult.Rejected("static_hash 不匹配: 期望 $expectedHash，实际 $actualHash")
         }
 
         // ---- 静态段头 ----
-        val entryCount = readU32(bytes, staticOffset + 0)
-        val consentMode = readU32(bytes, staticOffset + 4)
-        val consentTimeoutMs = readU32(bytes, staticOffset + 8)
-        val onTimeoutDeny = readU32(bytes, staticOffset + 12)
-        val budgetInitMs = readU32(bytes, staticOffset + 28)
+        val entryCount = readU32(bytes, staticOffset.toInt() + 0)
+        val consentMode = readU32(bytes, staticOffset.toInt() + 4)
+        val consentTimeoutMs = readU32(bytes, staticOffset.toInt() + 8)
+        val onTimeoutDeny = readU32(bytes, staticOffset.toInt() + 12)
+        val budgetInitMs = readU32(bytes, staticOffset.toInt() + 28)
 
-        if (entryCount > MAX_ENTRIES) {
+        if (entryCount > MAX_ENTRIES.toLong()) {
             return PlanLoadResult.Rejected("entry_count 越界: $entryCount > $MAX_ENTRIES")
         }
-        val expectedStaticLen = STATIC_HEADER_SIZE + ENTRY_SIZE * entryCount
+        // entry_count ≤ 32 → 之后一律用 Int 算偏移 / 循环次数 / 数组容量（不会回绕，更不会负容量）。
+        val entryCountInt = entryCount.toInt()
+        // ⚠️ 期望长度用 **Long** 算：u32 × 44 在 Int 里会回绕 → 「长度自洽」检查会被绕过。
+        val expectedStaticLen = STATIC_HEADER_SIZE.toLong() + ENTRY_SIZE.toLong() * entryCount
         if (staticLen != expectedStaticLen) {
             return PlanLoadResult.Rejected("static_len 与 entry_count 不匹配: $staticLen != $expectedStaticLen")
         }
-        if (consentMode >= RoConsentMode.COUNT) {
+        if (consentMode >= RoConsentMode.COUNT.toLong()) {
             return PlanLoadResult.Rejected("consent_mode 非法: $consentMode")
         }
 
         // ---- entries ----
-        val entries = ArrayList<RoSdkEntry>(entryCount)
-        val adapterIds = IntArray(entryCount)
-        for (i in 0 until entryCount) {
-            val base = staticOffset + STATIC_HEADER_SIZE + ENTRY_SIZE * i
+        val entries = ArrayList<RoSdkEntry>(entryCountInt)
+        val adapterIds = IntArray(entryCountInt)
+        for (i in 0 until entryCountInt) {
+            val base = staticOffset.toInt() + STATIC_HEADER_SIZE + ENTRY_SIZE * i
             val sdkId = readU32(bytes, base + 0)
             val adapterId = readU32(bytes, base + 4)
             val priority = readU32(bytes, base + 8)
@@ -167,36 +182,39 @@ object PlanLoader {
             val depsMask = readU32(bytes, base + 36)
             val entryFlags = readU32(bytes, base + 40)
 
-            if (sdkId > MAX_SDK_ID) {
+            if (sdkId > MAX_SDK_ID.toLong()) {
                 return PlanLoadResult.Rejected("sdk_id 越界: $sdkId")
             }
-            if (adapterId > MAX_ADAPTER_ID) {
+            if (adapterId > MAX_ADAPTER_ID.toLong()) {
                 return PlanLoadResult.Rejected("adapter_id 越界: $adapterId")
             }
-            if (trigger >= RoTrigger.COUNT) {
+            if (trigger >= RoTrigger.COUNT.toLong()) {
                 return PlanLoadResult.Rejected("trigger 非法: $trigger")
             }
-            if (requiresMask and REQUIRES_MASK_ALLOWED.inv() != 0) {
+            if (requiresMask and REQUIRES_MASK_UNKNOWN != 0L) {
                 return PlanLoadResult.Rejected("requires_mask 含未知位: $requiresMask")
             }
-            if (onConditionTimeout >= RoConditionTimeout.COUNT) {
+            if (onConditionTimeout >= RoConditionTimeout.COUNT.toLong()) {
                 return PlanLoadResult.Rejected("on_condition_timeout 非法: $onConditionTimeout")
             }
 
-            adapterIds[i] = adapterId
+            adapterIds[i] = adapterId.toInt()
             entries.add(
                 RoSdkEntry(
-                    sdkId = sdkId,
-                    priority = priority,
-                    trigger = trigger,
-                    requiresConsent = requiresMask and 1,
-                    requiresLogin = (requiresMask shr 1) and 1,
-                    onMainThread = onMainThread,
-                    timeoutMs = timeoutMs,
-                    conditionTimeoutMs = conditionTimeoutMs,
-                    onConditionTimeout = onConditionTimeout,
-                    depsMask = depsMask,
-                    enabled = entryFlags and 1,
+                    sdkId = sdkId.toInt(),
+                    // ⚠️ `priority` / `timeout_ms` / `deps_mask` 这类字段在 ABI 里就是 Int，
+                    //    这里 **显式截断**（与改动前的读法逐位一致）——它们没有取值域判定，
+                    //    u32 ≥ 2^31 的畸形值仍按「原样截断」处理（见交付报告里的跨端数值差说明）。
+                    priority = priority.toInt(),
+                    trigger = trigger.toInt(),
+                    requiresConsent = (requiresMask and 1L).toInt(),
+                    requiresLogin = ((requiresMask shr 1) and 1L).toInt(),
+                    onMainThread = onMainThread.toInt(),
+                    timeoutMs = timeoutMs.toInt(),
+                    conditionTimeoutMs = conditionTimeoutMs.toInt(),
+                    onConditionTimeout = onConditionTimeout.toInt(),
+                    depsMask = depsMask.toInt(),
+                    enabled = (entryFlags and 1L).toInt(),
                 ),
             )
         }
@@ -207,30 +225,33 @@ object PlanLoader {
             if (dynamicLen < 4) {
                 return PlanLoadResult.Rejected("动态段太短: $dynamicLen")
             }
-            val overrideCount = readU32(bytes, dynamicOffset)
-            val expectedDynamicLen = 4 + OVERRIDE_SIZE * overrideCount
+            val overrideCount = readU32(bytes, dynamicOffset.toInt())
+            // ⚠️ 同上：期望长度用 Long 算，避免 24 × u32 在 Int 里回绕。
+            val expectedDynamicLen = 4L + OVERRIDE_SIZE.toLong() * overrideCount
             if (dynamicLen != expectedDynamicLen) {
                 return PlanLoadResult.Rejected("dynamic_len 与 override_count 不匹配: $dynamicLen != $expectedDynamicLen")
             }
-            for (i in 0 until overrideCount) {
-                val base = dynamicOffset + 4 + OVERRIDE_SIZE * i
+            // 长度自洽 → override_count ≤ (dynamic_len - 4) / 24 → 转 Int 安全。
+            val overrideCountInt = overrideCount.toInt()
+            for (i in 0 until overrideCountInt) {
+                val base = dynamicOffset.toInt() + 4 + OVERRIDE_SIZE * i
                 val sdkId = readU32(bytes, base + 0)
                 val fieldMask = readU32(bytes, base + 4)
-                if (fieldMask and FIELD_MASK_ALLOWED.inv() != 0) {
+                if (fieldMask and FIELD_MASK_UNKNOWN != 0L) {
                     return PlanLoadResult.Rejected("动态段试图覆盖静态字段（field_mask=$fieldMask）")
                 }
-                val index = entries.indexOfFirst { it.sdkId == sdkId }
+                val index = entries.indexOfFirst { it.sdkId == sdkId.toInt() }
                 if (index < 0) {
                     return PlanLoadResult.Rejected("动态段覆盖了不存在的 sdk_id: $sdkId")
                 }
                 overrides.add(
                     Override(
-                        sdkId = sdkId,
-                        fieldMask = fieldMask,
-                        trigger = readU32(bytes, base + 8),
-                        priority = readU32(bytes, base + 12),
-                        enabled = readU32(bytes, base + 16),
-                        conditionTimeoutMs = readU32(bytes, base + 20),
+                        sdkId = sdkId.toInt(),
+                        fieldMask = fieldMask.toInt(),
+                        trigger = readU32(bytes, base + 8).toInt(),
+                        priority = readU32(bytes, base + 12).toInt(),
+                        enabled = readU32(bytes, base + 16).toInt(),
+                        conditionTimeoutMs = readU32(bytes, base + 20).toInt(),
                     ),
                 )
             }
@@ -252,20 +273,20 @@ object PlanLoader {
         val plan = RoPlan(
             entries = finalEntries,
             entryCount = finalEntries.size,
-            consentMode = consentMode,
-            consentTimeoutMs = consentTimeoutMs,
-            onTimeoutDeny = onTimeoutDeny,
-            initBudgetMs = budgetInitMs,
+            consentMode = consentMode.toInt(),
+            consentTimeoutMs = consentTimeoutMs.toInt(),
+            onTimeoutDeny = onTimeoutDeny.toInt(),
+            initBudgetMs = budgetInitMs.toInt(),
         )
         val header = PlanHeader(
             magic = magic,
             formatVersion = formatVersion,
             coreAbiVersion = coreAbiVersion,
-            flags = flags,
-            staticOffset = staticOffset,
-            staticLen = staticLen,
-            dynamicOffset = dynamicOffset,
-            dynamicLen = dynamicLen,
+            flags = flags.toInt(),
+            staticOffset = staticOffset.toInt(),
+            staticLen = staticLen.toInt(),
+            dynamicOffset = dynamicOffset.toInt(),
+            dynamicLen = dynamicLen.toInt(),
             planId = readHex(bytes, 28, 16),
             staticHash = expectedHash,
         )
@@ -285,11 +306,22 @@ object PlanLoader {
     private fun readU16(bytes: ByteArray, offset: Int): Int =
         (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
 
-    private fun readU32(bytes: ByteArray, offset: Int): Int =
-        (bytes[offset].toInt() and 0xFF) or
-            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
-            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
-            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    /**
+     * 读一个 **u32（无符号）**。
+     *
+     * ⚠️ **必须按无符号读**：Kotlin 的 `Int` 是有符号 32 位，
+     * 用 `shl 24` 拼装会在最高字节 ≥ 0x80 时读出 **负数**——
+     * 那会让「u32 ≥ 2^31」的畸形字段绕过取值域判定，长度算术也会回绕。
+     * 另外两端（TS 的 `getUint32`、Swift 的 `UInt32`）都是无符号的，
+     * 这里必须与它们 **同口径**。
+     *
+     * @return 取值 ∈ [0, 2^32-1]。
+     */
+    private fun readU32(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
 
     private fun readHex(bytes: ByteArray, offset: Int, length: Int): String {
         val sb = StringBuilder(length * 2)
