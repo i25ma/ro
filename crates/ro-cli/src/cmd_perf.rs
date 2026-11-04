@@ -128,8 +128,9 @@ pub fn run(args: PerfGateArgs, format: OutputFormat) -> Result<(), CommandError>
     };
 
     let raw = output::read_file(&args.report)?;
-    let text = String::from_utf8(raw)
-        .map_err(|e| CommandError::validation("malformed_report", format!("报告不是 UTF-8: {e}")))?;
+    let text = String::from_utf8(raw).map_err(|e| {
+        CommandError::validation("malformed_report", format!("报告不是 UTF-8: {e}"))
+    })?;
     let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
         CommandError::validation("malformed_report", format!("报告不是合法 JSON: {e}"))
     })?;
@@ -148,8 +149,14 @@ pub fn run(args: PerfGateArgs, format: OutputFormat) -> Result<(), CommandError>
             .and_then(|v| v.as_str())
             .unwrap_or("unknown")
             .to_string();
-        let delta = report.get("delta").cloned().unwrap_or(serde_json::Value::Null);
-        let stats = report.get("stats").cloned().unwrap_or(serde_json::Value::Null);
+        let delta = report
+            .get("delta")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let stats = report
+            .get("stats")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
 
         // --- increments -----------------------------------------------------
         for (delta_key, limit_key) in DELTA_MAPPING {
@@ -271,7 +278,10 @@ fn load_thresholds(path: Option<&PathBuf>) -> Result<Vec<(String, f64)>, Command
         CommandError::validation("malformed_thresholds", format!("阈值文件不是 UTF-8: {e}"))
     })?;
     let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).map_err(|e| {
-        CommandError::validation("malformed_thresholds", format!("阈值文件不是合法 YAML: {e}"))
+        CommandError::validation(
+            "malformed_thresholds",
+            format!("阈值文件不是合法 YAML: {e}"),
+        )
     })?;
 
     let mapping = match parsed {

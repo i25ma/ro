@@ -146,9 +146,17 @@ fn compare_entry(a: &DecodedEntry, b: &DecodedEntry, out: &mut Vec<FieldChange>)
             });
         }
     };
-    push("adapter_id", a.adapter_id.to_string(), b.adapter_id.to_string());
+    push(
+        "adapter_id",
+        a.adapter_id.to_string(),
+        b.adapter_id.to_string(),
+    );
     push("priority", a.priority.to_string(), b.priority.to_string());
-    push("trigger", trigger_name(a.trigger).to_string(), trigger_name(b.trigger).to_string());
+    push(
+        "trigger",
+        trigger_name(a.trigger).to_string(),
+        trigger_name(b.trigger).to_string(),
+    );
     push(
         "requires",
         requires_names(a.requires_mask).join(","),
@@ -173,7 +181,11 @@ fn compare_entry(a: &DecodedEntry, b: &DecodedEntry, out: &mut Vec<FieldChange>)
         a.on_main_thread.to_string(),
         b.on_main_thread.to_string(),
     );
-    push("timeout_ms", a.timeout_ms.to_string(), b.timeout_ms.to_string());
+    push(
+        "timeout_ms",
+        a.timeout_ms.to_string(),
+        b.timeout_ms.to_string(),
+    );
     push(
         "condition_timeout_ms",
         a.condition_timeout_ms.to_string(),
@@ -219,7 +231,10 @@ pub fn run_apply(args: ApplyArgs, format: OutputFormat) -> Result<(), CommandErr
     if args.platform != "android" && args.platform != "ios" {
         return Err(CommandError::validation(
             "bad_platform",
-            format!("`--platform` 只接受 android / ios，收到 `{}`", args.platform),
+            format!(
+                "`--platform` 只接受 android / ios，收到 `{}`",
+                args.platform
+            ),
         ));
     }
 
@@ -282,10 +297,6 @@ pub fn run_apply(args: ApplyArgs, format: OutputFormat) -> Result<(), CommandErr
 
 fn load_plan(path: &Path) -> Result<DecodedPlan, CommandError> {
     let bytes = output::read_file(path)?;
-    decode(&bytes).map_err(|e| {
-        CommandError::validation(
-            "malformed_plan",
-            format!("{}: {e}", path.display()),
-        )
-    })
+    decode(&bytes)
+        .map_err(|e| CommandError::validation("malformed_plan", format!("{}: {e}", path.display())))
 }

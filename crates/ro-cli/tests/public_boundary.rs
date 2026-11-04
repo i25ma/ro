@@ -177,8 +177,7 @@ fn cli_binary() -> PathBuf {
 #[test]
 fn binary_carries_no_private_repo_reference() {
     let bin = cli_binary();
-    let data = fs::read(&bin)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", bin.display()));
+    let data = fs::read(&bin).unwrap_or_else(|e| panic!("cannot read {}: {e}", bin.display()));
 
     let mut hits: Vec<String> = Vec::new();
     for variant in private_repo_variants() {
@@ -201,8 +200,7 @@ fn binary_carries_no_private_repo_reference() {
 #[test]
 fn binary_carries_no_judgement_field_names() {
     let bin = cli_binary();
-    let data = fs::read(&bin)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", bin.display()));
+    let data = fs::read(&bin).unwrap_or_else(|e| panic!("cannot read {}: {e}", bin.display()));
 
     let mut hits: Vec<&str> = Vec::new();
     for token in JUDGEMENT_TOKENS {
@@ -281,7 +279,11 @@ fn no_file_name_embeds_the_private_repo_name() {
     let variants = private_repo_variants();
     let mut hits: Vec<String> = Vec::new();
     for path in &files {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         for variant in &variants {
             if name.contains(variant.as_str()) {
                 let rel = path

@@ -56,8 +56,7 @@ fn load_manifest() -> Manifest {
     let path = repo_root().join("fixtures/source/manifest.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("cannot parse {}: {e}", path.display()))
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("cannot parse {}: {e}", path.display()))
 }
 
 fn verdict_name(v: Verdict) -> String {
@@ -180,11 +179,7 @@ fn no_fixture_exists_outside_the_manifest() {
         .collect();
     listed.sort();
 
-    let mut touched: Vec<String> = report
-        .findings
-        .iter()
-        .map(|f| f.file.clone())
-        .collect();
+    let mut touched: Vec<String> = report.findings.iter().map(|f| f.file.clone()).collect();
     touched.sort();
     touched.dedup();
 

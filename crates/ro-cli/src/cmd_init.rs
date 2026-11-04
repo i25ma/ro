@@ -188,12 +188,7 @@ pub fn run(args: InitArgs, format: OutputFormat) -> Result<(), CommandError> {
                     scan.files_scanned
                 );
                 for f in &found {
-                    eprintln!(
-                        "  · {:<20} {} ({})",
-                        f.id,
-                        f.coordinate,
-                        f.file
-                    );
+                    eprintln!("  · {:<20} {} ({})", f.id, f.coordinate, f.file);
                 }
             }
         }
@@ -297,7 +292,9 @@ fn render_template(found: &[FoundSdk], tables: &SpecTables, level: &str) -> Stri
         s.push_str("    onMainThread: false\n");
         s.push_str("    # 条件等待超时（毫秒）；0 = 不等待\n");
         s.push_str("    conditionTimeoutMs: 0\n");
-        s.push_str("    # 条件超时后的动作：skip | init_anyway（requires 含 consent 时只能 skip）\n");
+        s.push_str(
+            "    # 条件超时后的动作：skip | init_anyway（requires 含 consent 时只能 skip）\n",
+        );
         s.push_str("    onConditionTimeout: skip\n");
         s.push_str("    # 是否参与本次编排\n");
         s.push_str("    enabled: true\n");

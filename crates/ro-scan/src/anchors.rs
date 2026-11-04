@@ -185,7 +185,8 @@ fn find_method_call_after(text: &str, from: usize, method: &str) -> Option<usize
                 if depth == 0 {
                     let prev = if i > 0 { b[i - 1] } else { 0 };
                     let next = if i + 1 < b.len() { b[i + 1] } else { 0 };
-                    if prev != b'=' && prev != b'!' && prev != b'<' && prev != b'>' && next != b'=' {
+                    if prev != b'=' && prev != b'!' && prev != b'<' && prev != b'>' && next != b'='
+                    {
                         return None;
                     }
                 }
@@ -288,7 +289,10 @@ mod tests {
     fn ignores_comments_and_strings() {
         let src = "// AppsFlyerLib.init(cfg)\nval s = \"AppsFlyerLib.init(cfg)\"\n";
         let hits = find_anchor_calls(src, &sdks(), Some("android"), QuoteStyle::Char);
-        assert!(hits.is_empty(), "comments and strings must not match: {hits:?}");
+        assert!(
+            hits.is_empty(),
+            "comments and strings must not match: {hits:?}"
+        );
     }
 
     #[test]

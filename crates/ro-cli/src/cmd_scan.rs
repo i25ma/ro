@@ -132,12 +132,7 @@ pub fn run(args: BypassScanArgs, format: OutputFormat) -> Result<(), CommandErro
                     };
                     eprintln!(
                         "[{tag}] {}:{}:{}  {} · {} (sdk_id={})",
-                        f.file,
-                        f.line,
-                        f.column,
-                        f.snippet,
-                        f.display_name,
-                        f.sdk_id
+                        f.file, f.line, f.column, f.snippet, f.display_name, f.sdk_id
                     );
                     eprintln!("        {}", f.note);
                 }

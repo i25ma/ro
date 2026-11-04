@@ -119,7 +119,12 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn new(code: ErrorCode, path: impl Into<String>, file: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn new(
+        code: ErrorCode,
+        path: impl Into<String>,
+        file: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Diagnostic {
             code,
             path: path.into(),
@@ -179,7 +184,9 @@ impl BuildError {
     }
 
     pub fn single(d: Diagnostic) -> Self {
-        BuildError { diagnostics: vec![d] }
+        BuildError {
+            diagnostics: vec![d],
+        }
     }
 
     pub fn is_empty(&self) -> bool {

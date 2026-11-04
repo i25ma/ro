@@ -110,10 +110,7 @@ fn resolve_inner(
         ));
     }
 
-    let base_path = path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(&rel);
+    let base_path = path.parent().unwrap_or_else(|| Path::new(".")).join(&rel);
     if !base_path.exists() {
         return Err(BuildError::single(
             Diagnostic::new(
@@ -239,11 +236,10 @@ pub fn inheritance_chain(path: &Path) -> Vec<PathBuf> {
         }
         chain.push(current.clone());
         let Ok(doc) = parse_file(&current) else { break };
-        let Some(rel) = doc.get("extends").and_then(|v| v.as_str()) else { break };
-        let next = current
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(rel);
+        let Some(rel) = doc.get("extends").and_then(|v| v.as_str()) else {
+            break;
+        };
+        let next = current.parent().unwrap_or_else(|| Path::new(".")).join(rel);
         if !next.exists() {
             break;
         }

@@ -132,8 +132,8 @@ pub fn run(args: UploadArgs, format: OutputFormat) -> Result<(), CommandError> {
         Ok(resp) => {
             let status = resp.status();
             let text = resp.into_string().unwrap_or_default();
-            let parsed: serde_json::Value = serde_json::from_str(&text)
-                .unwrap_or_else(|_| serde_json::json!({ "raw": text }));
+            let parsed: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({ "raw": text }));
             let payload = UploadPayload {
                 ok: true,
                 dry_run: false,
@@ -145,7 +145,10 @@ pub fn run(args: UploadArgs, format: OutputFormat) -> Result<(), CommandError> {
                 OutputFormat::Json => output::emit("upload", payload),
                 OutputFormat::Text => {
                     eprintln!("上传成功（HTTP {status}）。");
-                    eprintln!("{}", serde_json::to_string_pretty(&parsed).unwrap_or_default());
+                    eprintln!(
+                        "{}",
+                        serde_json::to_string_pretty(&parsed).unwrap_or_default()
+                    );
                 }
             }
             Ok(())
@@ -153,8 +156,8 @@ pub fn run(args: UploadArgs, format: OutputFormat) -> Result<(), CommandError> {
         Err(ureq::Error::Status(status, resp)) => {
             // 4xx / 5xx with a body: the protocol defines `error.code`.
             let text = resp.into_string().unwrap_or_default();
-            let parsed: serde_json::Value = serde_json::from_str(&text)
-                .unwrap_or_else(|_| serde_json::json!({ "raw": text }));
+            let parsed: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({ "raw": text }));
             let kind = parsed
                 .get("error")
                 .and_then(|e| e.get("code"))
@@ -167,8 +170,10 @@ pub fn run(args: UploadArgs, format: OutputFormat) -> Result<(), CommandError> {
                 .and_then(|m| m.as_str())
                 .unwrap_or("服务端拒绝了请求")
                 .to_string();
-            Err(CommandError::validation(&kind, format!("HTTP {status}: {message}"))
-                .with_details(parsed))
+            Err(
+                CommandError::validation(&kind, format!("HTTP {status}: {message}"))
+                    .with_details(parsed),
+            )
         }
         Err(e) => Err(CommandError::io(format!("上传失败: {e}"))),
     }
@@ -242,8 +247,7 @@ fn build_request(
 
 /// Standard base64 with padding.
 fn base64_encode(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b0 = chunk[0] as u32;

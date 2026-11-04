@@ -280,11 +280,7 @@ impl GateWhitelist {
     /// Only a segment that is itself a role keyword (`adapters`, `adapter`,
     /// `core`, `runtime`) acts as a base - a customer project called `mygame`
     /// changes nothing.
-    pub fn classify_role_with_base(
-        &self,
-        rel_path: &str,
-        base_segment: Option<&str>,
-    ) -> FileRole {
+    pub fn classify_role_with_base(&self, rel_path: &str, base_segment: Option<&str>) -> FileRole {
         if let Some(base) = base_segment {
             for rule in &self.role_rules {
                 if rule.path_segments.iter().any(|s| s == base) {
@@ -527,7 +523,8 @@ mod tests {
     #[test]
     fn the_ro_orchestrator_symbol_is_a_compliant_shape() {
         let w = wl();
-        let masked = "RoOrchestrator.instance.install(context, planBytes)\n    AppsFlyerLib.init(cfg)";
+        let masked =
+            "RoOrchestrator.instance.install(context, planBytes)\n    AppsFlyerLib.init(cfg)";
         let offset = masked.find("AppsFlyerLib").unwrap();
         let d = w.evaluate(masked, offset, "app/src/main/java/GameActivity.kt");
         assert_eq!(d.verdict, Verdict::Compliant);
@@ -539,7 +536,8 @@ mod tests {
         // `ROOrchestrator` is the Swift spelling. A case-sensitive whole-identifier
         // match on `RoOrchestrator` alone would NOT catch it.
         let w = wl();
-        let masked = "ROOrchestrator.shared.install(plan: data)\n    AppsFlyerLib.start(with: options)";
+        let masked =
+            "ROOrchestrator.shared.install(plan: data)\n    AppsFlyerLib.start(with: options)";
         let offset = masked.find("AppsFlyerLib").unwrap();
         let d = w.evaluate(masked, offset, "app/ios/AppDelegate.swift");
         assert_eq!(d.verdict, Verdict::Compliant);
@@ -607,14 +605,20 @@ mod tests {
         // `DENIED` and initialising anyway is exactly the bypass we want to catch.
         let masked = "if (RoConsent.DENIED == s) {\n    AppsFlyerLib.init(cfg)\n}";
         let offset = masked.find("AppsFlyerLib").unwrap();
-        assert_eq!(w.evaluate(masked, offset, "app/x.kt").verdict, Verdict::Bypass);
+        assert_eq!(
+            w.evaluate(masked, offset, "app/x.kt").verdict,
+            Verdict::Bypass
+        );
     }
 
     #[test]
     fn identifier_matching_respects_word_boundaries() {
         assert!(contains_identifier("val g = gate", "gate"));
         assert!(contains_identifier("orchestrator.gate.open()", "gate"));
-        assert!(!contains_identifier("class AppDelegate: NSObject {", "gate"));
+        assert!(!contains_identifier(
+            "class AppDelegate: NSObject {",
+            "gate"
+        ));
         assert!(!contains_identifier("propagate(x)", "gate"));
         assert!(contains_identifier("RoGate.isConsentGranted()", "RoGate"));
         assert!(!contains_identifier("RoGate.isConsentGranted()", "gate"));
@@ -622,7 +626,11 @@ mod tests {
 
     #[test]
     fn qualified_matching_respects_word_boundaries() {
-        assert!(contains_qualified("RoConsent.GRANTED", "RoConsent.GRANTED", false));
+        assert!(contains_qualified(
+            "RoConsent.GRANTED",
+            "RoConsent.GRANTED",
+            false
+        ));
         assert!(!contains_qualified(
             "MyRoConsent.GRANTED",
             "RoConsent.GRANTED",

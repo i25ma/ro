@@ -63,7 +63,11 @@ fn prune(value: &serde_json::Value) -> serde_json::Value {
 fn main() {
     let manifest_dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let source = manifest_dir.join("..").join("..").join("spec").join("gate-whitelist.json");
+    let source = manifest_dir
+        .join("..")
+        .join("..")
+        .join("spec")
+        .join("gate-whitelist.json");
     println!("cargo:rerun-if-changed={}", source.display());
 
     let raw = std::fs::read_to_string(&source)

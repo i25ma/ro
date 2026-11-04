@@ -123,7 +123,10 @@ fn declared_types(source: &str) -> Vec<String> {
             continue;
         }
         // A keyword must not be the tail of a longer word (`myclass`).
-        if words[pos].len() != "class".len() && words[pos].len() != "interface".len() && words[pos].len() != "object".len() {
+        if words[pos].len() != "class".len()
+            && words[pos].len() != "interface".len()
+            && words[pos].len() != "object".len()
+        {
             continue;
         }
         out.push(name);
@@ -160,10 +163,7 @@ fn the_adapter_spi_is_declared_in_exactly_one_place() {
             .replace('\\', "/");
         spi_files.push(rel.clone());
         for name in declared_types(&source) {
-            declarations
-                .entry(name)
-                .or_default()
-                .push(rel.clone());
+            declarations.entry(name).or_default().push(rel.clone());
         }
     }
 

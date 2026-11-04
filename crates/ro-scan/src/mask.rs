@@ -247,7 +247,10 @@ pub fn line_col(text: &str, offset: usize) -> (u32, u32) {
 pub fn line_text(text: &str, offset: usize) -> String {
     let offset = offset.min(text.len());
     let start = text[..offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let end = text[offset..].find('\n').map(|i| offset + i).unwrap_or(text.len());
+    let end = text[offset..]
+        .find('\n')
+        .map(|i| offset + i)
+        .unwrap_or(text.len());
     text[start..end].trim().to_string()
 }
 

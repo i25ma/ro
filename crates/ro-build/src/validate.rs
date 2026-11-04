@@ -50,11 +50,7 @@ impl<'a> Validator<'a> {
         let mapping = match doc {
             Value::Mapping(m) => m.clone(),
             _ => {
-                self.err(
-                    ErrorCode::E001,
-                    "",
-                    "document root must be a mapping",
-                );
+                self.err(ErrorCode::E001, "", "document root must be a mapping");
                 return Err(BuildError::new(self.diags));
             }
         };
@@ -85,11 +81,7 @@ impl<'a> Validator<'a> {
                 1
             }
             None => {
-                self.err(
-                    ErrorCode::E001,
-                    "version",
-                    "version is required",
-                );
+                self.err(ErrorCode::E001, "version", "version is required");
                 1
             }
         };
@@ -348,7 +340,10 @@ impl<'a> Validator<'a> {
                 let suggestion = match self.tables.adapters_for_sdk(sdk_enum.sdk_id) {
                     list if !list.is_empty() => format!(
                         "adapters registered for `{id}`: {}",
-                        list.iter().map(|a| a.artifact.as_str()).collect::<Vec<_>>().join(", ")
+                        list.iter()
+                            .map(|a| a.artifact.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ),
                     _ => format!("no adapter is registered for `{id}`"),
                 };
@@ -597,13 +592,7 @@ impl<'a> Validator<'a> {
 
     // ------------------------------------------------------------- primitives
 
-    fn u32_field(
-        &mut self,
-        m: &Mapping,
-        path_base: &str,
-        key: &str,
-        default: u32,
-    ) -> u32 {
+    fn u32_field(&mut self, m: &Mapping, path_base: &str, key: &str, default: u32) -> u32 {
         let path = format!("{path_base}.{key}");
         match m.get(key) {
             None => default,

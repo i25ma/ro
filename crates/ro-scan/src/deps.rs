@@ -133,20 +133,12 @@ pub fn scan_project(root: &Path, sdks: &[SdkEnumEntry]) -> DependencyScan {
 
         for sdk in sdks {
             let candidates: Vec<&str> = match ecosystem {
-                Ecosystem::Gradle | Ecosystem::VersionCatalog => sdk
-                    .coordinates
-                    .maven
-                    .as_deref()
-                    .into_iter()
-                    .collect(),
+                Ecosystem::Gradle | Ecosystem::VersionCatalog => {
+                    sdk.coordinates.maven.as_deref().into_iter().collect()
+                }
                 Ecosystem::CocoaPods => sdk.coordinates.cocoapods.as_deref().into_iter().collect(),
                 Ecosystem::SwiftPm => {
-                    let mut v: Vec<&str> = sdk
-                        .coordinates
-                        .swiftpm
-                        .as_deref()
-                        .into_iter()
-                        .collect();
+                    let mut v: Vec<&str> = sdk.coordinates.swiftpm.as_deref().into_iter().collect();
                     if v.is_empty() {
                         v.extend(sdk.coordinates.cocoapods.as_deref());
                     }
@@ -172,15 +164,15 @@ pub fn scan_project(root: &Path, sdks: &[SdkEnumEntry]) -> DependencyScan {
         }
     }
 
+    result.hits.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then(a.line.cmp(&b.line))
+            .then(a.sdk_id.cmp(&b.sdk_id))
+    });
     result
         .hits
-        .sort_by(|a, b| {
-            a.file
-                .cmp(&b.file)
-                .then(a.line.cmp(&b.line))
-                .then(a.sdk_id.cmp(&b.sdk_id))
-        });
-    result.hits.dedup_by(|a, b| a.file == b.file && a.sdk_id == b.sdk_id);
+        .dedup_by(|a, b| a.file == b.file && a.sdk_id == b.sdk_id);
     result
 }
 
@@ -323,7 +315,11 @@ mod tests {
     fn finds_swiftpm_url() {
         let text = ".package(url: \"https://github.com/appsflyer/AppsFlyerFramework.git\", from: \"6.13.0\")";
         let masked = mask_with(text, QuoteStyle::Char, MaskMode::CommentsOnly);
-        assert!(find_coordinate(&masked, "https://github.com/appsflyer/AppsFlyerFramework.git").is_some());
+        assert!(find_coordinate(
+            &masked,
+            "https://github.com/appsflyer/AppsFlyerFramework.git"
+        )
+        .is_some());
     }
 
     #[test]

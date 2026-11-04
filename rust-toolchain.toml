@@ -1,0 +1,23 @@
+# Rust 工具链版本 —— **唯一真源**。
+#
+# ⚠️ **为什么必须钉版本**：
+#    CI 的 `rust` 作业第一步就是 `cargo fmt --all -- --check`，
+#    而 **rustfmt 的输出会随版本变化** —— 工具链一旦跟着 `stable` 漂，
+#    这道门禁就会「因为工具链升级」变红，而**红的原因与代码无关**；
+#    更糟的是：**谁在本机跑过 `cargo fmt`，谁的版本就成了事实标准**，
+#    别人 pull 下来看到的是一片与代码无关的红。
+#    → 版本钉在这里，CI 与本机读**同一份文件**。
+#
+# ⚠️ **升级方式（别顺手改）**：
+#    改 `channel` 的**同一个 commit** 里跑一遍 `cargo fmt --all`，
+#    把格式变化一起提交 —— 否则新版本会把门禁打红，而红的只是格式。
+#
+# `components` 的作用：rustup 在**自动安装**这个版本时一并装上 rustfmt / clippy，
+# 所以 CI 里 `cargo fmt` / `cargo clippy` 不会缺组件。
+#
+# ⚠️ 这**不是** MSRV 声明：crate 对使用者的最低支持版本由各 crate 的
+#    `rust-version` 字段决定（workspace 目前写的是 1.80）。
+#    这里钉的是**开发与 CI 用的工具链**，两者是不同的问题。
+[toolchain]
+channel = "1.94.1"
+components = ["rustfmt", "clippy"]

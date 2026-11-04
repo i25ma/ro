@@ -86,7 +86,10 @@ impl CommandError {
                         "details": self.details,
                     }
                 });
-                println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).unwrap_or_default()
+                );
             }
             OutputFormat::Text => {
                 eprintln!("错误[{}]: {}", self.kind, self.message);
@@ -153,9 +156,8 @@ pub fn uuid(bytes: &[u8; 16]) -> String {
 pub fn write_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), CommandError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                CommandError::io(format!("无法创建目录 {}: {e}", parent.display()))
-            })?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| CommandError::io(format!("无法创建目录 {}: {e}", parent.display())))?;
         }
     }
     std::fs::write(path, bytes)

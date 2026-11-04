@@ -43,15 +43,20 @@ fn cli() -> Command {
 #[test]
 fn the_cli_and_the_library_agree_byte_for_byte() {
     let input = golden_dir().join("v002_full_fields").join("input.yaml");
-    let out = cli().arg("build").arg(&input).output().expect("the CLI must run");
+    let out = cli()
+        .arg("build")
+        .arg(&input)
+        .output()
+        .expect("the CLI must run");
     assert!(
         out.status.success(),
         "the CLI failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let expected = std::fs::read_to_string(golden_dir().join("v002_full_fields").join("expect.sha256"))
-        .expect("expect.sha256 must exist");
+    let expected =
+        std::fs::read_to_string(golden_dir().join("v002_full_fields").join("expect.sha256"))
+            .expect("expect.sha256 must exist");
     assert_eq!(
         sha256_hex(&out.stdout),
         expected.trim(),
@@ -110,7 +115,11 @@ fn building_the_same_input_ten_times_yields_identical_bytes() {
     let input = golden_dir().join("v002_full_fields").join("input.yaml");
     let mut first: Option<String> = None;
     for i in 0..10 {
-        let out = cli().arg("build").arg(&input).output().expect("the CLI must run");
+        let out = cli()
+            .arg("build")
+            .arg(&input)
+            .output()
+            .expect("the CLI must run");
         assert!(out.status.success(), "build #{i} failed");
         let sha = sha256_hex(&out.stdout);
         match &first {
@@ -127,7 +136,11 @@ fn the_exit_code_is_the_ci_gate() {
         .join("errors")
         .join("e003_bad_enum")
         .join("input.yaml");
-    let out = cli().arg("build").arg(&broken).output().expect("the CLI must run");
+    let out = cli()
+        .arg("build")
+        .arg(&broken)
+        .output()
+        .expect("the CLI must run");
     assert_eq!(
         out.status.code(),
         Some(1),
@@ -140,11 +153,19 @@ fn the_exit_code_is_the_ci_gate() {
         .arg(golden_dir().join("does-not-exist.yaml"))
         .output()
         .expect("the CLI must run");
-    assert_eq!(out.status.code(), Some(2), "an I/O failure must exit with 2");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "an I/O failure must exit with 2"
+    );
 
     // A good config -> exit code 0.
     let good = golden_dir().join("v001_minimal").join("input.yaml");
-    let out = cli().arg("build").arg(&good).output().expect("the CLI must run");
+    let out = cli()
+        .arg("build")
+        .arg(&good)
+        .output()
+        .expect("the CLI must run");
     assert_eq!(out.status.code(), Some(0));
 }
 

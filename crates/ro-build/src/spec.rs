@@ -96,8 +96,8 @@ impl SpecTables {
     pub fn load() -> Result<Self, String> {
         let sdk_file: SdkEnumFile =
             serde_json::from_str(SDK_ENUM_JSON).map_err(|e| format!("sdk-enum.json: {e}"))?;
-        let adapter_file: AdapterEnumFile =
-            serde_json::from_str(ADAPTER_ENUM_JSON).map_err(|e| format!("adapter-enum.json: {e}"))?;
+        let adapter_file: AdapterEnumFile = serde_json::from_str(ADAPTER_ENUM_JSON)
+            .map_err(|e| format!("adapter-enum.json: {e}"))?;
 
         let mut by_sdk_id = HashMap::new();
         for s in &sdk_file.sdks {
@@ -116,7 +116,10 @@ impl SpecTables {
         let mut adapters_by_sdk: HashMap<u32, Vec<AdapterEnumEntry>> = HashMap::new();
         for a in &adapter_file.adapters {
             if by_adapter.insert(a.artifact.clone(), a.clone()).is_some() {
-                return Err(format!("duplicate adapter in adapter-enum.json: {}", a.artifact));
+                return Err(format!(
+                    "duplicate adapter in adapter-enum.json: {}",
+                    a.artifact
+                ));
             }
             if a.adapter_id > adapter_file.max_adapter_id {
                 return Err(format!(
@@ -151,7 +154,11 @@ impl SpecTables {
 
     /// All known adapter artifact names, in enum order.
     pub fn adapter_names(&self) -> Vec<&str> {
-        self.adapter_file.adapters.iter().map(|a| a.artifact.as_str()).collect()
+        self.adapter_file
+            .adapters
+            .iter()
+            .map(|a| a.artifact.as_str())
+            .collect()
     }
 
     /// Adapters registered for a given sdk id.

@@ -270,7 +270,8 @@ fn variants_v1_to_v6_are_byte_identical_and_v8_is_not() {
     let m = manifest();
 
     // Each variant names the vector it is compared against.
-    let mut parent_shas: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut parent_shas: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
 
     for (dir, spec) in m["variants"].as_object().expect("variants map") {
         let parent_name = spec["parent"].as_str().expect("a parent must be named");

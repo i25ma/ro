@@ -57,10 +57,22 @@ jobs:
           - windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 安装 Rust 工具链
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # ⚠️ 工具链版本**只写在 rust-toolchain.toml 一处**（唯一真源）——
+      #    这里不写死版本号：写死两处就等于给「版本漂移」开了口子
+      #    （版本号会漂、且两处漂得不一样）。
+      #    `rust-toolchain.toml` 是 rustup 的**目录覆盖**，所以本作业里
+      #    任何一次 `cargo` / `cargo fmt` 用的都是钉住的那个版本。
+      - name: 安装 Rust 工具链（版本以 rust-toolchain.toml 为唯一真源）
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [ -z "$channel" ]; then
+            echo "::error::rust-toolchain.toml 里读不到 channel —— 工具链版本将无从确定"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --component rustfmt --component clippy --no-self-update
+          rustup show active-toolchain
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
       - name: cargo clippy
@@ -284,7 +296,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 安装 Rust 工具链（供断言 ① 扫描已构建产物）
-        uses: dtolnay/rust-toolchain@stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [ -z "$channel" ]; then
+            echo "::error::rust-toolchain.toml 里读不到 channel —— 工具链版本将无从确定"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --component rustfmt --component clippy --no-self-update
       - name: 构建 ro-cli（供符号扫描）
         continue-on-error: true
         run: cargo build --release -p ro-cli
@@ -512,7 +532,16 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: 安装 Rust 工具链（版本以 rust-toolchain.toml 为唯一真源）
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [ -z "$channel" ]; then
+            echo "::error::rust-toolchain.toml 里读不到 channel —— 工具链版本将无从确定"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --component rustfmt --component clippy --no-self-update
       - name: 选择构建输入
         id: fixture
         run: |
@@ -618,9 +647,16 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: 安装 Rust 工具链（版本以 rust-toolchain.toml 为唯一真源）
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [ -z "$channel" ]; then
+            echo "::error::rust-toolchain.toml 里读不到 channel —— 工具链版本将无从确定"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --component rustfmt --component clippy --target "${{ matrix.target }}" --no-self-update
       - name: 构建
         run: cargo build --release -p ro-cli --target ${{ matrix.target }}
       - name: 收集产物

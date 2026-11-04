@@ -88,7 +88,8 @@ pub fn run_build(args: BuildArgs, format: OutputFormat) -> Result<(), CommandErr
     // The output contract: in JSON mode the binary must not go to stdout.
     if format == OutputFormat::Json && args.out.is_none() {
         return Err(CommandError::io(
-            "`--format json` 必须配合 `--out`：JSON 输出走 stdout，plan.bin 也走 stdout 会互相污染".to_string(),
+            "`--format json` 必须配合 `--out`：JSON 输出走 stdout，plan.bin 也走 stdout 会互相污染"
+                .to_string(),
         ));
     }
 
@@ -248,7 +249,8 @@ struct SdkSummary {
 pub fn run_plan(args: PlanArgs, format: OutputFormat) -> Result<(), CommandError> {
     let PlanCommand::List { plan } = args.command;
     let bytes = output::read_file(&plan)?;
-    let decoded = decode(&bytes).map_err(|e| CommandError::validation("malformed_plan", e.to_string()))?;
+    let decoded =
+        decode(&bytes).map_err(|e| CommandError::validation("malformed_plan", e.to_string()))?;
 
     let payload = PlanListPayload {
         plan: plan.display().to_string(),
@@ -389,7 +391,10 @@ fn plan_summary(out: &BuildOutput) -> String {
 fn print_plan_summary(plan: &DecodedPlan, path: &str) {
     println!("plan: {path}");
     println!("  plan_id:        {}", output::uuid(&plan.header.plan_id));
-    println!("  static_hash:    {}", output::hex(&plan.header.static_hash));
+    println!(
+        "  static_hash:    {}",
+        output::hex(&plan.header.static_hash)
+    );
     println!(
         "  format_version: {}   core_abi_version: {}",
         plan.header.format_version, plan.header.core_abi_version
@@ -414,8 +419,7 @@ fn print_plan_summary(plan: &DecodedPlan, path: &str) {
         let deps = if deps.is_empty() {
             "-".to_string()
         } else {
-            deps
-                .iter()
+            deps.iter()
                 .map(|d| d.to_string())
                 .collect::<Vec<_>>()
                 .join(",")

@@ -189,19 +189,18 @@ pub fn scan_bypass(root: &Path, sdks: &[SdkEnumEntry], platform: Option<&str>) -
         }
     }
 
-    report
-        .findings
-        .sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)).then(a.sdk_id.cmp(&b.sdk_id)));
+    report.findings.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then(a.line.cmp(&b.line))
+            .then(a.sdk_id.cmp(&b.sdk_id))
+    });
     report
 }
 
 /// The distinct SDK ids that have at least one bypass finding.
 pub fn bypassed_sdk_ids(report: &BypassReport) -> BTreeSet<u32> {
-    report
-        .bypasses()
-        .into_iter()
-        .map(|f| f.sdk_id)
-        .collect()
+    report.bypasses().into_iter().map(|f| f.sdk_id).collect()
 }
 
 fn collect_source_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -267,7 +266,9 @@ fn decide_with_base(
 
 /// How many lines above a call site the whitelist inspects.
 fn lookback_lines() -> usize {
-    GateWhitelist::shared().map(|w| w.lookback_lines()).unwrap_or(8)
+    GateWhitelist::shared()
+        .map(|w| w.lookback_lines())
+        .unwrap_or(8)
 }
 
 /// The human-readable explanation for a decision.

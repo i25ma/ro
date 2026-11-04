@@ -96,7 +96,8 @@ fn embed(spec_dir: &Path, out_dir: &Path, file_name: &str) {
 }
 
 fn main() {
-    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let spec_dir = manifest_dir.join("..").join("..").join("spec");
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     embed(&spec_dir, &out_dir, "sdk-enum.json");

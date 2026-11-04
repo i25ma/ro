@@ -16,13 +16,7 @@ pub const BUDGET_FIELDS: &[&str] = &[
     "sizeBudgetKb",
     "initTimeoutMs",
 ];
-pub const CONSENT_FIELDS: &[&str] = &[
-    "mode",
-    "timeoutMs",
-    "onTimeout",
-    "onDeny",
-    "onRevoke",
-];
+pub const CONSENT_FIELDS: &[&str] = &["mode", "timeoutMs", "onTimeout", "onDeny", "onRevoke"];
 pub const SDK_FIELDS: &[&str] = &[
     "id",
     "adapter",
@@ -57,11 +51,19 @@ pub fn parse_file(path: &Path) -> Result<Value, BuildError> {
 pub fn parse_str(text: &str, path: &Path) -> Result<Value, BuildError> {
     let file = path.display().to_string();
     let value: Value = serde_yaml_ng::from_str(text).map_err(|e| {
-        let loc = e.location().map(|l| (l.line() as u32, l.column() as u32)).unwrap_or((0, 0));
+        let loc = e
+            .location()
+            .map(|l| (l.line() as u32, l.column() as u32))
+            .unwrap_or((0, 0));
         BuildError::single(
-            Diagnostic::new(ErrorCode::E001, "", file.clone(), format!("invalid YAML: {e}"))
-                .at(loc.0, loc.1)
-                .with_suggestion("check indentation, quoting and the '-' list markers"),
+            Diagnostic::new(
+                ErrorCode::E001,
+                "",
+                file.clone(),
+                format!("invalid YAML: {e}"),
+            )
+            .at(loc.0, loc.1)
+            .with_suggestion("check indentation, quoting and the '-' list markers"),
         )
     })?;
 
@@ -114,14 +116,12 @@ pub fn check_unknown_fields(
         let key = match k {
             Value::String(s) => s.as_str(),
             other => {
-                diags.push(
-                    Diagnostic::new(
-                        ErrorCode::E002,
-                        path,
-                        file,
-                        format!("field name must be a string, found {}", kind_of(other)),
-                    ),
-                );
+                diags.push(Diagnostic::new(
+                    ErrorCode::E002,
+                    path,
+                    file,
+                    format!("field name must be a string, found {}", kind_of(other)),
+                ));
                 continue;
             }
         };
@@ -145,10 +145,7 @@ pub fn check_unknown_fields(
             )
             .with_actual(key.to_string());
             let d = if suggestion.is_empty() {
-                d.with_suggestion(format!(
-                    "allowed fields here: {}",
-                    allowed.join(", ")
-                ))
+                d.with_suggestion(format!("allowed fields here: {}", allowed.join(", ")))
             } else {
                 d.with_suggestion(format!("did you mean: {}?", suggestion.join(", ")))
             };
