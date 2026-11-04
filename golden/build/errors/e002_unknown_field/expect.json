@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "notARealField",
+    "code": "E002",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "unknown field `notARealField`",
+    "path": "notARealField",
+    "suggestion": "allowed fields here: version, extends, budgets, consent, sdks"
+  }
+]

@@ -1,0 +1,4 @@
+extends: ./does-not-exist.yaml
+version: 1
+sdks:
+  - id: appsflyer

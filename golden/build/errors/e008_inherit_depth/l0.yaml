@@ -1,0 +1,3 @@
+extends: ./l1.yaml
+sdks:
+  - id: appsflyer

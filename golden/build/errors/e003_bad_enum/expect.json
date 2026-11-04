@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "whenever",
+    "code": "E003",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "illegal trigger",
+    "path": "sdks[0].trigger",
+    "suggestion": "allowed values: consent, firstFrame, idle, manual"
+  }
+]

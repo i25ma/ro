@@ -1,0 +1,3 @@
+version: 1
+sdks:
+  - id: definitely_not_an_sdk

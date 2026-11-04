@@ -202,11 +202,27 @@ fn error_vectors_produce_the_expected_diagnostics() {
         );
 
         match read_json(&expect_path) {
-            Some(expected) => assert_eq!(
-                expected,
-                diags,
-                "{name}: the diagnostics changed. If this is intended, re-bless with RO_BLESS=1."
-            ),
+            Some(expected) if expected == diags => {
+                // Unchanged - nothing to do.
+            }
+            Some(_) => {
+                // Changed. Blessing means "the new diagnostics are the truth".
+                //
+                // ⚠️ **This arm used to be missing.** Blessing only happened when the
+                //    expectation file was **absent**, so a **changed** expectation could
+                //    not be re-blessed at all - while the panic message said
+                //    "re-bless with RO_BLESS=1". The recovery procedure the message
+                //    pointed at did not exist.
+                //    → A frozen vector that legitimately changes (for example because
+                //      the SDK enum table gained an entry, which changes the
+                //      "known ids: ..." suggestion of E009) had to be re-blessed by
+                //      **deleting the file by hand** - a step nothing mentioned.
+                assert!(
+                    bless,
+                    "{name}: the diagnostics changed. If this is intended, re-bless with RO_BLESS=1."
+                );
+                write_json(&expect_path, &diags);
+            }
             None => {
                 assert!(bless, "{name}: expect.json is missing");
                 write_json(&expect_path, &diags);

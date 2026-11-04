@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "consent",
+    "code": "E005",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "duplicate condition `consent`",
+    "path": "sdks[0].requires[1]",
+    "suggestion": "each condition may appear only once"
+  }
+]

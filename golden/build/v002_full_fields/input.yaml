@@ -1,0 +1,46 @@
+version: 1
+budgets:
+  coldStartP95Ms: 1800
+  initBudgetMs: 400
+  sizeBudgetKb: 280
+  initTimeoutMs: 250
+consent:
+  mode: cmp
+  timeoutMs: 900
+  onTimeout: deny
+  onDeny: skip
+  onRevoke: skip
+sdks:
+  - id: appsflyer
+    adapter: ro-adapter-appsflyer-android
+    priority: 10
+    trigger: consent
+    requires: [consent]
+    dependsOn: []
+    conditionTimeoutMs: 0
+    onConditionTimeout: skip
+    onMainThread: false
+    timeoutMs: 200
+    enabled: true
+  - id: max
+    adapter: ro-adapter-max-android
+    priority: 20
+    trigger: idle
+    requires: [consent]
+    dependsOn: []
+    conditionTimeoutMs: 0
+    onConditionTimeout: skip
+    onMainThread: false
+    timeoutMs: 300
+    enabled: true
+  - id: onesignal
+    adapter: ro-adapter-onesignal-android
+    priority: 30
+    trigger: firstFrame
+    requires: []
+    dependsOn: []
+    conditionTimeoutMs: 0
+    onConditionTimeout: skip
+    onMainThread: false
+    timeoutMs: 150
+    enabled: true

@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "100",
+    "code": "E011",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "total init budget is smaller than a single SDK timeout",
+    "path": "budgets.initBudgetMs",
+    "suggestion": "initBudgetMs must be >= initTimeoutMs (300), otherwise a single SDK could consume the whole budget"
+  }
+]

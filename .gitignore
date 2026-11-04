@@ -6,6 +6,17 @@
 # Gradle / Kotlin / JVM
 .gradle/
 build/
+# ⚠️ **`golden/build/` 不是 Gradle 的输出目录** —— 它是 plan 构建器的**冻结字节契约语料**
+#    （`crates/ro-build/tests/golden_build.rs` 与 `crates/ro-cli/tests/process_determinism.rs`
+#    读它；`crates/ro-plan-format/src/lib.rs` 明说「the golden vectors in `golden/build/`
+#    are the arbiter」）。
+#
+#    上面的 `build/` 匹配**任意层级**名为 `build` 的目录 → **连它一起忽略** →
+#    那些测试在 CI 上根本跑不起来（`cannot read .../golden/build/manifest.json`）。
+#    而 `git status` **不显示**被忽略的文件、`git add -A` 也**不添加**它们 →
+#    整份语料就这么**静默**地没进仓，没有任何一处会报红。
+#    → 显式放行。（下面 `!golden/**/*.bin` 是同一件事的另一半。）
+!golden/build/
 !gradle/wrapper/gradle-wrapper.jar
 *.class
 *.log

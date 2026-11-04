@@ -1,0 +1,6 @@
+version: 1
+budgets:
+  initBudgetMs: 100
+  initTimeoutMs: 300
+sdks:
+  - id: appsflyer

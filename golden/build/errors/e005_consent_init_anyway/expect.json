@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "init_anyway",
+    "code": "E005",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "requires contains \"consent\" while onConditionTimeout is \"init_anyway\"",
+    "path": "sdks[0].onConditionTimeout",
+    "suggestion": "remove the field, or drop \"consent\" from requires"
+  }
+]

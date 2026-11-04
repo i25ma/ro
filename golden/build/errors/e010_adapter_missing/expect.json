@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "ro-adapter-nonexistent-android",
+    "code": "E010",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "adapter `ro-adapter-nonexistent-android` does not exist",
+    "path": "sdks[0].adapter",
+    "suggestion": "adapters registered for `appsflyer`: ro-adapter-appsflyer-android, ro-adapter-appsflyer-ios"
+  }
+]

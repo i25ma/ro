@@ -270,6 +270,29 @@ CASES = [
         "must": ["tools/new_tool.py", "未跟踪"],
         "must_not": [],
     },
+    {
+        "id": "B13",
+        "name": "golden/ 下的语料被 .gitignore 忽略 → 必须报红"
+                "（它不会进仓，依赖它的测试在 CI 上根本跑不起来，"
+                "而 git status 看不见被忽略的文件 → 静默地缺一块）",
+        "files": dict(CLEAN_FILES, **{"golden/build/manifest.json": b"[]\n"}),
+        # ⚠️ 这里**不能**用 `git add -f` ——
+        #    本条要守的状态正是「文件在、却被忽略、因而没进索引」。
+        #    `git add -A` 本来就不会收它 → 保持默认的 add 即可。
+        "gitignore": b"build/\n",
+        "rc": 1,
+        "must": ["golden/build/manifest.json", "语料"],
+        "must_not": [],
+    },
+    {
+        "id": "B14",
+        "name": "对照：golden/ 下的语料被**显式放行** → 必须绿",
+        "files": dict(CLEAN_FILES, **{"golden/build/manifest.json": b"[]\n"}),
+        "gitignore": b"build/\n!golden/build/\n",
+        "rc": 0,
+        "must": ["[PASS]"],
+        "must_not": ["[FAIL]"],
+    },
 ]
 
 

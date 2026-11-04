@@ -1,0 +1,4 @@
+extends: ./input.yaml
+version: 1
+sdks:
+  - id: max

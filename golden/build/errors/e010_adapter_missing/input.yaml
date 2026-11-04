@@ -1,0 +1,4 @@
+version: 1
+sdks:
+  - id: appsflyer
+    adapter: ro-adapter-nonexistent-android

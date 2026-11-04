@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "./does-not-exist.yaml",
+    "code": "E007",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "inheritance target not found: ./does-not-exist.yaml",
+    "path": "extends",
+    "suggestion": "check the relative path from this file's directory"
+  }
+]

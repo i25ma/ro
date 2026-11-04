@@ -1,0 +1,4 @@
+extends: ./team.yaml
+sdks:
+  - id: appsflyer
+    requires: [consent]

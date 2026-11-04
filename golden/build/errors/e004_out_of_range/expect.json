@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "1000",
+    "code": "E004",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "value out of range [0, 999]",
+    "path": "sdks[0].priority",
+    "suggestion": "must be between 0 and 999"
+  }
+]

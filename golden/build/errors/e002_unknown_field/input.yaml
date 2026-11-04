@@ -1,0 +1,4 @@
+version: 1
+notARealField: 42
+sdks:
+  - id: appsflyer

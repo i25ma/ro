@@ -1,0 +1,11 @@
+[
+  {
+    "code": "E008",
+    "column": 0,
+    "file": "l8.yaml",
+    "line": 0,
+    "message": "inheritance chain deeper than 8 levels (9 so far)",
+    "path": "extends",
+    "suggestion": "flatten the base / team / game chain"
+  }
+]

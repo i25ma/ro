@@ -1,0 +1,5 @@
+version: 1
+sdks:
+  - id: appsflyer
+    requires: [consent]
+    onConditionTimeout: init_anyway

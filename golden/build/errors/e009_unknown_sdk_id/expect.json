@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "definitely_not_an_sdk",
+    "code": "E009",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "`definitely_not_an_sdk` is not a known sdk id",
+    "path": "sdks[0].id",
+    "suggestion": "known ids: appsflyer, max, onesignal, firebase_analytics, crashlytics, adjust, braze, amplitude, unity_ads, ga4, facebook_pixel"
+  }
+]

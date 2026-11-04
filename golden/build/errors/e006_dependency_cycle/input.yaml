@@ -1,0 +1,6 @@
+version: 1
+sdks:
+  - id: appsflyer
+    dependsOn: [max]
+  - id: max
+    dependsOn: [appsflyer]

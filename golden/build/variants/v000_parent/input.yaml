@@ -1,0 +1,11 @@
+version: 1
+sdks:
+  - id: onesignal
+    priority: 30
+    trigger: firstFrame
+  - id: appsflyer
+    priority: 10
+    requires: [consent]
+  - id: max
+    priority: 20
+    requires: [consent]

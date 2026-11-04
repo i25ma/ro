@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "appsflyer -> max -> appsflyer",
+    "code": "E006",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "dependency cycle detected: appsflyer -> max -> appsflyer",
+    "path": "sdks",
+    "suggestion": "break the cycle: one of the dependsOn declarations must go"
+  }
+]

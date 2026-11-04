@@ -1,0 +1,12 @@
+version: 1
+budgets:
+  coldStartP95Ms: 2000
+  initBudgetMs: 350
+  sizeBudgetKb: 300
+  initTimeoutMs: 300
+sdks:
+  - id: appsflyer
+    requires: [consent]
+    trigger: consent
+  - id: onesignal
+    trigger: firstFrame

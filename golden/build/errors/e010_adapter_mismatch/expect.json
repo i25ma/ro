@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "ro-adapter-max-android",
+    "code": "E010",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "adapter `ro-adapter-max-android` does not match sdk `appsflyer`",
+    "path": "sdks[0].adapter",
+    "suggestion": "adapters registered for `appsflyer`: ro-adapter-appsflyer-android, ro-adapter-appsflyer-ios"
+  }
+]

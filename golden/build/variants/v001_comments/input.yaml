@@ -1,0 +1,15 @@
+# a leading comment
+version: 1
+# a comment between keys
+sdks:
+  # a comment inside the list
+  - id: onesignal
+    priority: 30
+    trigger: firstFrame
+  - id: appsflyer
+    priority: 10
+    requires: [consent]
+  - id: max
+    priority: 20
+    requires: [consent]
+# a trailing comment

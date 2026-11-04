@@ -1,0 +1,10 @@
+[
+  {
+    "code": "E001",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "version is required",
+    "path": "version"
+  }
+]

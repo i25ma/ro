@@ -42,6 +42,15 @@
   R5  文本文件不得含 U+FFFD
   R6  文本文件不得含 NUL 字节
   R7  文本文件末尾必须有换行
+  R8  `golden/` 下**不得有被 `.gitignore` 忽略的路径**
+      （语料被忽略 → 它**不会进仓** → 依赖它的测试在 CI 上根本跑不起来；
+        而 `git status` **看不见**被忽略的文件、`git add -A` 也**不添加**它们
+        → 整块语料**静默**地缺了一块，没有任何一处会报红。
+        本仓真的踩过：`.gitignore` 里给 Gradle 输出目录写的 `build/`
+        把 `golden/build/`（plan 构建器的冻结字节契约语料）一并吞掉 →
+        `crates/ro-build/tests/golden_build.rs` 与
+        `crates/ro-cli/tests/process_determinism.rs` 在 CI 上直接 panic
+        「cannot read .../golden/build/manifest.json」。）
 
 守卫自保
 --------
@@ -180,6 +189,24 @@ def ignored_tracked(root: str, tracked: list[str]) -> list[str]:
     return [p for p in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
 
 
+def ignored_under(root: str, prefix: str) -> list[str]:
+    """工作区里存在、却被 `.gitignore` 忽略的路径（限定在 `prefix` 之下）。
+
+    用 `git ls-files --others --ignored --exclude-standard` 列**未跟踪且被忽略**的
+    文件 —— 正是「它不会被 `git add -A` 收进去、也不会被 `git status` 显示」的那一批。
+
+    ⚠️ **必须把范围收窄到 `prefix`**：
+       全仓的忽略文件有八千多个（Gradle / Swift / node 的构建产物），
+       全列出来既慢又吵；而本规则要守的是「**语料**被吞掉」，
+       范围就是 `golden/`。
+    """
+    out = run_git(
+        root,
+        ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", prefix],
+    )
+    return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
 def read_blobs(root: str, paths: list[str]) -> dict[str, bytes | None]:
     """读索引里的 blob 内容（`:路径` 语法 = 取 stage 0 的版本）。"""
     if not paths:
@@ -243,6 +270,13 @@ def check(root: str) -> tuple[list[str], list[str], int]:
     for path in sorted(drifted):
         failures.append("%s：已跟踪，却被 .gitignore 忽略"
                         "（忽略规则对它形同虚设；`git rm --cached` 掉它）" % path)
+
+    # R8 —— 语料被忽略规则吞掉（因而不会进仓）
+    for path in sorted(ignored_under(root, "golden/")):
+        failures.append(
+            "%s：golden/ 下的**语料**被 .gitignore 忽略了 —— "
+            "它不会进仓，依赖它的测试在 CI 上根本跑不起来"
+            "（在 .gitignore 里显式放行，例如 `!golden/<dir>/`）" % path)
 
     eol = eol_info(root)
     text_paths = []

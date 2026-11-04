@@ -1,0 +1,12 @@
+[
+  {
+    "actual": "appsflyer",
+    "code": "E012",
+    "column": 0,
+    "file": "input.yaml",
+    "line": 0,
+    "message": "duplicate sdk id `appsflyer`",
+    "path": "sdks[1].id",
+    "suggestion": "remove the duplicate entry"
+  }
+]

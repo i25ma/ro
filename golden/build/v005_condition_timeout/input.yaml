@@ -1,0 +1,7 @@
+version: 1
+sdks:
+  - id: adjust
+    trigger: firstFrame
+    requires: [login]
+    conditionTimeoutMs: 30000
+    onConditionTimeout: init_anyway

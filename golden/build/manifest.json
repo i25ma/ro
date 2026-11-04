@@ -1,0 +1,59 @@
+{
+  "normal": [
+    "v001_minimal",
+    "v002_full_fields",
+    "v003_inherit_merged",
+    "v004_requires_login",
+    "v005_condition_timeout",
+    "v006_priority_order",
+    "v007_depends_on_topo",
+    "v008_inherit_chain"
+  ],
+  "variants": {
+    "variants/v001_comments": {
+      "parent": "variants/v000_parent",
+      "relation": "same"
+    },
+    "variants/v002_reindent": {
+      "parent": "variants/v000_parent",
+      "relation": "same"
+    },
+    "variants/v003_reorder_keys": {
+      "parent": "variants/v000_parent",
+      "relation": "same"
+    },
+    "variants/v004_explicit_defaults": {
+      "parent": "variants/v000_parent",
+      "relation": "same"
+    },
+    "variants/v005_shuffled_sdks": {
+      "parent": "variants/v000_parent",
+      "relation": "same"
+    },
+    "variants/v008_priority_change": {
+      "parent": "variants/v000_parent",
+      "relation": "different"
+    },
+    "variants/v006_relative_extends": {
+      "parent": "v003_inherit_merged",
+      "relation": "same"
+    }
+  },
+  "errors": [
+    "e001_missing_version",
+    "e002_unknown_field",
+    "e003_bad_enum",
+    "e004_out_of_range",
+    "e005_consent_init_anyway",
+    "e005_duplicate_condition",
+    "e006_dependency_cycle",
+    "e006_inherit_cycle",
+    "e007_inherit_not_found",
+    "e008_inherit_depth",
+    "e009_unknown_sdk_id",
+    "e010_adapter_mismatch",
+    "e010_adapter_missing",
+    "e011_budget_conflict",
+    "e012_duplicate_sdk_id"
+  ]
+}
