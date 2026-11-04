@@ -22,9 +22,11 @@ orchestrator.yaml ──[ro-cli build]──▶ plan.bin（版本化 + hash 绑�
 | `crates/ro-build` | **库**：YAML → IR → `plan.bin`（确定性；变体测试 V1–V8） |
 | `crates/ro-scan` | **库**：源码扫描内核（`init` 与 `bypass-scan` 共用） |
 | `core/kotlin` `core/swift` `core/typescript` | **端上 Core**：纯函数状态机，**同一份 golden vectors 驱动，输出逐字节一致** |
+| `core/bindings/cocos/` | **Cocos Creator 3.x 的 JS 层绑定**（`@ro/cocos`）：一行接入 · H5 场景**零原生桥** · 零运行时依赖 |
 | `adapters/` | 各 SDK adapter + `adapter-sdk`（第三方厂商套件）+ `conformance`（一致性测试） |
 | `golden/build/` | **字节契约**向量（YAML → plan.bin） |
 | `golden/core/` | **行为契约**向量（plan → 期望动作序列） |
+| `golden/plan/` | **`plan.bin` 字节布局**的冻结向量（各端解码器必须逐条复现） |
 | `fixtures/` `harness/` | 绕过检测语料 · perf 测量宿主（android / ios） |
 | `docs/adr/` | 选型决策记录，每条附「复议条件」 |
 

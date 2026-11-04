@@ -1,0 +1,413 @@
+{
+  "version": 1,
+  "note": "plan.bin 字节布局的冻结向量。由 tools/gen_plan_vectors.py 生成；各端解码器必须逐条复现 expect。",
+  "vectors": [
+    {
+      "id": "p001_single_entry",
+      "description": "一条 entry、无动态段：最平凡的合法计划。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "6307ede3f11f567291435dccedcdeeba8f0a1f75ca4d2a5ee1f98ee966770cbc"
+      }
+    },
+    {
+      "id": "p002_multi_entry",
+      "description": "三条 entry：门闩 / 顺序依赖 / 登录条件 / 禁用位全都用上。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAAAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAA==",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 3,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 1,
+              "priority": 10,
+              "trigger": 0,
+              "requires_consent": 1,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 1,
+              "adapter_id": 2,
+              "priority": 20,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 1,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 2,
+              "adapter_id": 3,
+              "priority": 30,
+              "trigger": 2,
+              "requires_consent": 0,
+              "requires_login": 1,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 1,
+              "deps_mask": 0,
+              "enabled": 0
+            }
+          ]
+        },
+        "adapter_ids": [
+          1,
+          2,
+          3
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "d1338ab0e80ed652d72fd5bb7be92decfc2ccf72982f5ba5d75c0ffec18518b6"
+      }
+    },
+    {
+      "id": "p003_empty_plan",
+      "description": "entry_count = 0：合法，但计划里一个 SDK 都没有。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAACgAAACIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADMj79klO381dehndt/7lq5nSTURZEY6qi2ia8olcjj2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAA==",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 0,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": []
+        },
+        "adapter_ids": [],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "cc8fbf6494edfcd5d7a19ddb7fee5ab99d24d4459118eaa8b689af2895c8e3d8"
+      }
+    },
+    {
+      "id": "p004_dynamic_override",
+      "description": "动态段：只允许覆盖 trigger / priority / enabled / condition_timeout_ms；四个位分别被用到。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAATAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAMAAAABAAAAAQAAAAMAAAAAAAAAAQAAAAAAAAAAAAAAAwAAAAIAAAAqAAAAAQAAAAAAAAACAAAADAAAAAAAAAAAAAAAAAAAANwFAAA=",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 3,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 1,
+              "priority": 42,
+              "trigger": 2,
+              "requires_consent": 1,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 0,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 1,
+              "adapter_id": 2,
+              "priority": 20,
+              "trigger": 3,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 1,
+              "enabled": 1
+            },
+            {
+              "sdk_id": 2,
+              "adapter_id": 3,
+              "priority": 30,
+              "trigger": 2,
+              "requires_consent": 0,
+              "requires_login": 1,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 1500,
+              "on_condition_timeout": 1,
+              "deps_mask": 0,
+              "enabled": 0
+            }
+          ]
+        },
+        "adapter_ids": [
+          1,
+          2,
+          3
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "d1338ab0e80ed652d72fd5bb7be92decfc2ccf72982f5ba5d75c0ffec18518b6"
+      }
+    },
+    {
+      "id": "p005_reject_bad_magic",
+      "description": "magic 不是 \"ROPL\" → 整份拒绝。",
+      "plan_b64": "WFhYWAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "magic",
+        "branch": "magic"
+      }
+    },
+    {
+      "id": "p006_reject_format_version",
+      "description": "format_version 不支持 → 整份拒绝。",
+      "plan_b64": "Uk9QTAIAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "format_version",
+        "branch": "format_version"
+      }
+    },
+    {
+      "id": "p007_reject_core_abi_version",
+      "description": "core_abi_version 不支持 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAgAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "core_abi_version",
+        "branch": "core_abi_version"
+      }
+    },
+    {
+      "id": "p008_reject_corrupt_hash",
+      "description": "静态段被改过（static_hash 对不上）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABkB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "static_hash",
+        "branch": "static_hash"
+      }
+    },
+    {
+      "id": "p009_reject_entry_count_overflow",
+      "description": "entry_count = 33 越界 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcHlDcN1s5oJIX7010wprbgkL1rk7n+Vdt3K6e0y/PngAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "entry_count",
+        "branch": "entry_count"
+      }
+    },
+    {
+      "id": "p010_reject_unknown_sdk_id",
+      "description": "sdk_id = 32 越界（掩码宽度是 32）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAACtvjR3Oau84tBnjH03ohzc0WnzCoUJzkP7v1Jm8gr8nAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAACAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "sdk_id",
+        "branch": "sdk_id"
+      }
+    },
+    {
+      "id": "p011_reject_unknown_adapter_id",
+      "description": "adapter_id = 32 越界 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAACLjW89zPljT/fV0zS4Ovu+on91zre9X9rJqKozXtCAZgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAgAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "adapter_id",
+        "branch": "adapter_id"
+      }
+    },
+    {
+      "id": "p012_reject_bad_trigger",
+      "description": "trigger = 4 不在枚举里 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHokVh1whPiJwbuDZRlR+K2f5V5jB4/9G7HUrYi5jxhwAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAQAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "trigger",
+        "branch": "trigger"
+      }
+    },
+    {
+      "id": "p013_reject_unknown_requires_mask",
+      "description": "requires_mask 含未知位（bit3）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAACaMu1VTgViuwxKcwiLoZcgmvkRJTVImRlZUGzoRdL7ZAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAIAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "requires_mask",
+        "branch": "requires_mask"
+      }
+    },
+    {
+      "id": "p014_reject_bad_on_condition_timeout",
+      "description": "on_condition_timeout = 2 非法 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAuS55JVYIrjYtlrvGuEjeYV70TI/usl1/xwc0PD/RqcgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAgAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "on_condition_timeout",
+        "branch": "on_condition_timeout"
+      }
+    },
+    {
+      "id": "p015_reject_bad_consent_mode",
+      "description": "consent_mode = 3 不在枚举里 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAADX+clHJ4ZbHqBtOGvg6i7DYaVZx80SBWiJi6VXZ3I81wAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAMAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "consent_mode",
+        "branch": "consent_mode"
+      }
+    },
+    {
+      "id": "p016_reject_dynamic_field_mask",
+      "description": "动态段试图覆盖静态字段（field_mask bit4）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAAEAAAAAAAAAAAAAAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "field_mask",
+        "branch": "field_mask"
+      }
+    },
+    {
+      "id": "p017_reject_dynamic_unknown_sdk",
+      "description": "动态段覆盖了计划里不存在的 sdk_id → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAJAAAAAQAAAAEAAAAAAAAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "sdk_id",
+        "branch": "dynamic_unknown_sdk"
+      }
+    },
+    {
+      "id": "p018_reject_static_len_mismatch",
+      "description": "entry_count = 2 但静态段只有 1 条 entry 的长度 → static_len 与 entry_count 不自洽 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAmcGYkdl5ZLVBL03ciYzvNZyBswDxTRSye1dKOgx552gAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "static_len",
+        "branch": "static_len_mismatch"
+      }
+    },
+    {
+      "id": "p019_reject_dynamic_len_mismatch",
+      "description": "override_count = 2 但动态段只有 1 条 override 的长度 → dynamic_len 与 override_count 不自洽 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAHAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAIAAAAAAAAAAQAAAAEAAAAAAAAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "dynamic_len",
+        "branch": "dynamic_len_mismatch"
+      }
+    },
+    {
+      "id": "p020_reject_truncated",
+      "description": "字节数不足 96 → 整份拒绝。",
+      "plan_b64": "Uk9QTAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "太短",
+        "branch": "too_short"
+      }
+    },
+    {
+      "id": "p021_reject_bad_static_offset",
+      "description": "static_offset 不是 96 → 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAZAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "static_offset",
+        "branch": "static_offset"
+      }
+    },
+    {
+      "id": "p022_reject_static_len_too_small",
+      "description": "static_len < 40（装不下静态段头）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAACQAAACEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "static_len",
+        "branch": "static_len_too_small"
+      }
+    },
+    {
+      "id": "p023_reject_dynamic_too_short",
+      "description": "dynamic_len > 0 但 < 4（装不下 override_count）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAAgAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAEAAAAAAAAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "动态段太短",
+        "branch": "dynamic_too_short"
+      }
+    },
+    {
+      "id": "p024_reject_static_segment_overflow",
+      "description": "静态段越界（文件比头部声称的短）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFgAAAC4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "静态段越界",
+        "branch": "static_segment_overflow"
+      }
+    },
+    {
+      "id": "p025_reject_dynamic_segment_overflow",
+      "description": "动态段越界（文件比头部声称的短）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAKwAAAAMAQAAIAAAAAAAAAAAAAAAAAAAAAAAAADRM4qw6A7WUtcv1bt76S3s/CzPcpgvW6XXXA/+wYUYtgAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAABAAAACgAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAAAQAAAAIAAAAUAAAAAQAAAAAAAAAAAAAAyAAAAAAAAAAAAAAAAQAAAAEAAAACAAAAAwAAAB4AAAACAAAAAgAAAAAAAADIAAAAAAAAAAEAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAEAAAAAAAAAAQAAAAAAAAA=",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "动态段越界",
+        "branch": "dynamic_segment_overflow"
+      }
+    },
+    {
+      "id": "p026_reject_bad_dynamic_offset",
+      "description": "dynamic_offset != 96 + static_len（段与段之间没有对齐填充）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAABkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjB+3j8R9WcpFDXcztze66jwofdcpNKl7h+Y7pZncMvAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "dynamic_offset",
+        "branch": "dynamic_offset"
+      }
+    }
+  ]
+}

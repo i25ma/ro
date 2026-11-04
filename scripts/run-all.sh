@@ -21,6 +21,7 @@
 #   7. check-telemetry-wire.sh           遥测线格式三方对账  硬门禁
 #   8. check-golden.sh                  跨端 golden 一致性  硬门禁（实现未齐备时 SKIP）
 #   9. check-typescript.sh              TypeScript 端 Core  硬门禁（单测 + golden + 三端对账 + 类型检查 + 变异自检）
+#  10. check-cocos-binding.sh           @ro/cocos 绑定包   硬门禁（跨端对账 + 常量四方对账 + 包契约 + 类型检查 + 变异自检）
 #   9. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
 #  10. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
 #  11. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
@@ -150,6 +151,15 @@ run_one "check-golden.sh" "跨端 golden 一致性"
 # golden runner 真产出、**ABI 常量与 Core 公开成员三端逐条对账**、
 # 类型检查，以及 **19 条变异自检**（证明上面那些断言真的会红）。
 run_one "check-typescript.sh" "TypeScript 端 Core（单测 + golden + 三端对账 + 类型检查）"
+# `@ro/cocos` 绑定包（T7.3 · Cocos Creator 3.x 的 JS 层绑定）。
+# 它管的是**这个包自己的那一半**：
+#   · **跨端对账** —— Python 参考编码器写下的字节与契约 ↔ TS 解码器解出来的结果；
+#     （各端各写各的解码器、各自测试全绿，却可能**解出不同的计划**）
+#   · **plan 布局常量四方对账**（Python ↔ Kotlin ↔ Swift ↔ TypeScript）
+#   · **包契约** —— 零运行时依赖 / 零原生桥 / 不依赖 Cocos 的 `cc` 模块
+#   · **单测真跑**（空转报红）+ **类型检查**
+#   · **变异自检** —— 注入缺陷 → 上面每一轮都必须报红并点名正确的理由
+run_one "check-cocos-binding.sh" "@ro/cocos 绑定包（跨端对账 + 包契约 + 变异自检）"
 run_one "check-event-id.sh" "event_id 跨端一致性"
 run_one "check-c-abi.sh" "C ABI 四方对账"
 run_one "check-crash-native.sh" "native 崩溃库对账"

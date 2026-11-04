@@ -198,6 +198,18 @@ jobs:
         env:
           RO_TYPESCRIPT_REQUIRED: '1'
         run: bash scripts/check-typescript.sh
+      # `@ro/cocos` 绑定包（T7.3）。门禁自己会断言：
+      #                  ① 参考实现（Python 编码器）↔ 冻结向量一致
+      #                  ② **跨端对账**：TS 解码器逐条复现那份契约
+      #                  ③ plan 布局常量四方对账（Python ↔ Kotlin ↔ Swift ↔ TS）
+      #                  ④ 包契约：零运行时依赖 / 零原生桥 / 不依赖 `cc`
+      #                  ⑤ 单测真的跑了（条数 > 0，空转报红）
+      #                  ⑥ **变异自检**：注入缺陷 → 上面每一轮都必须报红
+      #                  ⑦ `ci.yml` 里**恰好一处**调用了它（接线断了不会有人注意到）
+      - name: @ro/cocos 绑定包（跨端对账 + 包契约 + 变异自检）
+        env:
+          RO_COCOS_REQUIRED: '1'
+        run: bash scripts/check-cocos-binding.sh
 
   # ---------------------------------------------------------------------------
   # 4. ★ 开源边界断言 —— 主计划 §2.7.2 的四条 CI 断言

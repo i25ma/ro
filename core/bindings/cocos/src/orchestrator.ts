@@ -1,0 +1,378 @@
+// =============================================================================
+// RO Cocos 绑定 —— **宿主编排器**（TypeScript 版）
+//
+// ## 它是什么
+//
+// Kotlin 端 `com.ro.core.host.RoOrchestrator` + `com.ro.core.login.RoLoginCoordinator`
+// 的**逐条移植**，合并成一个类（JS 层没有「下游回调」的对象图需求，
+// 合成一个更省心，也更不容易漏掉「谁先谁后」）。
+//
+// ## 它做什么（core-abi.md §5.2 的宿主义务，五条一条不少）
+//
+// | # | 义务 | 本实现的落点 |
+// |---|------|--------------|
+// | 1 | 调用 Core **之前**把 `bit(event)` 置入 `triggered_mask` | `dispatch()` 的第一件事 |
+// | 2 | 收到 `INIT_SDK` 后把 `bit(sdk_id)` 置入 `executed_mask` | `dispatch()` 的动作循环 |
+// | 3 | 收到 `SKIP_SDK` 后把 `bit(sdk_id)` 置入 `skipped_mask` | 同上 |
+// | 4 | 同意转为 `granted` 时**清空整个** `skipped_mask` | `onConsentChanged()` |
+// | 5 | **必须周期性 `tick()`** 否则登录超时永不触发 | `tick()` |
+//
+// ⚠️ **第 2 条的顺序很关键**：
+//    `executed_mask` 必须在**调用适配器之前**置位 ——
+//    否则适配器在 init 里同步再触发一次事件，Core 会认为该 SDK 还没初始化过 → **重复初始化**。
+//    Kotlin 端是同一个顺序（`RoOrchestrator.kt` 的 `dispatch`）。
+//
+// ## 同意门闩的「回升」（core-abi.md §5.2.1）
+//
+// `skipped_mask` 是**幂等**的：一旦某个 SDK 因为「同意被拒 / 连带」被跳过，
+// 它在本会话内就再也不会被初始化。
+// → 用户「先拒绝 → 后同意」时，必须**清空整个 `skipped_mask`**，
+// 否则「在设置里改选后热生效」这条验收标准直接落空。
+//
+// `executed_mask` **不受影响** —— 已经初始化过的 SDK 不会被二次初始化。
+//
+// ## 登录态：归一化 + 计时（core-abi.md §5.3）
+//
+// - **归一化**：只认 `unknown(0) / logged_in(1) / logged_out(2)`，其余一律按 `unknown`。
+// - **计时从「第一次收到 unknown」开始**，**重复上报 unknown 不重置** ——
+//   否则「一直报 unknown」会让超时永远不到。
+// - **超时信号唯一**：把 `login_state` 翻成 `logged_out(2)`。
+//   Core 见到 `logged_out` 时：`on_condition_timeout = init_anyway` → 直接初始化；
+//   `skip`（schema 默认）→ 保持 pending（登出 ≠ 永久拒绝，用户稍后登录仍会初始化）。
+//
+// ## ⚠️ 本包**不含**遥测子系统 —— 因此同意等待超时**不产生任何行为变化**
+//
+// Kotlin 端的 `consent_timeout_ms` 超时只做一件事：**上报一条遥测事件**。
+// 它 **不改** Core 的同意值、**不碰** `skipped_mask`、**不**重新派发 ——
+// 所以超时前后的 Core 判定输入完全一样。
+// → JS 端没有遥测，就没有那条事件可发 → **行为与 Kotlin 端逐字节一致**。
+// （这不是「少实现了一半」，而是「少实现的那个一半不影响任何判定」。）
+//
+// ## 为什么这个类在 JS 层（而不是走原生桥）
+//
+// Cocos Creator 的 H5 场景要求 **零原生桥** —— 整条链路都是纯 JS：
+// 计划解码（`plan.ts`）、调度（Core）、执行（适配器）。
+// 适配器由用户自己写，Cocos 特有的东西（`cc.assetManager`、`cc.game`……）留在用户那一侧。
+// =============================================================================
+
+import {
+  RoActionType,
+  RoConsentState,
+  RoEvent,
+  RoLoginState,
+  triggerReason,
+} from "../../../typescript/src/abi.ts";
+import type { RoAction, RoPlan, RoSdkEntry, RoState } from "../../../typescript/src/abi.ts";
+import { onEvent } from "../../../typescript/src/core.ts";
+import type {
+  RoAdapter,
+  RoAdapterContext,
+  RoLogger,
+  RoOptions,
+  RoRuntime,
+} from "./types.ts";
+
+/**
+ * `sdk_id` 对应的位（**无符号 32 位**）。
+ *
+ * ⚠️ JavaScript 的位运算是 32 位有符号的：`1 << 31` 得到 `-2147483648`。
+ *    所以统一用 `>>> 0` 归一到无符号 32 位（与 `core.ts` 同口径）。
+ */
+function bitOf(sdkId: number): number {
+  return (1 << sdkId) >>> 0;
+}
+
+/**
+ * 登录态归一化：只认三个合法值，其余一律按 `unknown` 处理。
+ *
+ * 与 Kotlin `RoLoginCoordinator.normalize` / Swift `RoLoginCoordinator.normalize` 同口径。
+ */
+export function normalizeLoginState(state: number): number {
+  if (state === RoLoginState.LOGGED_IN) return RoLoginState.LOGGED_IN;
+  if (state === RoLoginState.LOGGED_OUT) return RoLoginState.LOGGED_OUT;
+  return RoLoginState.UNKNOWN;
+}
+
+/**
+ * 从计划里推出「等待登录态」的超时（毫秒）。
+ *
+ * ## 口径
+ *
+ * - 只看 **启用**（`enabled != 0`）且 **声明了 `requires: [login]`** 的条目；
+ * - 只看 `condition_timeout_ms > 0` 的条目（`0` = **不等待** → 没有期限 → 不参与）；
+ * - 取这些条目里 **最小** 的那个。
+ *
+ * ## 为什么取最小
+ *
+ * `login_state` 是 **整份计划共用一个** 的字段（core-abi.md §2），
+ * 而 `condition_timeout_ms` 是 **每条 entry 各有** 的。
+ * → 只能有一个「全计划通用」的超时点，
+ * 而 **最早的等待到期就该翻转它**（晚的等到那时也已经到期了）。
+ *
+ * ## 缺省值
+ *
+ * 没有任何条目带正数的等待期限 → 返回 `0` = **不计时**（永不超时）。
+ */
+export function deriveLoginConditionTimeoutMs(plan: RoPlan | null): number {
+  if (plan === null) return 0;
+  let best = Number.POSITIVE_INFINITY;
+  for (const entry of plan.entries) {
+    if (entry.enabled === 0) continue;
+    if (entry.requiresLogin === 0) continue;
+    if (entry.conditionTimeoutMs <= 0) continue;
+    if (entry.conditionTimeoutMs < best) best = entry.conditionTimeoutMs;
+  }
+  return Number.isFinite(best) ? best : 0;
+}
+
+/** RO 的宿主编排器（Cocos / H5 场景的纯 JS 实现）。 */
+export class RoOrchestrator implements RoRuntime {
+  /** 逻辑计划；`null` = 已降级为「全部手动初始化」。 */
+  private readonly plan: RoPlan | null;
+
+  /** 每个 entry 的 `adapter_id`（下标与 `plan.entries` 一一对应）。 */
+  private readonly adapterIds: number[];
+
+  /** `sdk_id` → 适配器。 */
+  private readonly adapters: Map<number, RoAdapter>;
+
+  /** `sdk_id` → entries 下标（宿主自己建表，避免每次遍历）。 */
+  private readonly entryIndexBySdkId: Map<number, number>;
+
+  /** 时钟（毫秒）。 */
+  private readonly now: () => number;
+
+  /** 日志回调（`null` = 静默）。 */
+  private readonly logger: RoLogger | null;
+
+  /** 「等待登录态」的超时（毫秒）；`0` = 不计时。 */
+  private readonly loginConditionTimeoutMs: number;
+
+  /** 当前状态（宿主持有，Core 只读）。 */
+  private state: RoState = {
+    consentState: RoConsentState.UNKNOWN,
+    loginState: RoLoginState.UNKNOWN,
+    executedMask: 0,
+    skippedMask: 0,
+    triggeredMask: 0,
+  };
+
+  /** 「开始等待登录态」的时刻（毫秒）；`-1` = 当前不在等待。 */
+  private waitingSinceMs = -1;
+
+  /** 是否已 `dispose()`。 */
+  private disposed = false;
+
+  constructor(options: RoOptions) {
+    this.plan = options.plan ?? null;
+    this.adapterIds = options.adapterIds ?? [];
+    this.now = options.now ?? Date.now;
+    this.logger = options.logger ?? null;
+    this.loginConditionTimeoutMs =
+      options.loginConditionTimeoutMs ?? deriveLoginConditionTimeoutMs(this.plan);
+
+    this.adapters = new Map();
+    for (const adapter of options.adapters ?? []) {
+      this.adapters.set(adapter.sdkId, adapter);
+    }
+
+    this.entryIndexBySdkId = new Map();
+    const entries = this.plan?.entries ?? [];
+    for (let i = 0; i < entries.length; i += 1) {
+      this.entryIndexBySdkId.set(entries[i].sdkId, i);
+    }
+  }
+
+  /** 是否已降级为「全部手动初始化」（计划缺失或非法）。 */
+  get isDegraded(): boolean {
+    return this.plan === null;
+  }
+
+  /** 当前状态快照（只读副本）。 */
+  getState(): RoState {
+    return { ...this.state };
+  }
+
+  // ------------------------------------------------------------------ 触发源
+
+  /** 同意状态变化（`0=unknown 1=granted 2=denied`）。 */
+  onConsentChanged(consentState: number): void {
+    if (this.disposed) return;
+    // 宿主职责（core-abi.md §5.2.1）：从「不可初始化」迁移到 `granted` 时，
+    // **清空整个 skipped_mask**（否则「先拒绝后同意」永远初始化不了）。
+    const wasBlocked = this.state.consentState !== RoConsentState.GRANTED;
+    this.state = { ...this.state, consentState };
+    if (wasBlocked && consentState === RoConsentState.GRANTED) {
+      this.state = { ...this.state, skippedMask: 0 };
+    }
+    this.dispatch(RoEvent.CONSENT_CHANGED);
+  }
+
+  /**
+   * 登录状态变化（`0=unknown 1=logged_in 2=logged_out`）。
+   *
+   * 顺序与 Kotlin 的 `RoLoginCoordinator.onLoginChanged` 一致：
+   * **归一化 → 更新计时 → 派发 → 检查超时**。
+   */
+  onLoginChanged(loginState: number): void {
+    if (this.disposed) return;
+    const normalized = normalizeLoginState(loginState);
+    this.state = { ...this.state, loginState: normalized };
+    if (normalized === RoLoginState.UNKNOWN) {
+      // 还在等：开始（或继续）计时。
+      // ⚠️ 重复上报 **不能** 重置计时，否则「一直报 unknown」会让超时永远不到。
+      if (this.waitingSinceMs < 0) this.waitingSinceMs = this.now();
+    } else {
+      this.waitingSinceMs = -1;
+    }
+    this.dispatch(RoEvent.LOGIN_CHANGED);
+    this.checkTimeout();
+  }
+
+  /** 首帧渲染完成。 */
+  onFirstFrame(): void {
+    if (this.disposed) return;
+    this.dispatch(RoEvent.FIRST_FRAME);
+  }
+
+  /** 主机空闲。 */
+  onIdle(): void {
+    if (this.disposed) return;
+    this.dispatch(RoEvent.IDLE);
+  }
+
+  /** 业务手动触发。 */
+  onManual(): void {
+    if (this.disposed) return;
+    this.dispatch(RoEvent.MANUAL);
+  }
+
+  /**
+   * 周期性调用（**≤ 1 秒一次**，见 `spec/core-abi.md` §5.3.1）。
+   *
+   * > **不调就永远不会超时** —— 「用户一直没登录」这件事没有任何推送，
+   * > 只能靠轮询发现。
+   */
+  tick(): void {
+    if (this.disposed) return;
+    this.checkTimeout();
+  }
+
+  /** 释放（停掉计时与派发）。 */
+  dispose(): void {
+    this.disposed = true;
+    this.waitingSinceMs = -1;
+    this.adapters.clear();
+  }
+
+  // ------------------------------------------------------------------ 内部
+
+  /** 派发一个事件给 Core，并把产出的动作落到宿主状态上。 */
+  private dispatch(event: number): void {
+    const plan = this.plan;
+    if (plan === null) return; // fail-safe 降级：全部手动初始化
+    if (this.disposed) return;
+
+    // 宿主职责（core-abi.md §5.2）：调用 Core **之前**把 bit(event) 置入 triggered_mask。
+    this.state = {
+      ...this.state,
+      triggeredMask: (this.state.triggeredMask | (1 << event)) >>> 0,
+    };
+
+    const out: RoAction[] = [];
+    const ok = onEvent(plan, event, this.now(), this.state, out);
+    if (!ok) return; // 非法计划 → 空动作集（绝不抛异常）
+
+    for (const action of out) {
+      if (action.action === RoActionType.INIT_SDK) {
+        // ⚠️ 先置 executed_mask，再执行 —— 否则适配器里同步再触发事件会重复初始化。
+        this.state = {
+          ...this.state,
+          executedMask: (this.state.executedMask | bitOf(action.sdkId)) >>> 0,
+        };
+        const entry = this.entryOf(action.sdkId);
+        if (entry === undefined) continue;
+        this.executeInit(entry, this.adapterIdOf(action.sdkId));
+      } else if (action.action === RoActionType.SKIP_SDK) {
+        this.state = {
+          ...this.state,
+          skippedMask: (this.state.skippedMask | bitOf(action.sdkId)) >>> 0,
+        };
+      }
+      // Core 只产出 init / skip 两种动作（core-abi.md §4.2）
+    }
+  }
+
+  /** 执行一次 init（转发给适配器；**适配器抛异常不得带崩宿主**）。 */
+  private executeInit(entry: RoSdkEntry, adapterId: number): void {
+    const adapter = this.adapters.get(entry.sdkId);
+    if (adapter === undefined) {
+      this.log("warn", `sdk_id ${entry.sdkId} 没有注册适配器 —— 跳过初始化`);
+      return;
+    }
+    const context: RoAdapterContext = {
+      sdkId: entry.sdkId,
+      adapterId,
+      trigger: entry.trigger,
+      // Core 产出的 init 动作，reason 恒为「对应 trigger 的原因码」（8..11）。
+      reason: triggerReason(entry.trigger),
+      timeoutMs: entry.timeoutMs,
+      nowMs: this.now(),
+    };
+    try {
+      const result = adapter.init(context);
+      // 适配器可以返回 Promise；**拒绝**要被吞掉并记日志（不能变成未处理的 rejection）。
+      if (result !== undefined && result !== null && typeof result.then === "function") {
+        result.then(undefined, (error: unknown) => {
+          this.log("error", `sdk_id ${entry.sdkId} 的适配器初始化失败: ${describe(error)}`);
+        });
+      }
+    } catch (error) {
+      this.log("error", `sdk_id ${entry.sdkId} 的适配器初始化抛异常: ${describe(error)}`);
+    }
+  }
+
+  /** 检查「等待登录态」是否已超时。 */
+  private checkTimeout(): void {
+    if (this.loginConditionTimeoutMs <= 0) return;
+    if (this.state.loginState !== RoLoginState.UNKNOWN) return;
+    const since = this.waitingSinceMs;
+    const now = this.now();
+    if (since < 0) {
+      // 第一次检查：从现在开始计时。
+      this.waitingSinceMs = now;
+      return;
+    }
+    if (now - since < this.loginConditionTimeoutMs) return;
+
+    // 超时 → 宿主用 logged_out 表达「等不到了」（core-abi.md §5.3）。
+    this.state = { ...this.state, loginState: RoLoginState.LOGGED_OUT };
+    this.waitingSinceMs = -1;
+    this.dispatch(RoEvent.LOGIN_CHANGED);
+  }
+
+  /** 按 `sdk_id` 找 entry。 */
+  private entryOf(sdkId: number): RoSdkEntry | undefined {
+    const index = this.entryIndexBySdkId.get(sdkId);
+    if (index === undefined) return undefined;
+    return this.plan?.entries[index];
+  }
+
+  /** 按 `sdk_id` 找 `adapter_id`。 */
+  private adapterIdOf(sdkId: number): number {
+    const index = this.entryIndexBySdkId.get(sdkId);
+    if (index === undefined) return 0;
+    return this.adapterIds[index] ?? 0;
+  }
+
+  /** 记一条日志（没给 logger 就静默）。 */
+  private log(level: "info" | "warn" | "error", message: string): void {
+    this.logger?.(level, message);
+  }
+}
+
+/** 把任意异常变成一句人能读的文本。 */
+function describe(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}

@@ -1,0 +1,491 @@
+// =============================================================================
+// RO Cocos 绑定 —— **宿主编排器**的行为测试
+//
+// ## 这些测试在钉什么
+//
+// 不是「跑通就行」，而是把 Kotlin 端 `RoOrchestrator` + `RoLoginCoordinator`
+// 的**行为口径**逐条钉死 ——
+// 因为 JS 端**没有**对端的测试来约束它：
+// 「两端都是这样」这件事此前**没有任何检查**保证过。
+//
+// 钉住的口径（每条对应 core-abi.md 的一处明文）：
+//
+//   1. fail-safe 降级：`plan = null` → 什么都不做（不崩、不部分加载）
+//   2. 触发闩锁：`bit(event)` 必须在调用 Core **之前**置入 `triggered_mask`
+//   3. `executed_mask` 必须在**调用适配器之前**置位（否则重入会重复初始化）
+//   4. `skipped_mask` 在同意转为 `granted` 时**清空整个掩码**
+//   5. 登录态归一化：只认三值，其余按 `unknown`
+//   6. 重复上报 `unknown` **不重置**等待计时
+//   7. 超时信号唯一：`login_state = logged_out`
+//   8. `init_anyway` → 超时后直接初始化；`skip` → 保持 pending
+//   9. 被依赖方被跳过 → 连带跳过（reason = 7）
+//  10. `enabled = 0` → **连 skip 都不产出**
+//  11. 适配器抛异常 / Promise 拒绝 → **不得带崩宿主**
+//  12. `tick()` 不调 → 登录超时永不触发
+// =============================================================================
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  RoConsentState,
+  RoLoginState,
+  RoReason,
+  createRo,
+} from "../src/index.ts";
+import type { RoAdapterContext, RoPlan, RoSdkEntry } from "../src/index.ts";
+import { deriveLoginConditionTimeoutMs, normalizeLoginState } from "../src/orchestrator.ts";
+
+// ---- 测试脚手架 -------------------------------------------------------------
+
+/** 造一条 entry（默认全 0，只有 sdkId / trigger 是必填）。 */
+function entry(sdkId: number, overrides: Partial<RoSdkEntry> = {}): RoSdkEntry {
+  return {
+    sdkId,
+    priority: 100,
+    trigger: 1, // firstFrame
+    requiresConsent: 0,
+    requiresLogin: 0,
+    onMainThread: 0,
+    timeoutMs: 200,
+    conditionTimeoutMs: 0,
+    onConditionTimeout: 0,
+    depsMask: 0,
+    enabled: 1,
+    ...overrides,
+  };
+}
+
+/** 造一份计划（`entry_count` 取条目数 —— 合法计划的默认形态）。 */
+function planOf(entries: RoSdkEntry[]): RoPlan {
+  return {
+    entries,
+    entryCount: entries.length,
+    consentMode: 0,
+    consentTimeoutMs: 800,
+    onTimeoutDeny: 1,
+    initBudgetMs: 350,
+  };
+}
+
+/** 记录适配器收到的每一次 init。 */
+interface Recorder {
+  adapter: { sdkId: number; init(context: RoAdapterContext): void };
+  calls: RoAdapterContext[];
+}
+
+function recorder(sdkId: number, onInit?: (context: RoAdapterContext) => void): Recorder {
+  const calls: RoAdapterContext[] = [];
+  return {
+    calls,
+    adapter: {
+      sdkId,
+      init(context: RoAdapterContext) {
+        calls.push(context);
+        onInit?.(context);
+      },
+    },
+  };
+}
+
+/** 可手动推进的假时钟。 */
+function fakeClock(start = 0): { now: () => number; advance(ms: number): void } {
+  let value = start;
+  return {
+    now: () => value,
+    advance(ms: number) {
+      value += ms;
+    },
+  };
+}
+
+// ---- 1. fail-safe 降级 -------------------------------------------------------
+
+test("fail-safe：plan 为 null 时什么都不做（不崩、不部分加载）", () => {
+  const rec = recorder(0);
+  const ro = createRo({ plan: null, adapters: [rec.adapter] });
+
+  assert.equal(ro.isDegraded, true, "应当处于降级状态");
+  ro.onFirstFrame();
+  ro.onManual();
+  ro.onConsentChanged(RoConsentState.GRANTED);
+  ro.tick();
+
+  assert.equal(rec.calls.length, 0, "降级时**不得**调用任何适配器");
+  assert.equal(ro.getState().executedMask, 0);
+  assert.equal(ro.getState().triggeredMask, 0);
+});
+
+// ---- 2. 触发闩锁 -------------------------------------------------------------
+
+test("触发闩锁：bit(event) 在调用 Core 之前置入 triggered_mask", () => {
+  const rec = recorder(0);
+  const ro = createRo({ plan: planOf([entry(0)]), adapters: [rec.adapter] });
+
+  // 只有 firstFrame 到位才初始化；此时 trigger 未到 → 不初始化
+  ro.onIdle();
+  assert.equal(rec.calls.length, 0, "idle 事件不满足 firstFrame 触发器 → 不初始化");
+  assert.equal(
+    ro.getState().triggeredMask & 0b0100,
+    0b0100,
+    "idle 的位应当已置入（bit N == trigger N：consent=0 firstFrame=1 idle=2 manual=3）",
+  );
+
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 1, "firstFrame 到位 → 初始化一次");
+  assert.equal(ro.getState().triggeredMask & 0b0010, 0b0010);
+  assert.equal(ro.getState().executedMask, 1, "初始化后 executed_mask 应当置位");
+});
+
+test("触发闩锁是**累积**的：先到 firstFrame 再到 consent，两个触发器都留着", () => {
+  const rec = recorder(0);
+  const ro = createRo({ plan: planOf([entry(0)]), adapters: [rec.adapter] });
+
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 1);
+
+  ro.onConsentChanged(RoConsentState.GRANTED);
+  assert.equal(
+    rec.calls.length,
+    1,
+    "已初始化过的 SDK 不得被二次初始化（executed_mask 幂等）",
+  );
+  assert.equal(ro.getState().triggeredMask & 0b0010, 0b0010);
+  assert.equal(ro.getState().triggeredMask & 0b0001, 0b0001);
+});
+
+// ---- 3. executed_mask 的置位时机（重入）--------------------------------------
+
+test("executed_mask 在调用适配器**之前**置位 → 适配器里重入不会重复初始化", () => {
+  let reentered = false;
+  const rec = recorder(0, () => {
+    if (reentered) return;
+    reentered = true;
+    // 模拟「适配器初始化过程中又触发了一次事件」
+    ro.onFirstFrame();
+  });
+  const ro = createRo({ plan: planOf([entry(0)]), adapters: [rec.adapter] });
+
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 1, "重入不得导致第二次初始化");
+  assert.equal(ro.getState().executedMask, 1);
+});
+
+// ---- 4. 同意门闩的回升 -------------------------------------------------------
+
+test("同意门闩：同意被拒 → skip；之后转为 granted → 清空 skipped_mask 并初始化", () => {
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([entry(0, { requiresConsent: 1 })]),
+    adapters: [rec.adapter],
+  });
+
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 0, "同意未表态 → 不初始化");
+  assert.equal(ro.getState().skippedMask, 1, "同意未表态 → skip（掩码置位）");
+
+  ro.onConsentChanged(RoConsentState.DENIED);
+  assert.equal(ro.getState().skippedMask, 1);
+
+  ro.onConsentChanged(RoConsentState.GRANTED);
+  assert.equal(ro.getState().skippedMask, 0, "转为 granted → **整个** skipped_mask 清空");
+  assert.equal(rec.calls.length, 1, "同意后应当初始化");
+  assert.equal(ro.getState().executedMask, 1);
+});
+
+test("同意门闩：executed_mask **不**受同意回升影响（已初始化的不重复初始化）", () => {
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([entry(0, { requiresConsent: 1 })]),
+    adapters: [rec.adapter],
+  });
+
+  ro.onConsentChanged(RoConsentState.GRANTED);
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 1);
+
+  ro.onConsentChanged(RoConsentState.DENIED);
+  ro.onConsentChanged(RoConsentState.GRANTED);
+  assert.equal(rec.calls.length, 1, "已初始化过的 SDK 不得二次初始化");
+  assert.equal(ro.getState().executedMask, 1);
+});
+
+// ---- 5-8. 登录态 -------------------------------------------------------------
+
+test("登录态：非法值按 unknown 归一化", () => {
+  assert.equal(normalizeLoginState(RoLoginState.LOGGED_IN), RoLoginState.LOGGED_IN);
+  assert.equal(normalizeLoginState(RoLoginState.LOGGED_OUT), RoLoginState.LOGGED_OUT);
+  assert.equal(normalizeLoginState(RoLoginState.UNKNOWN), RoLoginState.UNKNOWN);
+  assert.equal(normalizeLoginState(999), RoLoginState.UNKNOWN);
+  assert.equal(normalizeLoginState(-1), RoLoginState.UNKNOWN);
+});
+
+test("登录态：重复上报 unknown **不重置**等待计时", () => {
+  const clock = fakeClock(0);
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([entry(0, { requiresLogin: 1, conditionTimeoutMs: 1000 })]),
+    adapters: [rec.adapter],
+    now: clock.now,
+  });
+
+  ro.onLoginChanged(RoLoginState.UNKNOWN);
+  clock.advance(600);
+  ro.onLoginChanged(RoLoginState.UNKNOWN); // 重复上报 → 不得重置计时
+  clock.advance(400); // 距**第一次**上报正好 1000ms
+  ro.tick();
+
+  assert.equal(
+    ro.getState().loginState,
+    RoLoginState.LOGGED_OUT,
+    "等待超时 → login_state 翻成 logged_out（唯一的超时信号）",
+  );
+});
+
+test("登录态：不调 tick() 就永远不会超时（Core 不读时钟）", () => {
+  const clock = fakeClock(0);
+  const ro = createRo({
+    plan: planOf([entry(0, { requiresLogin: 1, conditionTimeoutMs: 1000 })]),
+    now: clock.now,
+  });
+
+  ro.onLoginChanged(RoLoginState.UNKNOWN);
+  clock.advance(100_000);
+  // 没有 tick() → 状态不变
+  assert.equal(ro.getState().loginState, RoLoginState.UNKNOWN);
+
+  ro.tick();
+  assert.equal(ro.getState().loginState, RoLoginState.LOGGED_OUT);
+});
+
+test("登录态：on_condition_timeout = skip → 超时后保持 pending（登出 ≠ 永久拒绝）", () => {
+  const clock = fakeClock(0);
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([
+      entry(0, { requiresLogin: 1, conditionTimeoutMs: 1000, onConditionTimeout: 0 }),
+    ]),
+    adapters: [rec.adapter],
+    now: clock.now,
+  });
+
+  ro.onLoginChanged(RoLoginState.UNKNOWN);
+  clock.advance(1000);
+  ro.tick();
+
+  assert.equal(ro.getState().loginState, RoLoginState.LOGGED_OUT);
+  assert.equal(rec.calls.length, 0, "skip 策略 → 超时后**不**初始化");
+
+  // 用户稍后登录 → 应当初始化
+  ro.onFirstFrame();
+  ro.onLoginChanged(RoLoginState.LOGGED_IN);
+  assert.equal(rec.calls.length, 1, "用户稍后登录 → 初始化");
+});
+
+test("登录态：on_condition_timeout = init_anyway → 超时后直接初始化", () => {
+  const clock = fakeClock(0);
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([
+      entry(0, { requiresLogin: 1, conditionTimeoutMs: 1000, onConditionTimeout: 1 }),
+    ]),
+    adapters: [rec.adapter],
+    now: clock.now,
+  });
+
+  ro.onLoginChanged(RoLoginState.UNKNOWN);
+  clock.advance(1000);
+  ro.tick();
+
+  assert.equal(rec.calls.length, 1, "init_anyway → 超时后直接初始化");
+  assert.equal(rec.calls[0].sdkId, 0);
+});
+
+test("deriveLoginConditionTimeoutMs：取「启用 + 需登录 + 正数期限」里的最小值", () => {
+  assert.equal(
+    deriveLoginConditionTimeoutMs(
+      planOf([
+        entry(0, { requiresLogin: 1, conditionTimeoutMs: 3000 }),
+        entry(1, { requiresLogin: 1, conditionTimeoutMs: 1500 }),
+        entry(2, { requiresLogin: 1, conditionTimeoutMs: 9000 }),
+      ]),
+    ),
+    1500,
+  );
+
+  // 0 = 不等待 → 没有期限 → 不参与
+  assert.equal(
+    deriveLoginConditionTimeoutMs(
+      planOf([entry(0, { requiresLogin: 1, conditionTimeoutMs: 0 })]),
+    ),
+    0,
+    "只有 0 期限的条目 → 不计时",
+  );
+
+  // 禁用的条目不参与
+  assert.equal(
+    deriveLoginConditionTimeoutMs(
+      planOf([
+        entry(0, { requiresLogin: 1, conditionTimeoutMs: 1000, enabled: 0 }),
+        entry(1, { requiresLogin: 1, conditionTimeoutMs: 4000 }),
+      ]),
+    ),
+    4000,
+    "禁用条目不参与最小值",
+  );
+
+  // 不需要登录的条目不参与
+  assert.equal(
+    deriveLoginConditionTimeoutMs(
+      planOf([entry(0, { requiresLogin: 0, conditionTimeoutMs: 100 })]),
+    ),
+    0,
+    "不需要登录 → 不计时",
+  );
+
+  assert.equal(deriveLoginConditionTimeoutMs(null), 0);
+});
+
+// ---- 9. 顺序依赖 -------------------------------------------------------------
+
+test("顺序依赖：被依赖方被跳过 → 连带跳过（reason = depend_blocked）", () => {
+  const rec0 = recorder(0);
+  const rec1 = recorder(1);
+  const ro = createRo({
+    plan: planOf([
+      entry(0, { requiresConsent: 1 }),
+      entry(1, { depsMask: 1 }), // 依赖 sdk_id 0
+    ]),
+    adapters: [rec0.adapter, rec1.adapter],
+  });
+
+  ro.onFirstFrame();
+
+  assert.equal(rec0.calls.length, 0, "依赖方因同意未表态被跳过");
+  assert.equal(rec1.calls.length, 0, "被依赖方跳过 → 连带跳过");
+  assert.equal(
+    ro.getState().skippedMask,
+    0b11,
+    "两个 SDK 都应当在 skipped_mask 里",
+  );
+});
+
+// ---- 10. 禁用 ---------------------------------------------------------------
+
+test("enabled = 0 的条目：连 skip 都不产出（掩码里不留位）", () => {
+  const rec = recorder(0);
+  const ro = createRo({
+    plan: planOf([entry(0, { requiresConsent: 1, enabled: 0 })]),
+    adapters: [rec.adapter],
+  });
+
+  ro.onFirstFrame();
+  assert.equal(rec.calls.length, 0);
+  assert.equal(ro.getState().skippedMask, 0, "禁用条目**不得**在 skipped_mask 里留位");
+  assert.equal(ro.getState().executedMask, 0);
+});
+
+// ---- 11. 适配器的异常不得带崩宿主 -------------------------------------------
+
+test("适配器抛异常 → 宿主不崩（其余 SDK 照常初始化）", () => {
+  const good = recorder(1);
+  const ro = createRo({
+    plan: planOf([entry(0), entry(1)]),
+    adapters: [
+      {
+        sdkId: 0,
+        init() {
+          throw new Error("boom");
+        },
+      },
+      good.adapter,
+    ],
+  });
+
+  ro.onFirstFrame();
+  assert.equal(good.calls.length, 1, "一个适配器炸了不应影响下一个");
+  assert.equal(ro.getState().executedMask, 0b11, "两个 SDK 都算已处理");
+});
+
+test("适配器返回被拒绝的 Promise → 不产生未处理的 rejection", async () => {
+  const errors: string[] = [];
+  const ro = createRo({
+    plan: planOf([entry(0)]),
+    adapters: [
+      {
+        sdkId: 0,
+        init: async () => {
+          throw new Error("async boom");
+        },
+      },
+    ],
+    logger: (level, message) => {
+      if (level === "error") errors.push(message);
+    },
+  });
+
+  ro.onFirstFrame();
+  // 让微任务队列跑完
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(errors.length, 1, "拒绝必须被吞掉并记日志");
+  assert.match(errors[0], /async boom/);
+});
+
+test("没有注册适配器的 sdk_id → 记一条 warn，不崩", () => {
+  const messages: string[] = [];
+  const ro = createRo({
+    plan: planOf([entry(0)]),
+    adapters: [],
+    logger: (_level, message) => {
+      messages.push(message);
+    },
+  });
+
+  ro.onFirstFrame();
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /没有注册适配器/);
+  assert.equal(ro.getState().executedMask, 1, "没有适配器也算已处理（不重复尝试）");
+});
+
+// ---- 12. 上下文与状态快照 ----------------------------------------------------
+
+test("适配器上下文：adapter_id 按 entry 下标取，trigger / reason 对得上", () => {
+  const rec = recorder(3);
+  const ro = createRo({
+    plan: planOf([entry(0), entry(1), entry(3, { trigger: 2 })]),
+    adapterIds: [7, 8, 9],
+    adapters: [rec.adapter],
+    now: () => 1234,
+  });
+
+  ro.onIdle(); // trigger = idle(2)
+  assert.equal(rec.calls.length, 1);
+  assert.equal(rec.calls[0].sdkId, 3);
+  assert.equal(rec.calls[0].adapterId, 9, "adapter_id 按 entry 下标取");
+  assert.equal(rec.calls[0].trigger, 2);
+  assert.equal(rec.calls[0].reason, RoReason.TRIGGER_IDLE);
+  assert.equal(rec.calls[0].nowMs, 1234);
+});
+
+test("getState() 返回的是**副本** —— 改它不会影响内部状态", () => {
+  const ro = createRo({ plan: planOf([entry(0)]) });
+  const snapshot = ro.getState();
+  snapshot.executedMask = 0xffffffff;
+  snapshot.consentState = RoConsentState.GRANTED;
+  assert.equal(ro.getState().executedMask, 0);
+  assert.equal(ro.getState().consentState, RoConsentState.UNKNOWN);
+});
+
+test("dispose() 之后不再派发", () => {
+  const rec = recorder(0);
+  const ro = createRo({ plan: planOf([entry(0)]), adapters: [rec.adapter] });
+
+  ro.dispose();
+  ro.onFirstFrame();
+  ro.onConsentChanged(RoConsentState.GRANTED);
+  ro.tick();
+
+  assert.equal(rec.calls.length, 0);
+  assert.equal(ro.getState().executedMask, 0);
+});
