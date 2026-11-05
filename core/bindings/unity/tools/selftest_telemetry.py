@@ -8,7 +8,7 @@
 
 做法
 ----
-1. 把被检查的 **六个文件** 复制到临时目录（**不动真实文件**）；
+1. 把被检查的 **十个文件** 复制到临时目录（**不动真实文件**）；
 2. 注入一个针对某项检查的缺陷；
 3. 跑检查器，断言：退出码非 0，且输出里出现了 **预期的那一项**
    且提到了 **预期的那个方法名**；
@@ -43,6 +43,10 @@ CHECKER = os.path.join(HERE, "check_unity_telemetry.py")
 PACKAGE_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 
 # 被检查的文件（相对公开仓根目录）。
+#
+# ⚠️ **必须包含检查器读的每一个文件**：漏一个 → 检查器在临时树里报
+# 「缺少被检查的文件」→ 退出码 2 → 每个用例都判成「没抓住」，
+# 而那其实是用例本身坏了（不是检查器坏了）。
 WATCHED = (
     "core/bindings/unity/Runtime/Core/IRoTelemetryForwarder.cs",
     "core/bindings/unity/Runtime/Interop/RoNativeNames.Android.cs",
@@ -50,6 +54,11 @@ WATCHED = (
     "core/bindings/unity/Plugins/Android/RoUnityBridge.java",
     "core/kotlin/src/main/kotlin/com/ro/core/host/RoUnityTelemetry.kt",
     "core/swift/Sources/RoCoreHost/RoUnityTelemetry.swift",
+    # ---- iOS 这一条链（T5 族）--------------------------------------------
+    "core/swift/include/ro_core.h",
+    "core/bindings/unity/Runtime/Interop/RoNativeNames.iOS.cs",
+    "core/bindings/unity/Runtime/Interop/RoNativeBridge.iOS.cs",
+    "core/bindings/unity/Plugins/iOS/RoUnityBridge.mm",
 )
 
 # 公开仓根目录（tools/ → core/bindings/unity/ → …）。
@@ -98,6 +107,69 @@ CASES = (
         "            // 自检注入：没装上的守卫被拿掉了\n"
         "            val alive = client",
         "client",
+    ),
+    # ---- T5 族：iOS 这一条链 ---------------------------------------------
+    #
+    # ⚠️ **T5e 是这一族里最要紧的一条**：
+    # iOS 的转发器此前就是 **显式不可用的空操作桩** ——
+    # 编译得过、门禁也全绿，而遥测 **一条都不报**。
+    # 这条用例证明「空操作桩」现在会被 **当场报红**。
+    (
+        "T5a",
+        "core/swift/include/ro_core.h",
+        "void ro_core_telemetry_flush(void);",
+        "/* 自检注入：C ABI 头里的遥测符号被删掉了一个 */",
+        "ro_core_telemetry_flush",
+    ),
+    (
+        "T5b",
+        "core/bindings/unity/Plugins/iOS/RoUnityBridge.mm",
+        "void ro_unity_telemetry_flush(void) {",
+        "void ro_unity_telemetry_flushX(void) {",
+        "ro_unity_telemetry_flush",
+    ),
+    (
+        "T5c",
+        "core/bindings/unity/Runtime/Interop/RoNativeNames.iOS.cs",
+        '        internal const string TelemetryFlush = "ro_unity_telemetry_flush";',
+        "        // 自检注入：名字表里的遥测常量被删掉了一个",
+        "ro_unity_telemetry_flush",
+    ),
+    (
+        "T5d",
+        "core/bindings/unity/Runtime/Interop/RoNativeBridge.iOS.cs",
+        '        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_flush")]\n'
+        "        private static extern void NativeTelemetryFlush();",
+        "        // 自检注入：C# 的 DllImport 被删掉了一个",
+        "ro_unity_telemetry_flush",
+    ),
+    (
+        "T5e",
+        "core/bindings/unity/Runtime/Interop/RoNativeBridge.iOS.cs",
+        "            try\n"
+        "            {\n"
+        "                NativeTelemetryFlush();\n"
+        "            }\n"
+        "            catch (Exception ex)\n"
+        "            {\n"
+        '                UnityEngine.Debug.LogError("[RO] 遥测队列冲刷失败: " + Describe("telemetryFlush", ex));\n'
+        "            }",
+        "            // 自检注入：方法体被换成空操作桩（遥测一条都不报）",
+        "ro_unity_telemetry_flush",
+    ),
+    (
+        "T5f",
+        "core/bindings/unity/Plugins/iOS/RoUnityBridge.mm",
+        "        ro_core_telemetry_flush();",
+        "        // 自检注入：只声明不转发",
+        "ro_core_telemetry_flush",
+    ),
+    (
+        "T5g",
+        "core/bindings/unity/Plugins/iOS/RoUnityBridge.mm",
+        "void ro_unity_telemetry_flush(void) {",
+        "void ro_unity_telemetry_flush(int selfInjected) {",
+        "ro_unity_telemetry_flush",
     ),
 )
 

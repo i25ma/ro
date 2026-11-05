@@ -210,6 +210,33 @@ def strip_c_comments(text: str) -> str:
     return "".join(out)
 
 
+def strip_c_pragmas(text: str) -> str:
+    """去掉 `#pragma` 行（**保留行数**）。
+
+    为什么需要它：`#pragma` 是 **预处理指令**，不是注释 ——
+    `strip_c_comments` 只认 `//` 与 `/* */`，于是 pragma 里的文字会被
+    当成 **代码** 扫。
+
+    而这在 `.mm` 里是真的会发生：文件里有一行
+    `#pragma mark - 转发到 C ABI 的 ro_core_telemetry_*`，
+    旧的扫描器会从中读出一个 **不存在的** 符号 `ro_core_telemetry_`。
+
+    更危险的方向是 **假绿**：若有人写
+    `#pragma mark ro_core_session_destroy` 而 `.mm` 里 **并没有** 那个转发函数，
+    扫描器会以为「该导出已被用到」→ 门禁放行 → **真缺陷逃逸**。
+
+    所以这里把 `#pragma` 整行去掉（只去 `#pragma`，**不去 `#define`** ——
+    `RO_CORE_ABI_VERSION` 就住在 `#define` 里，版本号断言要读它）。
+    """
+    out = []
+    for line in text.split("\n"):
+        if line.lstrip().startswith("#pragma"):
+            out.append("")
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def strip_c_strings(text: str) -> str:
     """去掉 C 系语言的字符串字面量（保留行数）。"""
     out = []
@@ -469,7 +496,7 @@ C_PARAM_RE = re.compile(
 
 def parse_c_header(path: str) -> dict:
     """解析 C 头：{符号名: 签名}。"""
-    code = strip_c_comments(read_text(path))
+    code = strip_c_pragmas(strip_c_comments(read_text(path)))
     decls = {}
     for match in C_DECL_RE.finditer(code):
         name = match.group(2)
@@ -519,7 +546,7 @@ C_SYMBOL_RE = re.compile(r"\bro_core_[A-Za-z0-9_]*\b")
 
 def parse_unity_bridge(path: str) -> dict:
     """解析 `.mm`：它引用了哪些 `ro_core_*`，以及有没有 include C 头。"""
-    code = strip_c_comments(read_text(path))
+    code = strip_c_pragmas(strip_c_comments(read_text(path)))
     symbols = sorted(set(C_SYMBOL_RE.findall(strip_c_strings(code))))
     includes_header = re.search(r'#include[ \t]*"ro_core\.h"', code) is not None
     return {"symbols": symbols, "includes_header": includes_header}

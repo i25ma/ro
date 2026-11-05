@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    **平台桥接编译探针** —— iOS 那一半。
+
+    目的
+    ====
+    `core/bindings/unity/Runtime/Interop/RoNativeBridge.iOS.cs` 整个文件都在
+    `#if UNITY_IOS && !UNITY_EDITOR` 里面 —— 所以：
+
+      * Unity 的 **编辑器构建**（EditMode / PlayMode 作业）**不会** 编译它；
+      * 本仓的 Unity CI **不构建** iOS 播放器 → 它 **一次都没被编译过**。
+
+    2026-11-05 实测：它缺 `using RoUnity.Core;` → 真编译直接报 **CS0246**。
+    那道错误 **只有** 在真的构建 iOS 播放器时才会暴露 —— 也就是 **客户** 构建时。
+
+    本工程用 `UNITY_IOS`（且 **不** 定义 `UNITY_EDITOR`）编译那一组文件，
+    配一个 `UnityEngine` 的 **桩**，让「至少能编过」这件事在 **没有 Unity 的机器上**
+    可验证。
+
+    ⚠️ **它不是 Unity 编译器** —— 桩比真身松，只能挡住「语法错误 / 类型不存在」
+    这一类粗错（见 `UnityEngineStub.cs` 的文件头）。
+
+    语言级别钉在 **7.3**（与 `core/bindings/unity/Tests/Standalone` 一致）。
+
+    路径
+    ====
+    `RepoUnity` 默认 **相对** 本工程目录 → 整个 `core/bindings/` 树可以 **整体拷走**
+    再编（变异自检就靠这一点：它要在副本上注入缺陷后重编）。
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>RoUnity.IosBridge.CompileProbe</AssemblyName>
+    <RootNamespace>RoUnity.IosBridge.CompileProbe</RootNamespace>
+    <DefineConstants>UNITY_IOS</DefineConstants>
+    <NoWarn>CS0649;CS0169</NoWarn>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <RepoUnity Condition="'$(RepoUnity)' == ''">$(MSBuildProjectDirectory)/../../unity/</RepoUnity>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(RepoUnity)/Runtime/Core/**/*.cs" />
+    <Compile Include="$(RepoUnity)/Runtime/Interop/RoNativeNames.iOS.cs" />
+    <Compile Include="$(RepoUnity)/Runtime/Interop/RoNativeBridge.iOS.cs" />
+    <Compile Include="$(RepoUnity)/Runtime/Interop/RoNativeBridge.cs" />
+    <Compile Include="UnityEngineStub.cs" />
+    <Compile Include="ProbeAnchor.Ios.cs" />
+  </ItemGroup>
+
+  <!--
+    ⚠️ **空集合必须判红**：MSBuild 的 glob 匹配到 0 个文件时 **不报错**，
+    工程会「编译成功」而其实 **一个源文件都没编** —— 那正是假绿。
+    （2026-11-05 实测踩到：反斜杠写法的 `**` 在跨盘路径下匹配到 0 个文件。）
+  -->
+  <Target Name="Guard" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_CoreFiles Include="$(RepoUnity)/Runtime/Core/**/*.cs" />
+    </ItemGroup>
+    <Error Condition="'@(_CoreFiles)' == ''"
+           Text="[GUARD] Runtime/Core 的 glob 匹配到 0 个文件 —— 这次编译是假的（没编任何 Core 代码）" />
+    <!--
+      ⚠️ 这两行 **必须是 ASCII**：dotnet 的子进程输出在 Windows 上会按
+      **控制台代码页** 编码（GBK），中文消息在门禁脚本里根本匹配不到 ——
+      那不是「消息变了」，是「编码变了」。
+      所以门禁脚本只匹配 `[GUARD] core-files=N` 这段 ASCII。
+    -->
+    <Message Importance="high" Text="[GUARD] core-files=@(_CoreFiles->Count()) compile-items=@(Compile->Count())" />
+  </Target>
+
+</Project>

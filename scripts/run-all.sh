@@ -45,6 +45,7 @@
 #  31. check-naming.sh                    命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
 #  32. check-workflow-yaml.sh             workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
 #  33. check-adapters-conformance.sh      适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
+#  34. check-unity-platform-compile.sh     平台桥接真编译 硬门禁（iOS / Android 两个平台桥接真编译 + 变异自检）
 #
 # 退出码
 # ------
@@ -202,7 +203,13 @@ run_one "check-kotlin-coverage.sh" "Kotlin 覆盖率（语句覆盖率）"
 # Unity 遥测链路的 **四层对账**（C# / Java / Kotlin / Swift）。
 # **不需要 Unity，也不需要 licence**——它对的是「四层的方法名与实参是否一致」，
 # 而这正是「改了名字忘了改另一层」这类静默失效的克星。
-run_one "check-unity-telemetry.sh" "Unity 遥测链路（四层对账）"
+run_one "check-unity-telemetry.sh" "Unity 遥测链路（分层对账）"
+# Unity 的 **平台桥接层**（`RoNativeBridge.iOS.cs` / `RoNativeBridge.Android.cs`）
+# 在 **编辑器构建** 里被 `#if UNITY_IOS/UNITY_ANDROID && !UNITY_EDITOR` 排除 →
+# 本仓的 Unity CI **一次都没编译过**它们（2026-11-05 实测：两个都缺
+# `using RoUnity.Core;` → 真编译直接 CS0246）。
+# 这一道用 **探针工程**（配 `UnityEngine` 桩）把那一层编一遍 + 变异自检。
+run_one "check-unity-platform-compile.sh" "Unity 平台桥接真编译（iOS / Android）"
 # Shell 可移植性：变量引用紧跟非 ASCII 字符 → bash 把那个字符吃进变量名 →
 # `set -u` 报 unbound variable。**本机 Git Bash 抓不到**（四种 locale 都不炸），
 # 只有 macOS runner 会 → 只能静态扫。带守卫自检（注入缺陷必须被抓到）。

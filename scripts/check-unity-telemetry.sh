@@ -59,7 +59,11 @@ for f in "$CHECKER" "$SELFTEST" \
          "$UNITY_DIR/Runtime/Interop/RoNativeBridge.Android.cs" \
          "$UNITY_DIR/Plugins/Android/RoUnityBridge.java" \
          "$ROOT/core/kotlin/src/main/kotlin/com/ro/core/host/RoUnityTelemetry.kt" \
-         "$ROOT/core/swift/Sources/RoCoreHost/RoUnityTelemetry.swift"; do
+         "$ROOT/core/swift/Sources/RoCoreHost/RoUnityTelemetry.swift" \
+         "$ROOT/core/swift/include/ro_core.h" \
+         "$UNITY_DIR/Runtime/Interop/RoNativeNames.iOS.cs" \
+         "$UNITY_DIR/Runtime/Interop/RoNativeBridge.iOS.cs" \
+         "$UNITY_DIR/Plugins/iOS/RoUnityBridge.mm"; do
   if [ ! -f "$f" ]; then
     MISSING="$MISSING $(ro_rel "$f")"
   fi
@@ -73,7 +77,7 @@ fi
 
 PY="$(ro_need_python)"
 
-ro_info "Unity 遥测链路对账：四层（C# / Java / Kotlin / Swift）逐方法对齐"
+ro_info "Unity 遥测链路对账：四层（C# / Java / Kotlin / Swift）逐方法对齐 + iOS 链路（C ABI 头 → .mm → C# 名表 → C# 转发器）"
 
 # ---- 1. 四层对账 ------------------------------------------------------------
 set +e
@@ -82,10 +86,10 @@ TELEMETRY_RC=$?
 set -e
 
 if [ "$TELEMETRY_RC" -ne 0 ]; then
-  ro_fail "Unity 遥测链路四层对账不一致（C# / Java / Kotlin / Swift）"
+  ro_fail "Unity 遥测链路对账不一致（C# / Java / Kotlin / Swift + iOS 那一链）"
   exit 1
 fi
-ro_pass "Unity 遥测链路四层对账通过"
+ro_pass "Unity 遥测链路对账通过（四层 + iOS 那一链）"
 
 # ---- 2. 检查器自检 -----------------------------------------------------------
 # 这一步的作用是**证明 1 不是空转**：往源码里注入缺陷，检查器必须抓到，
@@ -101,5 +105,5 @@ if [ "$SELFTEST_RC" -ne 0 ]; then
 fi
 ro_pass "遥测对账检查器的自检通过（注入缺陷全部被抓到且点名了原因）"
 
-ro_pass "Unity 遥测链路（四层对账 + 检查器自检）通过"
+ro_pass "Unity 遥测链路（分层对账 + 检查器自检）通过"
 exit 0

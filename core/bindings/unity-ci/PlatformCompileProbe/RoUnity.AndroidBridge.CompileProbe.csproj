@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    **平台桥接编译探针** —— Android 那一半。
+
+    与 iOS 那一半 **同一族**：
+    `core/bindings/unity/Runtime/Interop/RoNativeBridge.Android.cs` 整个文件在
+    `#if UNITY_ANDROID && !UNITY_EDITOR` 里面 —— 编辑器作业与 IL2CPP 作业都
+    **不会** 编译它，而本仓的 Unity CI **不构建** Android 播放器
+    → 它在 CI 里 **一次都没被编译过**。
+
+    2026-11-05 实测：它与 iOS 那半 **同样缺** `using RoUnity.Core;`
+    → 真编译直接报 **CS0246**。补上之后本工程能编过。
+
+    路径口径与 iOS 那一半完全一致（见那个文件的头）。
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>RoUnity.AndroidBridge.CompileProbe</AssemblyName>
+    <RootNamespace>RoUnity.AndroidBridge.CompileProbe</RootNamespace>
+    <DefineConstants>UNITY_ANDROID</DefineConstants>
+    <NoWarn>CS0649;CS0169</NoWarn>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <RepoUnity Condition="'$(RepoUnity)' == ''">$(MSBuildProjectDirectory)/../../unity/</RepoUnity>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(RepoUnity)/Runtime/Core/**/*.cs" />
+    <Compile Include="$(RepoUnity)/Runtime/Interop/RoNativeNames.Android.cs" />
+    <Compile Include="$(RepoUnity)/Runtime/Interop/RoNativeBridge.Android.cs" />
+    <Compile Include="$(RepoUnity)/Runtime/Interop/RoNativeBridge.cs" />
+    <Compile Include="UnityEngineStub.cs" />
+    <Compile Include="ProbeAnchor.Android.cs" />
+  </ItemGroup>
+
+  <!-- 空集合必须判红：glob 匹配到 0 个文件时 MSBuild **不报错** → 假绿。 -->
+  <Target Name="Guard" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_CoreFiles Include="$(RepoUnity)/Runtime/Core/**/*.cs" />
+    </ItemGroup>
+    <Error Condition="'@(_CoreFiles)' == ''"
+           Text="[GUARD] Runtime/Core 的 glob 匹配到 0 个文件 —— 这次编译是假的（没编任何 Core 代码）" />
+    <!--
+      ⚠️ 这两行 **必须是 ASCII**：dotnet 的子进程输出在 Windows 上会按
+      **控制台代码页** 编码（GBK），中文消息在门禁脚本里根本匹配不到 ——
+      那不是「消息变了」，是「编码变了」。
+      所以门禁脚本只匹配 `[GUARD] core-files=N` 这段 ASCII。
+    -->
+    <Message Importance="high" Text="[GUARD] core-files=@(_CoreFiles->Count()) compile-items=@(Compile->Count())" />
+  </Target>
+
+</Project>

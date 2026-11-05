@@ -652,19 +652,55 @@ jobs:
       - name: 静态一致性 + 检查器自检
         run: bash scripts/check-unity-conformance.sh
 
-      # Unity 遥测链路的**四层逐方法对账**（C# ↔ Java 桥 ↔ Kotlin 门面 ↔ Swift 门面）。
+      # Unity 遥测链路的**分层逐方法对账**（C# ↔ Java 桥 ↔ Kotlin 门面 ↔ Swift 门面，
+      # 外加 iOS 那一链：C ABI 头 ↔ `.mm` ↔ C# 名表 ↔ C# 转发器）。
       #
       # ⚠️ 它**不需要 Unity，也不需要 licence** —— 是纯文本对账，
       #    挡住的是「四层里任何一层单独写错 → 遥测**静默失效**」那一类缺陷。
       # ⚠️ 它**证不了**「C# / Java / Swift 真的编译得过」—— 那一环由
       #    `unity-tests.yml`（要 licence）与 macOS 的 swift 作业闭合。
-      - name: Unity 遥测链路四层对账 + 检查器自检
+      - name: Unity 遥测链路分层对账 + 检查器自检
         run: bash scripts/check-unity-telemetry.sh
 
       # 自检没过 = 检查器本身坏了 → 上面那步的「全绿」不可信。
       # 这一步是独立的，所以这里再单独跑一次并显式标注。
       - name: 检查器自检（单独一次）
         run: python core/bindings/unity/tools/selftest_conformance.py
+
+  unity-platform-compile:
+    name: Unity 平台桥接真编译
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 平台桥接层（`RoNativeBridge.iOS.cs` / `RoNativeBridge.Android.cs`）在
+      # **编辑器构建** 里被 `#if UNITY_IOS/UNITY_ANDROID && !UNITY_EDITOR` 排除，
+      # 而本仓的 Unity CI **不构建** Android / iOS 播放器
+      # → 它们 **一次都没被编译过**。
+      # 2026-11-05 实测的代价：两个文件 **都缺** `using RoUnity.Core;` → CS0246，
+      # 而那道错误 **只有** 客户构建播放器时才会暴露。
+      #
+      # 这一格用 **探针工程**（`core/bindings/unity-ci/PlatformCompileProbe/`，
+      # 配一个 `UnityEngine` 桩）把那一层编一遍。
+      #
+      # ⚠️ 它 **证不了**「Unity 的真编译器也接受」—— 桩比真身松，
+      #    挡的是「语法错误 / 类型不存在」这一类粗错。
+      - name: 平台桥接真编译（iOS / Android）+ 变异自检
+        env:
+          # CI 上 dotnet 一定有 → 不许「因为找不到 dotnet」就跳过。
+          RO_REQUIRE_DOTNET: '1'
+        run: bash scripts/check-unity-platform-compile.sh
 
   # ---------------------------------------------------------------------------
   # 5. 跨平台确定性：同一份 YAML → 三平台产出同一份 plan.bin

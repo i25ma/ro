@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -146,28 +147,71 @@ def replace_all_checked(root: str, rel: str, old: str, new: str, expected: int) 
 
 
 # ---------------------------------------------------------------------------
+# 版本号：**从仓库里读**，不写死
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **为什么不能写死**：2026-11-05 给 C ABI 追加遥测符号时，
+# 版本从 4 升到了 5 —— 而这个自检原本把 4 / 5 **硬编码**在好几处
+# （变异的目标值、M11 / M12 的期望输出）。
+# 那意味着「升一次版本号，这个自检自己就先过期了」，
+# 而过期自检给出的结论（"全部通过"）**恰恰是最不可信的**。
+#
+# 所以这里的版本号一律 **现读现用**。
+
+
+def read_c_abi_version(root: str) -> int:
+    """读当前仓库的 C ABI 版本号（真源 = C 头）。"""
+    path = os.path.join(root, "core/swift/include/ro_core.h")
+    match = re.search(r"#define[ \t]+RO_CORE_ABI_VERSION[ \t]+(\d+)",
+                      read(path))
+    if not match:
+        raise AssertionError("C 头里读不出 RO_CORE_ABI_VERSION")
+    return int(match.group(1))
+
+
+def read_plan_version(root: str) -> int:
+    """读当前仓库的 plan 契约版本号（真源 = spec/core-abi.md）。"""
+    path = os.path.join(root, "spec/core-abi.md")
+    match = re.search(r"core_abi_version[ \t]*=[ \t]*(\d+)", read(path))
+    if not match:
+        raise AssertionError("spec/core-abi.md 里读不出 core_abi_version")
+    return int(match.group(1))
+
+
+# ---------------------------------------------------------------------------
 # 变异
 # ---------------------------------------------------------------------------
 
 
 def mut_header_abi(root: str) -> None:
+    current = read_c_abi_version(root)
     replace_once(root, "core/swift/include/ro_core.h",
-                 "#define RO_CORE_ABI_VERSION 4", "#define RO_CORE_ABI_VERSION 5")
+                 "#define RO_CORE_ABI_VERSION %d" % current,
+                 "#define RO_CORE_ABI_VERSION %d" % (current + 1))
 
 
 def mut_swift_abi(root: str) -> None:
+    current = read_c_abi_version(root)
     replace_once(root, os.path.join(SWIFT_EXPORT_DIR, "RoCoreC.swift"),
-                 "public func roCoreAbiVersion() -> Int32 {\n    return 4\n}",
-                 "public func roCoreAbiVersion() -> Int32 {\n    return 5\n}")
+                 "public func roCoreAbiVersion() -> Int32 {\n    return %d\n}" % current,
+                 "public func roCoreAbiVersion() -> Int32 {\n    return %d\n}" % (current + 1))
 
 
-def mut_c_abi_spec(root: str) -> None:
-    """规范里的 C ABI 版本号有 **两处**（§1 散文 + §8 代码块），必须一起改。"""
+def mut_c_abi_spec(root: str, current: int = None) -> None:
+    """规范里的 C ABI 版本号有 **两处**（§1 散文 + §8 代码块），必须一起改。
+
+    ⚠️ `current` 允许由调用方传入：`mut_whole_c_abi_family` **先**改了 C 头，
+    再调本函数时若现读版本号，读到的已是 **改过之后** 的值 →
+    替换目标就错位了（2026-11-05 实测：M11 直接挂在「锚点命中 0 次」）。
+    """
+    if current is None:
+        current = read_c_abi_version(root)
     replace_all_checked(root, "spec/c-abi.md",
-                        "RO_CORE_ABI_VERSION` = 4", "RO_CORE_ABI_VERSION` = 5", 1)
+                        "RO_CORE_ABI_VERSION` = %d" % current,
+                        "RO_CORE_ABI_VERSION` = %d" % (current + 1), 1)
     replace_all_checked(root, "spec/c-abi.md",
-                        "#define RO_CORE_ABI_VERSION 4",
-                        "#define RO_CORE_ABI_VERSION 5", 1)
+                        "#define RO_CORE_ABI_VERSION %d" % current,
+                        "#define RO_CORE_ABI_VERSION %d" % (current + 1), 1)
 
 
 def mut_kotlin_plan_version(root: str) -> None:
@@ -210,12 +254,14 @@ def mut_whole_c_abi_family(root: str) -> None:
     这条用例证明「拆开」真的拆开了：plan 契约版本 **一个字都不该动**，
     也不该被牵连成红。
     """
+    current = read_c_abi_version(root)
     replace_once(root, "core/swift/include/ro_core.h",
-                 "#define RO_CORE_ABI_VERSION 4", "#define RO_CORE_ABI_VERSION 5")
+                 "#define RO_CORE_ABI_VERSION %d" % current,
+                 "#define RO_CORE_ABI_VERSION %d" % (current + 1))
     replace_once(root, os.path.join(SWIFT_EXPORT_DIR, "RoCoreC.swift"),
-                 "public func roCoreAbiVersion() -> Int32 {\n    return 4\n}",
-                 "public func roCoreAbiVersion() -> Int32 {\n    return 5\n}")
-    mut_c_abi_spec(root)
+                 "public func roCoreAbiVersion() -> Int32 {\n    return %d\n}" % current,
+                 "public func roCoreAbiVersion() -> Int32 {\n    return %d\n}" % (current + 1))
+    mut_c_abi_spec(root, current)
     # 两份 C 头必须保持逐字节相同，否则门禁会先在「逐字节相同」那条红掉，
     # 变成「因为别的原因红」——那就不是我们想验的那条断言了。
     shutil.copyfile(os.path.join(root, "core/swift/include/ro_core.h"),
@@ -250,7 +296,35 @@ C_ABI_REASON = "C ABI 版本号不一致"
 PLAN_REASON = "plan 契约版本"
 
 
-CASES = [
+def mut_pragma_hides_missing_forward(root: str) -> None:
+    """把 `.mm` 里的一个遥测转发 **换成一条 `#pragma` 注释**。
+
+    这条用例盯的是 **一个假绿的方向**（2026-11-05 实测踩到）：
+
+    `#pragma` 是 **预处理指令**，不是注释 —— 旧的符号扫描器只认
+    `//` 与 `/* */`，于是 `#pragma mark ro_core_telemetry_flush`
+    里的字面量会被当成 **代码** 扫到。
+    → 扫描器以为「这个 C ABI 导出已经被转发过」→ **门禁放行** →
+    而 `.mm` 里 **根本没有** 那个转发函数 → **真缺陷逃逸**。
+
+    所以：删掉转发 + 留一条提到它的 `#pragma` → 检查器 **必须** 报红，
+    而且必须报的是「没有用到这些 C ABI 导出」，
+    **不是**「调用了不存在的 C ABI 符号」（后者说明 pragma 没被剥掉）。
+    """
+    replace_once(root, "core/bindings/unity/Plugins/iOS/RoUnityBridge.mm",
+                 "void ro_unity_telemetry_flush(void) {\n"
+                 "    @autoreleasepool {\n"
+                 "        ro_core_telemetry_flush();\n"
+                 "    }\n"
+                 "}",
+                 "#pragma mark ro_core_telemetry_flush")
+
+
+def build_cases(source_root: str) -> list:
+    """按 **当前仓库里的版本号** 生成用例（版本号一律现读，不写死）。"""
+    c_abi = read_c_abi_version(source_root)
+    plan = read_plan_version(source_root)
+    return [
     {
         "id": "M1",
         "name": "原样（基线）→ 必须绿",
@@ -336,12 +410,12 @@ CASES = [
         "name": "整族升 C ABI 版本 → plan 契约版本必须**仍然全绿**",
         "mutate": mut_whole_c_abi_family,
         "rc": 0,
-        "must": ["[PASS] plan 契约版本真源（spec/core-abi.md）= 3",
-                 "[PASS] plan 契约版本一致：spec/plan-layout.md = 3",
-                 "[PASS] plan 契约版本一致：core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt = 3",
-                 "[PASS] plan 契约版本一致：core/swift/Sources/RoCoreHost/PlanLoader.swift = 3",
-                 "[PASS] plan 契约版本一致：core/bindings/unity/Runtime/Core/RoAbi.cs = 3",
-                 "[PASS] plan 契约版本一致：crates/ro-plan-format/src/layout.rs = 3"],
+        "must": ["[PASS] plan 契约版本真源（spec/core-abi.md）= %d" % plan,
+                 "[PASS] plan 契约版本一致：spec/plan-layout.md = %d" % plan,
+                 "[PASS] plan 契约版本一致：core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt = %d" % plan,
+                 "[PASS] plan 契约版本一致：core/swift/Sources/RoCoreHost/PlanLoader.swift = %d" % plan,
+                 "[PASS] plan 契约版本一致：core/bindings/unity/Runtime/Core/RoAbi.cs = %d" % plan,
+                 "[PASS] plan 契约版本一致：crates/ro-plan-format/src/layout.rs = %d" % plan],
         "must_not": ["[FAIL]"],
     },
     {
@@ -349,10 +423,21 @@ CASES = [
         "name": "整族升 plan 契约版本 → C ABI 版本必须**仍然全绿**",
         "mutate": mut_whole_plan_family,
         "rc": 0,
-        "must": ["[PASS] C ABI 版本号三方一致：C 头 4 / Swift 4 / spec/c-abi.md 4"],
+        "must": ["[PASS] C ABI 版本号三方一致：C 头 %d / Swift %d / spec/c-abi.md %d"
+                 % (c_abi, c_abi, c_abi)],
         "must_not": ["[FAIL]"],
     },
-]
+    {
+        "id": "M13",
+        "name": "`.mm` 少一个转发（只留一条 `#pragma` 提到它）→ 必须红",
+        "mutate": mut_pragma_hides_missing_forward,
+        "rc": 1,
+        "must": ["[FAIL]", "没有用到这些 C ABI 导出", "ro_core_telemetry_flush"],
+        # ⚠️ **不能** 报成「调用了不存在的 C ABI 符号」——
+        # 那说明 `#pragma` 没被剥掉，扫描器读出了幽灵符号。
+        "must_not": ["调用了 **不存在** 的 C ABI 符号"],
+    },
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +496,7 @@ def main(argv: list) -> int:
 
     passed = 0
     failed = 0
-    for case in CASES:
+    for case in build_cases(source_root):
         tmp = tempfile.mkdtemp(prefix="ro-c-abi-selftest-")
         try:
             try:
