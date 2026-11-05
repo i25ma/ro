@@ -14,6 +14,7 @@
 use ro_build::error::ErrorCode;
 use ro_build::spec::SpecTables;
 use ro_build::validate::{Validator, MS_MAX, PRIORITY_MAX};
+use ro_plan_format::DEPS_MASK_MAX;
 use std::path::Path;
 
 /// Validate one YAML document the way the build pipeline does.
@@ -198,6 +199,48 @@ sdks:
     let bytes = ro_build::encode::encode_static(&plan);
     ro_plan_format::decode_static_segment(&bytes)
         .expect("the decoder must accept what the builder wrote");
+}
+
+#[test]
+fn a_dependency_written_by_the_builder_never_carries_bit31() {
+    // `dependsOn` -> `deps_mask` is the **only** place the builder produces that
+    // field, and it takes one bit per dependency's `sdk_id`. The mask's upper
+    // bound is 2^31-1, so **bit31 must be 0** (`spec/plan-layout.md` §3.3.6):
+    // on a platform that carries the mask as a signed 32-bit integer that bit
+    // reads as a negative number, the Core sign-extends it, the dependency can
+    // never be satisfied and that SDK never initialises.
+    //
+    // The builder cannot produce it today: only **registered** sdk ids may be
+    // depended on (an unknown id is E009), and the highest registered id is
+    // far below 31. This case pins that - if the id table ever grows to 31,
+    // it turns red here instead of on a device.
+    let plan = validate(
+        r#"
+version: 1
+sdks:
+  - id: appsflyer
+  - id: onesignal
+  - id: firebase_analytics
+    dependsOn: [appsflyer, onesignal]
+"#,
+    )
+    .expect("the plan must validate");
+
+    let bytes = ro_build::encode::encode_static(&plan);
+    let (_, entries) = ro_plan_format::decode_static_segment(&bytes)
+        .expect("the decoder must accept what the builder wrote");
+
+    // appsflyer = 0, onesignal = 2 -> bit0 | bit2.
+    let mask = entries
+        .iter()
+        .find(|e| e.sdk_id == 3)
+        .expect("the dependent sdk must be in the plan")
+        .deps_mask;
+    assert_eq!(mask, 0b101);
+    assert!(
+        mask <= DEPS_MASK_MAX,
+        "the builder must never write a mask above the bound"
+    );
 }
 
 #[test]

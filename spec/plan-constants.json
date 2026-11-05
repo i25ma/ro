@@ -184,6 +184,13 @@
         }
       ],
       "why": "毫秒类字段的取值上界 = 2^31-1（有符号 32 位能承载的最大值）→ 消掉 Kotlin 用 Int 承载时的负数。四处 maximum 必须相等 —— 这就是本条列出四个来源的原因。"
+    },
+    {
+      "name": "deps_mask_max",
+      "kind": "int",
+      "value": 2147483647,
+      "anchored_by": "golden/plan/vectors.json",
+      "why": "deps_mask 的上界 = 2^31-1 → **bit31 必须为 0**。Kotlin 的 RoSdkEntry.depsMask 是**有符号 Int** → bit31 会读成负数、另两端读成正数 → 同一个字节两个数；而且它落在 Core 的依赖判定上（deps.toLong() 符号扩展 → 依赖永远不满足 → 那个 SDK 永远不初始化）。⚠️ **没有机器可读的规范位置**（配置里是 dependsOn 数组，不是位掩码）→ 由冻结向量锚住（p042 越界整份拒绝 / p043 上界本身放行）。"
     }
   ]
 }

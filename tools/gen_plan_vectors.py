@@ -86,10 +86,20 @@ PRIORITY_MAX = 999
 #    「超时最多 5 分钟」是**业务选择**，写进线格式等于替客户做决定 —— 本模块不干这事。
 MS_MAX = 2147483647
 
+# `deps_mask` 的取值上限（真源：spec/plan-layout.md §3.3.6）。
+#
+# ⚠️ **它和毫秒字段是同一个病** —— Kotlin 的 `RoSdkEntry.depsMask` 是**有符号
+#    `Int`** → bit31 置位时它读成负数、另两端读成正数；
+#    而它落在 **Core 的依赖判定**上（`deps.toLong()` 会符号扩展
+#    → 依赖永远不满足 → 那个 SDK 永远不初始化）。
+# → 上界取 2^31-1（有符号 32 位能承载的最大值）→ **bit31 必须为 0**。
+DEPS_MASK_MAX = 2147483647
+
 # 动态段允许覆盖的字段位（bit0=trigger bit1=priority bit2=enabled bit3=condition_timeout_ms）
 FIELD_MASK_ALLOWED = 0b1111
 
-# 拒绝分支的**全集**（29 条字节级分支）。
+# 拒绝分支的**全集**（下面这张表就是它自己；条数见 `golden/plan/README.md`
+# 的**真源块** —— 本文件不复述那个数字，复述 = 多一份真源 = 迟早漂）。
 #
 # ⚠️ **每一条都必须至少被一条向量覆盖** ——
 #    没被覆盖的分支 = **没人验证过它** = 里面可能藏着只有真跑才能发现的缺陷。
@@ -105,6 +115,10 @@ FIELD_MASK_ALLOWED = 0b1111
 #    `override_priority_range` / `override_condition_timeout_ms_range`。
 #    它们的插入位置**按布局的相对顺序**（静态段头 → entry → 动态段），
 #    不是按「加进来的时间」—— 顺序是契约（见上）。
+#
+# ⚠️ **2026-11-05 再加 1 条**（`deps_mask_range`）：
+#    它是**取值域那一族的最后一条 entry 级检查**，位置在 `on_condition_timeout`
+#    之后（entry slot 9）—— 与 Kotlin / Swift / TypeScript 三端的**校验顺序**一致。
 REJECTION_BRANCHES = [
     "too_short",                 # 字节数不足 96
     "magic",                     # magic 不是 "ROPL"
@@ -129,6 +143,7 @@ REJECTION_BRANCHES = [
     "timeout_ms_range",          # timeout_ms 超过毫秒上界（2^31-1）
     "condition_timeout_ms_range",  # condition_timeout_ms 超过毫秒上界（2^31-1）
     "on_condition_timeout",      # on_condition_timeout 不在枚举里
+    "deps_mask_range",           # deps_mask 超过上界（2^31-1 ⇒ bit31 必须为 0）
     "dynamic_too_short",         # dynamic_len > 0 但 < 4
     "dynamic_len_mismatch",      # dynamic_len 与 override_count 不自洽
     "field_mask",                # 动态段试图覆盖静态字段
@@ -599,10 +614,9 @@ def build_vectors():
         #    「deps_mask 必须指向计划内的 sdk」→ 这条向量当场变红。
         #
         # ⚠️ **用 bit20 而不是 bit31** ——
-        #    bit31 对应 `sdk_id 31`（合法），但 Kotlin 的 `RoSdkEntry.depsMask`
-        #    是 **Int**（有符号）→ 承载不了 bit31 → 那一条是**另一个未决问题**
-        #    （见验收报告 §7.1 第 9 条），**不在本轮**。
-        #    本条只钉「合法位不校验存在性」，刻意避开那条边界。
+        #    bit31 对应 `sdk_id 31`，而 `deps_mask` 的**上界**是 2^31-1
+        #    （bit31 必须为 0，见下面 p042 / p043）→ **bit31 越界**，
+        #    它归 p042 那条管；本条只钉「合法位不校验存在性」，刻意避开那条边界。
         ("p041_accept_deps_mask_pointing_to_a_missing_sdk",
          "deps_mask 指向一个**不在计划里**的 sdk_id（bit20）→ 仍然放行："
          "deps_mask 的每一位都对应某个合法 sdk_id，没有保留位，端上不校验它。",
@@ -628,6 +642,36 @@ def build_vectors():
             "expect": loaded_expectation(
                 entries, accept_overrides.get(vid, ()), **kwargs),
         })
+
+    # ---- 追加在末尾：`deps_mask` 的上界（2026-11-05）------------------------
+    #
+    # ⚠️ **为什么这两条排在 accepts 之后** ——
+    #    向量 id 必须**按位置单调**（`check_document` 会逐个断言），
+    #    而既有 id 已经用到了 p041 → 新向量**只能追加在末尾**。
+    #    所以这里「拒绝类」的那一条排在「放行类」的后面 —— 顺序是 id 的顺序，
+    #    不是「先拒绝后放行」的分组顺序。
+    #
+    # ⚠️ **为什么上界是 2^31-1**（真源：spec/plan-layout.md §3.3.6）——
+    #    Kotlin 的 `RoSdkEntry.depsMask` 是**有符号 Int** → bit31 置位时它读成负数，
+    #    另两端读成正数 = **一份计划两个数**；而它落在 **Core 的依赖判定**上
+    #    （`deps.toLong()` 符号扩展 → 依赖永远不满足 → **那个 SDK 永远不初始化**）。
+    #    → 上界取 2^31-1 ⇒ **bit31 必须为 0**（代价：`sdk_id 31` 不能被依赖；
+    #    今天零影响 —— 枚举只注册了 0-10）。
+    out.append({
+        "id": "p042_reject_deps_mask_out_of_range",
+        "description": "entry 的 deps_mask = 2^31 超过上界（bit31 必须为 0；"
+                       "Kotlin 端会读成负数 → 依赖永远不满足）→ 整份拒绝。",
+        "plan_b64": base64.b64encode(
+            encode_plan([entry(0, deps_mask=DEPS_MASK_MAX + 1)])).decode("ascii"),
+        "expect": rejected_expectation("entry.deps_mask", "deps_mask_range"),
+    })
+    out.append({
+        "id": "p043_accept_deps_mask_max",
+        "description": "entry 的 deps_mask 刚好等于上界 2^31-1 → 放行（上界是闭区间）。",
+        "plan_b64": base64.b64encode(
+            encode_plan([entry(0, deps_mask=DEPS_MASK_MAX)])).decode("ascii"),
+        "expect": loaded_expectation([entry(0, deps_mask=DEPS_MASK_MAX)]),
+    })
 
     return out
 

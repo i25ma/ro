@@ -103,6 +103,20 @@ export const PLAN_PRIORITY_MAX = 999;
  */
 export const PLAN_MS_MAX = 2147483647;
 
+/**
+ * `deps_mask` 的取值上限（2^31 − 1 = 有符号 32 位能承载的最大值）。
+ *
+ * ⚠️ **它和毫秒类字段是同一个病**（`spec/plan-layout.md` §3.3.6）：
+ *    Kotlin 端用**有符号 `Int`** 承载 `deps_mask`
+ *    （TS 是 `number`、Swift 是 `UInt32`）
+ *    → bit31 置位时 **Kotlin 读成负数、另两端读成正数** = 跨端数值差；
+ *    而它落在 **Core 的依赖判定**上（`deps.toLong()` 符号扩展
+ *    → 依赖永远不满足 → **那个 SDK 永远不初始化**）。
+ *    2^31-1 ⇒ **bit31 必须为 0**。代价：`sdk_id 31` 不能被依赖
+ *    （今天零影响 —— 枚举只注册了 0-10）。
+ */
+export const PLAN_DEPS_MASK_MAX = 2147483647;
+
 // ---- 内部常量 ---------------------------------------------------------------
 
 /** `requires_mask` 的合法位（bit0=consent，bit1=login）。 */
@@ -380,6 +394,9 @@ function decodePlan(bytes: Uint8Array): PlanLoadResult {
     }
     if (onConditionTimeout >= CONDITION_TIMEOUT_COUNT) {
       return reject(`on_condition_timeout 非法: ${onConditionTimeout}`);
+    }
+    if (depsMask > PLAN_DEPS_MASK_MAX) {
+      return reject(`entry.deps_mask 越界: ${depsMask}`);
     }
 
     adapterIds.push(adapterId);

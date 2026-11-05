@@ -70,3 +70,21 @@ pub const PRIORITY_MAX: u32 = 999;
 ///
 /// ⚠️ **This is the single definition** (same reason as [`MS_MAX`]).
 pub const TRIGGER_MAX: u32 = 3;
+
+/// The largest value a `deps_mask` may hold.
+///
+/// Same disease as [`MS_MAX`], on a field that is worse: the physical field is
+/// a `u32`, but the Core ABI carries it as a **signed** 32-bit value on some
+/// platforms (Kotlin's `RoSdkEntry.depsMask` is an `Int`) - above 2^31-1 the
+/// very same bytes read as a negative number there and as a positive one
+/// elsewhere. It also lands on the **dependency check** of the Core:
+/// `deps.toLong()` sign-extends that negative number, the dependency can
+/// never be satisfied, and **that SDK never initialises at all**.
+///
+/// 2^31-1 therefore means **bit31 must be 0**. The price: `sdk_id 31` can no
+/// longer be depended on (harmless today - the enum only registers 0-10; it
+/// has to be reopened when `max_sdk_id` grows to 31).
+/// `spec/plan-layout.md` §3.3.6.
+///
+/// ⚠️ **This is the single definition** (same reason as [`MS_MAX`]).
+pub const DEPS_MASK_MAX: u32 = 2_147_483_647;

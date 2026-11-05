@@ -18,7 +18,7 @@
 
 use ro_plan_format::{
     assemble, decode, decode_static_segment, encode_static, DecodeError, Entry, StaticSegment,
-    MS_MAX, PRIORITY_MAX,
+    DEPS_MASK_MAX, MS_MAX, PRIORITY_MAX,
 };
 
 /// A static segment head holding legal values.
@@ -113,6 +113,18 @@ fn an_entry_condition_timeout_above_the_maximum_is_rejected() {
 }
 
 #[test]
+fn a_deps_mask_above_the_maximum_is_rejected() {
+    // `deps_mask` carries the same disease as the millisecond fields, but it
+    // lands on the Core's dependency check: on a platform that carries the
+    // mask as a signed 32-bit integer the negative value is sign-extended,
+    // the dependency can never be satisfied and that SDK never initialises.
+    // `spec/plan-layout.md` §3.3.6.
+    let mut e = entry();
+    e.deps_mask = DEPS_MASK_MAX + 1;
+    expect_rejected(head(), vec![e], "deps_mask", DEPS_MASK_MAX + 1);
+}
+
+#[test]
 fn the_upper_bounds_themselves_are_accepted() {
     // The bounds are **inclusive**. A check written as `> 998` would pass
     // every "too large" case above and still be wrong, so the boundary value
@@ -124,6 +136,7 @@ fn the_upper_bounds_themselves_are_accepted() {
     e.priority = PRIORITY_MAX;
     e.timeout_ms = MS_MAX;
     e.condition_timeout_ms = MS_MAX;
+    e.deps_mask = DEPS_MASK_MAX;
 
     let bytes = encode_static(&h, &[e]);
     let (decoded_head, decoded_entries) =
@@ -134,6 +147,7 @@ fn the_upper_bounds_themselves_are_accepted() {
     assert_eq!(decoded_entries[0].priority, PRIORITY_MAX);
     assert_eq!(decoded_entries[0].timeout_ms, MS_MAX);
     assert_eq!(decoded_entries[0].condition_timeout_ms, MS_MAX);
+    assert_eq!(decoded_entries[0].deps_mask, DEPS_MASK_MAX);
 }
 
 #[test]

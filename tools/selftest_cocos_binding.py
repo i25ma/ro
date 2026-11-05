@@ -842,6 +842,48 @@ def m_ts_ms_max(tree):
           "export const PLAN_MS_MAX = 2147483646;")
 
 
+# ---- 2026-11-05：`deps_mask` 的上界（第五个端各一条）----------------------
+#
+# ⚠️ **为什么它和毫秒类字段一样要逐端一条变异** ——
+#    `deps_mask` 的上界是「**放行还是拒绝**」的分界线：
+#    一端把它写成 2^31−2 → 那个端**多拒绝**一份合法的计划
+#    （`deps_mask = 2^31−1` 本身是合法的）→ 而「各端各写各的」根本发现不了。
+
+def m_py_deps_mask_max(tree):
+    """Python 的 DEPS_MASK_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, PY_GENERATOR, "DEPS_MASK_MAX = 2147483647",
+          "DEPS_MASK_MAX = 2147483646")
+
+
+def m_kotlin_deps_mask_max(tree):
+    """Kotlin 的 DEPS_MASK_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, KOTLIN_PLAN_LOADER, "const val DEPS_MASK_MAX = 2147483647",
+          "const val DEPS_MASK_MAX = 2147483646")
+
+
+def m_swift_deps_mask_max(tree):
+    """Swift 的 depsMaskMax 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, SWIFT_PLAN_LOADER, "public static let depsMaskMax: UInt32 = 2147483647",
+          "public static let depsMaskMax: UInt32 = 2147483646")
+
+
+def m_ts_deps_mask_max(tree):
+    """TypeScript 的 PLAN_DEPS_MASK_MAX 漂了（2^31−1 → 2^31−2）。"""
+    patch(tree, TS_PLAN, "export const PLAN_DEPS_MASK_MAX = 2147483647;",
+          "export const PLAN_DEPS_MASK_MAX = 2147483646;")
+
+
+def m_rust_deps_mask_max(tree):
+    """Rust 的 DEPS_MASK_MAX 漂了（2^31−1 → 2^31−2）。
+
+    ⚠️ Rust 端的这一份是**构建端 + 解码端 + 服务端**共用的上界 ——
+       它漂了，Rust 自己的测试**照样全绿**（一起漂 = 一起错）
+       → 只有对着真源表比才抓得到。
+    """
+    patch(tree, RUST_LAYOUT, "pub const DEPS_MASK_MAX: u32 = 2_147_483_647;",
+          "pub const DEPS_MASK_MAX: u32 = 2_147_483_646;")
+
+
 MUST_FAIL = [
     ("V1 篡改 loaded 向量的期望值", "vectors", "priority", m_vector_priority),
     ("V2 篡改 rejected 向量的期望关键词", "vectors", "不含关键词", m_vector_reason),
@@ -932,6 +974,16 @@ MUST_FAIL = [
     #    所以它比别的端**更需要**第三方锚点。
     ("C43 Rust 的 PRIORITY_MAX 漂了", "constants", "priority_max", m_rust_priority_max),
     ("C44 Rust 的 MS_MAX 漂了", "constants", "ms_max", m_rust_ms_max),
+    # ---- 2026-11-05：`deps_mask` 的上界（逐端各一条）------------------------
+    #
+    # ⚠️ **第五个端（Rust）更要紧** ——
+    #    它是**构建端 + 解码端 + 服务端**共用的上界；
+    #    它漂了，Rust 自己的测试**照样全绿**（一起漂 = 一起错）。
+    ("C45 Python 的 DEPS_MASK_MAX 漂了", "constants", "deps_mask_max", m_py_deps_mask_max),
+    ("C46 Kotlin 的 DEPS_MASK_MAX 漂了", "constants", "deps_mask_max", m_kotlin_deps_mask_max),
+    ("C47 Swift 的 depsMaskMax 漂了", "constants", "deps_mask_max", m_swift_deps_mask_max),
+    ("C48 TypeScript 的 PLAN_DEPS_MASK_MAX 漂了", "constants", "deps_mask_max", m_ts_deps_mask_max),
+    ("C49 Rust 的 DEPS_MASK_MAX 漂了", "constants", "deps_mask_max", m_rust_deps_mask_max),
     ("P1 包多了一个运行时依赖", "package", "运行时依赖", m_pkg_add_dependency),
     ("P2 包不再是 private", "package", "private", m_pkg_not_private),
     ("P3 src 里 import 了 node:*", "package", "node:", m_src_import_node),

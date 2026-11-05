@@ -23,8 +23,8 @@
 
 use crate::encode::PlanHeader;
 use crate::layout::{
-    ENTRY_U32_COUNT, HEADER_LEN, MAX_STATIC_ENTRIES, MS_MAX, OVERRIDE_U32_COUNT, PRIORITY_MAX,
-    STATIC_HEAD_U32_COUNT, TRIGGER_MAX,
+    DEPS_MASK_MAX, ENTRY_U32_COUNT, HEADER_LEN, MAX_STATIC_ENTRIES, MS_MAX, OVERRIDE_U32_COUNT,
+    PRIORITY_MAX, STATIC_HEAD_U32_COUNT, TRIGGER_MAX,
 };
 use crate::types::{DynamicOverrides, Entry, Override, StaticSegment};
 
@@ -284,6 +284,18 @@ fn decode_entries(b: &[u8], count: u32) -> Result<Vec<Entry>, DecodeError> {
             return Err(DecodeError::BadValue {
                 field: "condition_timeout_ms",
                 value: condition_timeout_ms,
+            });
+        }
+        // Entry slot 9 - `deps_mask` (`spec/plan-layout.md` §3.3.6).
+        //
+        // ⚠️ Same disease as the millisecond fields, but worse: the Core
+        //    sign-extends this mask on platforms that carry it as a signed
+        //    32-bit integer -> the dependency can never be satisfied -> that
+        //    SDK never initialises.
+        if deps_mask > DEPS_MASK_MAX {
+            return Err(DecodeError::BadValue {
+                field: "deps_mask",
+                value: deps_mask,
             });
         }
 

@@ -161,20 +161,38 @@ fun planLoaderOverflowSuite(r: TestRegistry) {
             Check.assertEquals(99, entry.priority, "priority 覆盖没生效")
         }
 
-        test("回归：deps_mask 的 bit31（合法的 u32 ≥ 2^31 位图）仍然是置着的") {
-            // deps_mask 编码的是 sdk_id（0–31）→ bit31 是合法位。
-            // Kotlin 端用 Int 存（与改动前逐位一致）：bit31 仍然「置着」，
-            // 只是数值形态与 TS / Swift 不同（见交付报告的跨端数值差说明）。
+        test("回归：deps_mask 的 bit31 → 整份拒绝（上界 2^31-1 ⇒ bit31 必须为 0）") {
+            // ⚠️ **2026-11-05：这一条的期望值被改写了** ——
+            //    旧口径是「bit31 是合法位，必须被如实承载」；
+            //    新口径是「`deps_mask` 的上界 = 2^31-1 ⇒ **bit31 必须为 0**」
+            //    （真源：`spec/plan-layout.md` §3.3.6）。
+            //
+            //    为什么：Kotlin 端用**有符号 `Int`** 承载 `deps_mask` → bit31 置位时
+            //    它读成**负数**（另两端读成正数）= 一份计划两个数；
+            //    而且 `RoCore` 的 `deps.toLong()` 会**符号扩展**
+            //    → 依赖**永远不满足** → 那个 SDK **永远不初始化**。
+            //
+            //    代价（已认下）：`sdk_id 31` 不能被依赖 —— 今天**零影响**
+            //    （枚举只注册了 0-10）；将来 id 表长到 31 必须重新审议。
             val bytes = PlanBinaryBuilder().build(
                 entries = listOf(PlanBinaryBuilder.Entry(sdkId = 0, depsMask = U32_HIGH_BIT)),
             )
-            val result = PlanLoader.load(bytes)
-            Check.assertTrue(result is PlanLoader.PlanLoadResult.Loaded, "合法计划必须加载成功，实际：$result")
-            val depsMask = (result as PlanLoader.PlanLoadResult.Loaded).plan.entries[0].depsMask
-            Check.assertTrue(
-                depsMask and (1 shl 31) != 0,
-                "deps_mask 的 bit31 必须仍然是置着的，实际：$depsMask",
+            assertRejected(bytes, "entry.deps_mask", "deps_mask = 0x80000000")
+        }
+
+        test("回归：deps_mask 刚好等于上界 2^31-1 → 加载成功（上界是闭区间）") {
+            // 只钉「越界就拒绝」的话，解码器把上界写成 2^31-2 也会全绿
+            // → **上界本身从没被验过**。「刚好等于上界 → 放行」才是钉死边界的那一条。
+            val bytes = PlanBinaryBuilder().build(
+                entries = listOf(PlanBinaryBuilder.Entry(sdkId = 0, depsMask = 0x7FFFFFFF)),
             )
+            val result = PlanLoader.load(bytes)
+            Check.assertTrue(
+                result is PlanLoader.PlanLoadResult.Loaded,
+                "上界本身是合法值，必须加载成功，实际：$result",
+            )
+            val depsMask = (result as PlanLoader.PlanLoadResult.Loaded).plan.entries[0].depsMask
+            Check.assertEquals(0x7FFFFFFF, depsMask, "deps_mask 必须被如实承载")
         }
     }
 }

@@ -218,6 +218,9 @@ object PlanLoader {
             if (onConditionTimeout >= RoConditionTimeout.COUNT.toLong()) {
                 return PlanLoadResult.Rejected("on_condition_timeout 非法: $onConditionTimeout")
             }
+            if (depsMask > DEPS_MASK_MAX.toLong()) {
+                return PlanLoadResult.Rejected("entry.deps_mask 越界: $depsMask")
+            }
 
             adapterIds[i] = adapterId.toInt()
             entries.add(
@@ -226,9 +229,13 @@ object PlanLoader {
                     // ⚠️ `priority` 有取值域（0-999）、毫秒类字段有上界（2^31-1）→
                     //    越界的畸形值在**上面**已经被整份拒绝（plan-layout.md §3.3），
                     //    所以这里的 `toInt()` 是**如实转换**（合法值不会被截断成负数）。
-                    // ⚠️ `deps_mask` **仍然没有取值域**：它的合法位由 `sdk_id ∈ [0,31]`
-                    //    唯一确定（bit N = 依赖 `sdk_id` N）→ 32 位**全是**合法位，
-                    //    所以这里必须原样承载（bit31 也要是置着的）。
+                    // ⚠️ `deps_mask` **有取值域**（0 - 2^31-1 ⇒ bit31 必须为 0，
+                    //    真源：spec/plan-layout.md §3.3.6）→ 越界的畸形值在**上面**
+                    //    已经被整份拒绝，所以这里的 `toInt()` 是**如实转换**
+                    //    （合法值不会被截断成负数）。
+                    //    ⚠️ 它**不判未知位、也不判存在性**：合法位由 `sdk_id ∈ [0,31]`
+                    //    唯一确定（bit N = 依赖 `sdk_id` N），没有保留位；
+                    //    指向不在计划里的 sdk 是 Core 的既定行为（一直 pending）。
                     priority = priority.toInt(),
                     trigger = trigger.toInt(),
                     requiresConsent = (requiresMask and 1L).toInt(),
@@ -401,4 +408,18 @@ object PlanLoader {
      *    同时让边界值本身**合法**（不必拒绝一个本该被接受的时长）。
      */
     private const val MS_MAX = 2147483647
+
+    /**
+     * `deps_mask` 的取值上限（2^31 - 1 = 有符号 32 位能承载的最大值）。
+     *
+     * ⚠️ 它和毫秒类字段是**同一个病**：`deps_mask` 落在 `RoSdkEntry.depsMask`
+     *    这个**有符号 `Int`** 上 → bit31 置位时它读成负数，而另两端（Swift `UInt32`、
+     *    TS `>>> 0`）读成正数 → 同一个字节两个数。
+     *    更糟的是它落在 **Core 的依赖判定**上：`deps.toLong()` 会把负数符号扩展
+     *    成 `0xFFFFFFFF80000000` → 依赖永远不满足 → **那个 SDK 永远不初始化**。
+     *
+     * 取 2^31 - 1 ⇒ **bit31 必须为 0**。代价：`sdk_id 31` 不能被依赖
+     *    （今天零影响——枚举只注册了 0-10；将来 `max_sdk_id` 长到 31 时要重新审议）。
+     */
+    private const val DEPS_MASK_MAX = 2147483647
 }

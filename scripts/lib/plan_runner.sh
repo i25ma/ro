@@ -215,37 +215,39 @@ plan_runner_run_kotlin() {
 #
 # ⚠️ **产物名由 product 决定**（`ro-plan-runner`）→ 二进制在 `.build/debug/` 下；
 #    Windows 上多一个 `.exe`。
-# ⚠️ **没构建过就现场构建** —— CI 的 swift 作业里它一定是空的。
+# ⚠️ **每次都构建（增量）** ——
+#    早先这里是「**没构建过才**现场构建」→ 改了三端源码之后，门禁**跑的是上次的旧二进制**
+#    → 门禁验的不是当前源码。
+#    （实测：给 Swift 解码器加了一条检查之后，这道门禁仍用旧产物，
+#       报出一条「Swift 把越界向量当 loaded」的**假红**——
+#       方向是安全的（红而不是绿），但它证明的是「门禁可能在验一份不存在的代码」。）
+#    → 现在**每次跑之前都构建一次**：SwiftPM 自己判断要不要重编，
+#    没改动时几乎不花时间，但**产物一定与当前源码一致**。
 plan_runner_run_swift() {
   local root="$1" vectors="$2" out="$3" so="$4" se="$5"
   local pkg="$root/core/swift"
   local bin="$pkg/.build/debug/ro-plan-runner"
+
+  ro_info "构建 Swift plan runner（swift build --product ro-plan-runner） ..."
+  local build_log="$so.build"
+  set +e
+  # ⚠️ **`--package-path` 要用原生路径** ——
+  #   Windows 版 SwiftPM 不认 MSYS 形态的 `/d/workspace/...`。
+  "$PLAN_RUNNER_SWIFT" build --package-path "$(to_native_path "$pkg")" \
+    --product ro-plan-runner >"$build_log" 2>&1
+  local build_rc=$?
+  set -e
+  if [ "$build_rc" -ne 0 ]; then
+    ro_fail "构建 Swift plan runner 失败（退出码 ${build_rc}）"
+    sed -n '1,20p' "$build_log"
+    return "$build_rc"
+  fi
   if [ ! -x "$bin" ] && [ -x "$bin.exe" ]; then
     bin="$bin.exe"
   fi
   if [ ! -x "$bin" ]; then
-    ro_info "构建 Swift plan runner（swift build --product ro-plan-runner） ..."
-    local build_log="$so.build"
-    set +e
-    # ⚠️ **`--package-path` 要用原生路径** ——
-    #   Windows 版 SwiftPM 不认 MSYS 形态的 `/d/workspace/...`。
-    "$PLAN_RUNNER_SWIFT" build --package-path "$(to_native_path "$pkg")" \
-      --product ro-plan-runner >"$build_log" 2>&1
-    local build_rc=$?
-    set -e
-    if [ "$build_rc" -ne 0 ]; then
-      ro_fail "构建 Swift plan runner 失败（退出码 ${build_rc}）"
-      sed -n '1,20p' "$build_log"
-      return "$build_rc"
-    fi
-    bin="$pkg/.build/debug/ro-plan-runner"
-    if [ ! -x "$bin" ] && [ -x "$bin.exe" ]; then
-      bin="$bin.exe"
-    fi
-    if [ ! -x "$bin" ]; then
-      ro_fail "构建成功但找不到产物 $bin —— 产物名与 Package.swift 里的 product 名不一致"
-      return 1
-    fi
+    ro_fail "构建成功但找不到产物 $bin —— 产物名与 Package.swift 里的 product 名不一致"
+    return 1
   fi
   "$bin" \
     --vectors "$vectors" \

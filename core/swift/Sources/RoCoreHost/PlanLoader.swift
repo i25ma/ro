@@ -9,15 +9,16 @@ import RoDigest
 ///
 /// ## 分支标识与拒绝理由（`golden/plan/vectors.json` 是唯一契约）
 ///
-/// - `branchId`：**29 条拒绝分支的稳定标识**，与向量里的 `expect.branch` **逐字相同**
-///   （`tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES`）。
+/// - `branchId`：**每条拒绝分支的稳定标识**，与向量里的 `expect.branch` **逐字相同**
+///   （`tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES`；分支总数见
+///   `golden/plan/README.md` 的**真源块** —— 本文件不复述那个数字）。
 ///   它是「端上的错误类型」↔「向量分支」之间 **唯一的锚点**。
 /// - `reason`：**人类可读的拒绝理由**。文本本身不是契约，契约只是
 ///   「它含某个关键词」（关键词在向量的 `expect.reason_contains` 里）——
 ///   所以 `reason` 一律以 `branchId` 开头，后半段含向量要求的那个关键词。
 ///
 /// 两者都由 **穷举 `switch`** 得出 → 以后新增 case 时编译器会强制补齐，
-/// 「29 条分支 ↔ 29 个 case 一一对应」这条不变量 **不会漂**。
+/// 「契约分支 ↔ case 一一对应」这条不变量 **不会漂**。
 ///
 /// > ⚠️ **取值域那一族的理由关键词带「字段路径」前缀是故意的**
 /// > （`entry.priority` 而不是 `priority`）：关键词是 **子串** 匹配 →
@@ -99,6 +100,8 @@ public enum PlanLoadError: Error, Equatable {
     case timeoutMsOutOfRange(UInt32)
     /// entry 的 `condition_timeout_ms` 超过毫秒上界（entry slot 7）。
     case conditionTimeoutMsOutOfRange(UInt32)
+    /// entry 的 `deps_mask` 超过上界（2^31-1 ⇒ bit31 必须为 0；entry slot 9）。
+    case depsMaskOutOfRange(UInt32)
     /// 动态段覆盖的 `priority` 不在 `[0, 999]`（**仅当 `field_mask` bit1 置位**）。
     case overridePriorityOutOfRange(UInt32)
     /// 动态段覆盖的 `condition_timeout_ms` 超过毫秒上界（**仅当 `field_mask` bit3 置位**）。
@@ -108,7 +111,7 @@ public enum PlanLoadError: Error, Equatable {
 
     /// 拒绝分支的 **稳定标识**（== 向量文件里的 `expect.branch`）。
     ///
-    /// > ⚠️ `badSegmentLayout` 对应的 `bad_segment_layout` **不在 29 条契约分支里**
+    /// > ⚠️ `badSegmentLayout` 对应的 `bad_segment_layout` **不在契约分支里**
     /// > （它已不再产生）—— 保留它只是为了 **编译期兼容**。
     public var branchId: String {
         switch self {
@@ -139,6 +142,7 @@ public enum PlanLoadError: Error, Equatable {
         case .priorityOutOfRange: return "priority_range"
         case .timeoutMsOutOfRange: return "timeout_ms_range"
         case .conditionTimeoutMsOutOfRange: return "condition_timeout_ms_range"
+        case .depsMaskOutOfRange: return "deps_mask_range"
         case .overridePriorityOutOfRange: return "override_priority_range"
         case .overrideConditionTimeoutMsOutOfRange: return "override_condition_timeout_ms_range"
         case .badSegmentLayout: return "bad_segment_layout"
@@ -206,6 +210,8 @@ public enum PlanLoadError: Error, Equatable {
             return "\(branchId): entry.timeout_ms 越界: \(value)"
         case .conditionTimeoutMsOutOfRange(let value):
             return "\(branchId): entry.condition_timeout_ms 越界: \(value)"
+        case .depsMaskOutOfRange(let value):
+            return "\(branchId): entry.deps_mask 越界: \(value)"
         case .overridePriorityOutOfRange(let value):
             return "\(branchId): override.priority 越界: \(value)"
         case .overrideConditionTimeoutMsOutOfRange(let value):
@@ -283,7 +289,7 @@ public struct LoadedPlan {
 /// > 读入的 `Data` 会先转成 `[UInt8]`——这样偏移量是 **绝对的**，
 /// > 不会踩到 `Data` 切片保留原始索引的坑。
 ///
-/// ## 校验顺序 = **契约**（29 条拒绝分支的顺序）
+/// ## 校验顺序 = **契约**（拒绝分支的顺序以 `golden/plan/README.md` 的真源块为准）
 ///
 /// 顺序与 Kotlin（`com.ro.core.host.PlanLoader`）/ TypeScript（`core/bindings/cocos/src/plan.ts`）
 /// **逐条一致**，也与 `tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES` 一致。
@@ -344,6 +350,16 @@ public enum PlanLoader {
     /// > **Kotlin 读成负数、另两端读成正数** = 跨端数值差。
     /// > （真源：`spec/orchestrator.schema.json` 里那四处 ms 字段的 `maximum`。）
     public static let msMax: UInt32 = 2147483647
+
+    /// `deps_mask` 的取值上限（`2^31 - 1` = 有符号 32 位能承载的最大值）。
+    ///
+    /// > ⚠️ 它和毫秒类字段是**同一个病**：`deps_mask` 落在 Kotlin 端的
+    /// > **有符号 `Int`** 上 → bit31 置位时 Kotlin 读成负数、本端读成正数
+    /// > = 跨端数值差；而它落在 **Core 的依赖判定**上
+    /// > （`deps.toLong()` 会符号扩展 → 依赖永远不满足 → 那个 SDK 永远不初始化）。
+    /// > 取 `2^31 - 1` ⇒ **bit31 必须为 0**。
+    /// > （真源：`spec/plan-layout.md` §3.3.6。）
+    public static let depsMaskMax: UInt32 = 2147483647
 
     /// `consent_mode` 的取值个数（0=att 1=cmp 2=manual）。
     public static let consentModeCount: UInt32 = 3
@@ -523,6 +539,15 @@ public enum PlanLoader {
             guard onConditionTimeout < conditionTimeoutCount else {
                 throw PlanLoadError.invalidConditionTimeout(onConditionTimeout)
             }
+            // ㉔ deps_mask_range —— 上界 2^31-1 ⇒ bit31 必须为 0（spec §3.3.6）。
+            //
+            // ⚠️ **它和毫秒类字段是同一个病**：Kotlin 端用**有符号 Int** 承载
+            //    `deps_mask` → bit31 置位时它读成负数、本端读成正数；
+            //    而它落在 **Core 的依赖判定**上（符号扩展 → 依赖永远不满足
+            //    → 那个 SDK 永远不初始化）→ 所以这条上界**必须**有。
+            guard depsMask <= depsMaskMax else {
+                throw PlanLoadError.depsMaskOutOfRange(depsMask)
+            }
 
             // 物理 → 逻辑的映射（spec §5）：
             //  - `requires_mask` bit0=consent bit1=login → 两个 0/1 字段；
@@ -553,14 +578,14 @@ public enum PlanLoader {
         // （`spec/plan-layout.md` §4.3「动态段可缺省」）。
         var applied = false
         if dynamicLen > 0 {
-            // ㉔ dynamic_too_short —— 装不下 `override_count`。
+            // ㉕ dynamic_too_short —— 装不下 `override_count`。
             guard dynamicLen >= dynamicHeaderSize else {
                 throw PlanLoadError.dynamicSegmentTooShort(UInt32(dynamicLen))
             }
 
             let overrideCount = try readU32(bytes, at: dynamicOffset)
 
-            // ㉕ dynamic_len_mismatch —— `dynamic_len` 必须与 `override_count` 自洽。
+            // ㉖ dynamic_len_mismatch —— `dynamic_len` 必须与 `override_count` 自洽。
             let expectedDynamicLen = dynamicHeaderSize + overrideSize * Int(overrideCount)
             guard dynamicLen == expectedDynamicLen else {
                 throw PlanLoadError.dynamicLenMismatch(expected: expectedDynamicLen, actual: dynamicLen)
@@ -571,7 +596,7 @@ public enum PlanLoader {
                 let sdkId = try readU32(bytes, at: base + 0)
                 let fieldMask = try readU32(bytes, at: base + 4)
 
-                // ㉖ field_mask —— 试图覆盖静态字段 → **整段拒绝**（spec §4.3）。
+                // ㉗ field_mask —— 试图覆盖静态字段 → **整段拒绝**（spec §4.3）。
                 guard fieldMask & ~dynamicAllowedFieldMask == 0 else {
                     throw PlanLoadError.forbiddenDynamicOverride(fieldMask)
                 }
@@ -581,7 +606,7 @@ public enum PlanLoader {
                 let enabled = try readU32(bytes, at: base + 16)
                 let conditionTimeoutMs = try readU32(bytes, at: base + 20)
 
-                // ㉗ dynamic_unknown_sdk —— 覆盖了计划里不存在的 sdk_id。
+                // ㉘ dynamic_unknown_sdk —— 覆盖了计划里不存在的 sdk_id。
                 //
                 // ⚠️ **整份拒绝**（Kotlin / TypeScript 同口径）：动态段与静态段
                 // 不自洽 = 这份计划不可信 → 降级为「全部手动初始化」，
@@ -590,7 +615,7 @@ public enum PlanLoader {
                     throw PlanLoadError.dynamicOverrideUnknownSdk(sdkId)
                 }
 
-                // ㉘ override_priority_range —— 覆盖的 `priority` ∉ [0, 999]。
+                // ㉙ override_priority_range —— 覆盖的 `priority` ∉ [0, 999]。
                 //
                 // ⚠️ **mask 门控**（spec §3.3.3）：只有 `field_mask` bit1 置位时
                 // 这个槽位才生效 → **只有置位时才判取值域**（未置位的槽位里
@@ -601,7 +626,7 @@ public enum PlanLoader {
                     }
                 }
 
-                // ㉙ override_condition_timeout_ms_range —— 覆盖的
+                // ㉚ override_condition_timeout_ms_range —— 覆盖的
                 // `condition_timeout_ms` 超过毫秒上界。
                 //
                 // ⚠️ **mask 门控**同上（bit3 置位才判）。

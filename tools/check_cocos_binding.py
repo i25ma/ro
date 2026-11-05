@@ -722,6 +722,28 @@ CONSTANT_SPECS = [
             "rust": (RUST_LAYOUT, _rust_const("MS_MAX")),
         },
     },
+    # ---- 2026-11-05 新增：`deps_mask` 的上界 --------------------------------
+    #
+    # ⚠️ **为什么它必须进表** ——
+    #    它和毫秒类字段是**同一个病**（Kotlin 用**有符号 `Int`** 承载
+    #    `deps_mask` → bit31 置位时读成负数、另两端读成正数），
+    #    而且它落在 **Core 的依赖判定**上 → 符号扩展 → 依赖永远不满足
+    #    → **那个 SDK 永远不初始化**。
+    #    → 上界 2^31−1 ⇒ **bit31 必须为 0**（真源：spec/plan-layout.md §3.3.6）。
+    #
+    # ⚠️ **它没有「机器可读的规范位置」** ——
+    #    配置里是 `dependsOn` 数组，不是位掩码 → 真源表里用 `anchored_by`
+    #    （冻结向量 p042 / p043）锚住，而不是 `sources`（JSON 指针）。
+    {
+        "name": "deps_mask_max",
+        "ends": {
+            "python": (PY_GENERATOR, r"^DEPS_MASK_MAX\s*=\s*(%s)\s*$" % _NUM),
+            "kotlin": (KOTLIN_PLAN_LOADER, _kt_const("DEPS_MASK_MAX")),
+            "swift": (SWIFT_PLAN_LOADER, _swift_const("depsMaskMax", typed=True)),
+            "typescript": (TS_PLAN, _ts_const("PLAN_DEPS_MASK_MAX")),
+            "rust": (RUST_LAYOUT, _rust_const("DEPS_MASK_MAX")),
+        },
+    },
 ]
 
 

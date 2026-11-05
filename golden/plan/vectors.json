@@ -826,6 +826,52 @@
         "plan_id": "00000000000000000000000000000000",
         "static_hash": "ef68e9a2aa5cbdcf21ccf3e7dc256e35c44169463176ccdaf049296b610160b3"
       }
+    },
+    {
+      "id": "p042_reject_deps_mask_out_of_range",
+      "description": "entry 的 deps_mask = 2^31 超过上界（bit31 必须为 0；Kotlin 端会读成负数 → 依赖永远不满足）→ 整份拒绝。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC6hUUWWkd2Q/hrq/I46eEnZi7ZtCK2g6fzIpzmQYE8+QAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAAAAAIABAAAA",
+      "expect": {
+        "kind": "rejected",
+        "reason_contains": "entry.deps_mask",
+        "branch": "deps_mask_range"
+      }
+    },
+    {
+      "id": "p043_accept_deps_mask_max",
+      "description": "entry 的 deps_mask 刚好等于上界 2^31-1 → 放行（上界是闭区间）。",
+      "plan_b64": "Uk9QTAEAAwAAAAAAYAAAAFQAAAC0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAy5vpNrNPLLdGNrg/N+ev1fuGRoFr+G4cMaglQoCloXQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAgAwAAAQAAAAAAAAAAAAAAAAAAAF4BAAAAAAAAAAAAAAAAAAAAAAAAZAAAAAEAAAAAAAAAAAAAAMgAAAAAAAAAAAAAAP///38BAAAA",
+      "expect": {
+        "kind": "loaded",
+        "plan": {
+          "entry_count": 1,
+          "consent_mode": 0,
+          "consent_timeout_ms": 800,
+          "on_timeout_deny": 1,
+          "init_budget_ms": 350,
+          "entries": [
+            {
+              "sdk_id": 0,
+              "adapter_id": 0,
+              "priority": 100,
+              "trigger": 1,
+              "requires_consent": 0,
+              "requires_login": 0,
+              "on_main_thread": 0,
+              "timeout_ms": 200,
+              "condition_timeout_ms": 0,
+              "on_condition_timeout": 0,
+              "deps_mask": 2147483647,
+              "enabled": 1
+            }
+          ]
+        },
+        "adapter_ids": [
+          0
+        ],
+        "plan_id": "00000000000000000000000000000000",
+        "static_hash": "32e6fa4dacd3cb2dd18dae0fcdf9ebf57ee191a05afe1b870c6a0950a029685d"
+      }
     }
   ]
 }

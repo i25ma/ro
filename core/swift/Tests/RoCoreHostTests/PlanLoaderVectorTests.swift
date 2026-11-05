@@ -11,8 +11,9 @@ import RoGoldenSupport
 /// - 「加载成功」→ 逐字段与 `expect.plan` 相等；
 /// - 「整份拒绝」→ 整份拒绝，且 **分支** 与 **理由关键词** 都要对得上。
 ///
-/// 29 条拒绝分支 **每一条都至少有一条向量**
-/// （`tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES`）。
+/// 每一条拒绝分支 **都至少有一条向量**
+/// （`tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES`；分支总数见
+/// `golden/plan/README.md` 的**真源块** —— 本文件不复述那个数字）。
 ///
 /// > ⚠️ **为什么必须读同一份文件**：向量文件是 **唯一契约**。
 /// > 把 base64 抄进测试里 → 契约漂移时测试仍然绿 → 白测。
@@ -24,7 +25,7 @@ final class PlanLoaderVectorTests: XCTestCase {
 
     // MARK: - 契约
 
-    /// 29 条拒绝分支（与 `tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES` 同序同字）。
+    /// 契约里的每一条拒绝分支（与 `tools/gen_plan_vectors.py` 的 `REJECTION_BRANCHES` 同序同字）。
     ///
     /// > ⚠️ **顺序也是契约**：校验顺序决定「哪一条分支先命中」→
     /// > 同一条畸形输入命中哪条分支，决定端上给出的拒绝理由。
@@ -52,6 +53,7 @@ final class PlanLoaderVectorTests: XCTestCase {
         "timeout_ms_range",
         "condition_timeout_ms_range",
         "on_condition_timeout",
+        "deps_mask_range",
         "dynamic_too_short",
         "dynamic_len_mismatch",
         "field_mask",
@@ -208,6 +210,7 @@ final class PlanLoaderVectorTests: XCTestCase {
             .priorityOutOfRange(1000),
             .timeoutMsOutOfRange(2_147_483_648),
             .conditionTimeoutMsOutOfRange(2_147_483_648),
+            .depsMaskOutOfRange(2_147_483_648),
             .overridePriorityOutOfRange(1000),
             .overrideConditionTimeoutMsOutOfRange(2_147_483_648),
         ]
