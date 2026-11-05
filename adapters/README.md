@@ -217,6 +217,45 @@ scripts/check-adapters-conformance.sh
 > Linux 上是 UTF-8 → 判定器**逐行容错解码**（UTF-8 → GBK → 替换字符）。
 > 解析只认 **ASCII 结构**（`> Task :path:roTest` 与汇总行里的数字位），**不按中文词匹配**。
 
+### 6.2 复现：纯 Android 工程「一行代码接入」（T3.2）
+
+验收标准是「纯 Android 工程一行代码接入；Kotlin/Java 均可用」。
+验证工程刻意放在**仓外** —— 验的是「产物能不能被**消费**」，
+仓内模块自引自己那种自证没有意义（没人执行的 fixture 会静默腐烂，所以不提交进仓）。
+
+```bash
+# 1. 打出四个普通 jar（SPI / 注册表 / 一个适配器 / 第三方 SDK 的编译期替身）
+gradle -p ro/adapters :adapter-api:jar :adapters:registry:jar \
+       :adapters:ro-adapter-appsflyer-android:jar :stubs:jar
+# 产物落在 <module>/build/libs/<artifact>-0.1.0.jar
+
+# 2. 新建一个最小纯 Android 应用工程
+#    （AGP 8.7.3 / compileSdk 35 / minSdk 24 / Gradle 8.14.3 / JDK 17）
+#    把四个 jar 放进 app/libs/，当**普通依赖**引进来：
+#      implementation    libs('adapter-api-0.1.0.jar')
+#      implementation    libs('ro-adapter-registry-0.1.0.jar')
+#      implementation    libs('ro-adapter-appsflyer-android-0.1.0.jar')
+#      testImplementation libs('stubs-0.1.0.jar')
+#    —— 不需要任何 RO 专有的 Gradle 插件，也不需要 includeBuild
+
+# 3. 接入方的**全部**适配器代码是一行：
+#      Kotlin:  RoAdapterRegistry.create(sdkId = 0, adapterId = 0)
+#      Java:   RoAdapterRegistry.INSTANCE.create(0, 0)
+
+# 4. 真跑
+gradle :app:assembleDebug :app:testDebugUnitTest
+```
+
+**实测结果**（2026-11-05）：`assembleDebug` 成功（APK 848 KB）+ `testDebugUnitTest`
+**3 条用例全绿**（Kotlin 2 条 + Java 1 条，含「SDK 初始化锚点确实被调」
+与「编号不自洽时返回 `null`，而不是给一个编号错位的适配器」）。
+
+> ⚠️ **顺带验出一条兼容性事实**：适配器 jar 是 **JVM 17 字节码**，
+> 而 Android 的 **D8 能直接 dex** → 适配器 artifact 在 Android 侧**不需要**降级到 Java 8/11。
+
+> ⚠️ **口径**：**真机上的真实 SDK 二进制**不在验证范围内（用 `stubs` 顶替）——
+> 真机上要换成 `com.appsflyer:appsflyer-sdk:<version>`。那属于 T3.3 的真机验收，不在 T3.2。
+
 ---
 
 ## 7. 边界与红线
