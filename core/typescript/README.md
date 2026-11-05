@@ -61,17 +61,18 @@ npm run golden -- --vectors ../../golden/core/vectors.json --out /tmp/ts.out
 
 ## 4. 门禁
 
-`scripts/check-typescript.sh` 是这一份实现的守门人，它闭合五件事：
+`scripts/check-typescript.sh` 是这一份实现的守门人，它闭合六件事：
 
 | # | 检查 | 为什么 |
 |---|---|---|
 | ⓪ | `ci.yml` 里**恰好一处**调用了它 | 门禁的价值有一半是「CI 也跑同样的断言」；接线断了没人会注意到 |
-| ① | **跨端对账**：ABI 枚举常量与 Core 公开成员，TS ↔ Kotlin ↔ Swift 逐条对账 | 「两端都是 3」这件事此前**没有任何检查**保证过 |
-| ② | 单测真跑，且**真实用例数 > 0** | `node --test` 的退出码 0 ≠ 跑了测试；**空测试文件**会被记成「一条通过的测试」 |
-| ③ | golden runner 真产出，且行数 == 向量里的用例数 | 只看退出码会被「入口没触发」骗过去（进程以 0 退出但什么也没产出） |
-| ④ | `tsc --noEmit` | 本机没装 tsc 时**显式 SKIP** 并点名由 CI 闭合 —— 不假装通过。**入口用包内真实入口** `node_modules/typescript/bin/tsc`（不是 `.bin/tsc`）—— 后者是 npm 的**平台相关派生产物**（符号链接 / cmd shim / 普通副本），被拷贝或解引用后它内部那条 `require('../lib/tsc.js')` 的解析基准就变了 → 必然加载失败 |
+| ① | **入口不许强退**：仓里任何 TS 源文件都**不许** `process.exit()` | Windows 上 Node 会在**退出期**踩 libuv 断言（上游 `nodejs/node#56645`）→ **活已经干完却 abort**，退出码 `0xC0000409` 被 Git Bash 显示成 **127** → 门禁**假红**。改用 `process.exitCode` 即可（退出码相同）。**静态**且**不依赖 node** → 没有 node 的机器也受这条约束 |
+| ② | **跨端对账**：ABI 枚举常量与 Core 公开成员，TS ↔ Kotlin ↔ Swift 逐条对账 | 「两端都是 3」这件事此前**没有任何检查**保证过 |
+| ③ | 单测真跑，且**真实用例数 > 0** | `node --test` 的退出码 0 ≠ 跑了测试；**空测试文件**会被记成「一条通过的测试」 |
+| ④ | golden runner 真产出，且行数 == 向量里的用例数 | 只看退出码会被「入口没触发」骗过去（进程以 0 退出但什么也没产出） |
+| ⑤ | `tsc --noEmit` | 本机没装 tsc 时**显式 SKIP** 并点名由 CI 闭合 —— 不假装通过。**入口用包内真实入口** `node_modules/typescript/bin/tsc`（不是 `.bin/tsc`）—— 后者是 npm 的**平台相关派生产物**（符号链接 / cmd shim / 普通副本），被拷贝或解引用后它内部那条 `require('../lib/tsc.js')` 的解析基准就变了 → 必然加载失败 |
 
-门禁末尾还会跑 **19 条变异自检**（`tools/selftest_typescript.py`），
+门禁末尾还会跑 **20 条变异自检**（`tools/selftest_typescript.py`），
 逐条证明上面那些断言 **真的会红** —— 门禁自己全绿 ≠ 它真的会红。
 
 > **每条变异都必须与平台无关**：否则它在一端「假绿」、另一端「假红」，

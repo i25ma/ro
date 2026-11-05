@@ -11,7 +11,7 @@
 一道「守卫自检」如果只跑基线，绿的只是「基线绿」，
 证明不了「它能不能拦住回归」。
 
-所以这里造 **19 条变异**，逐条要求门禁给出正确判定 **并点名正确的理由**：
+所以这里造 **20 条变异**，逐条要求门禁给出正确判定 **并点名正确的理由**：
 
   · 基线绿（不改任何东西）
   · 三端常量各自漂移（TS / Kotlin / Swift）
@@ -28,6 +28,7 @@
   · 端特有成员未登记
   · **哨兵被摘掉**（不许无限套娃）
   · **类型检查入口又依赖 `.bin/tsc` 形态**（不许依赖平台相关的派生产物）
+  · **入口强退**（`process.exit()` → Windows 上 Node 会在**退出期**崩溃 → 门禁假红）
 
 最后一条（M17）是本自检的**核心**：把三端**同时**改成同一个错值，
 静态对账会判「三端一致」而**放行** —— 这正是「两端集合相等不等于抽取是对的」。
@@ -81,6 +82,10 @@ TREE_FILES = (
     "core/typescript/test/golden.test.ts",
     "core/typescript/package.json",
     "core/typescript/tsconfig.json",
+    # ⚠️ 它**不**被这道门禁执行（只被「入口不许强退」那一轮**扫**）——
+    #    选它做变异对象，正是因为「改了它只有那一条规则会红」→ **单理由红**，
+    #    与平台无关（Windows / Linux 上表现一致）。
+    "core/bindings/cocos/tools/plan-runner.ts",
     "core/kotlin/src/main/kotlin/com/ro/core/RoEnums.kt",
     "core/kotlin/src/main/kotlin/com/ro/core/RoCore.kt",
     "core/swift/Sources/RoCoreKit/RoEnums.swift",
@@ -89,6 +94,9 @@ TREE_FILES = (
     "scripts/check-typescript.sh",
     "scripts/lib/common.sh",
     "tools/check_typescript.py",
+    # ⚠️ `check_typescript.py` 现在 **import** 它（「怎么把 TS 源码变成可扫描的文本」
+    #    的共用真源）→ 临时树里缺它 → **基线就红**（会被误读成「变异没抓住」）。
+    "tools/tsscan.py",
     ".github/workflows/ci.yml",
 )
 
@@ -364,6 +372,18 @@ def m_tsc_entry_depends_on_bin(root: str) -> None:
           _FIND_TSC_HEAD, _FIND_TSC_HEAD_SWAPPED)
 
 
+def m_forced_exit(root: str) -> None:
+    """把 `@ro/cocos` 的 plan runner 改回 **强退**（`process.exit(...)`）。
+
+    ⚠️ **选这个文件是刻意的**：
+    这道门禁**不执行** cocos runner（只被「入口不许强退」那一轮**扫**）
+    → 改了它**只有那一条规则**会红 → **单理由红**，
+    且与平台无关（Windows / Linux 表现一致）。
+    """
+    patch(root, "core/bindings/cocos/tools/plan-runner.ts",
+          "process.exitCode = main();", "process.exit(main());")
+
+
 CASES = [
     {"id": "M1", "name": "基线（不改任何东西）→ 必须绿",
      "mutate": m_baseline, "rc": 0,
@@ -444,6 +464,10 @@ CASES = [
     {"id": "M19", "name": "类型检查入口又依赖 `.bin/tsc` 形态 → 必须红并点名「类型检查失败」",
      "mutate": m_tsc_entry_depends_on_bin, "rc": 1,
      "must": ["[FAIL]", "类型检查失败"], "must_not": []},
+
+    {"id": "M20", "name": "**入口强退**（`process.exit()`）→ 必须红并点名「forced-exit」",
+     "mutate": m_forced_exit, "rc": 1,
+     "must": ["[FAIL]", "forced-exit", "plan-runner.ts"], "must_not": []},
 ]
 
 

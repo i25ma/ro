@@ -23,6 +23,7 @@ RO 的端上 Core 有 **三份实现**：Kotlin（Android）/ Swift（iOS）/ Ty
   surface    Core 的公开成员：必需集合 + 端特有白名单
   exports    `index.ts` 必须把 `abi.ts` 的**全部**导出转出去
   manifest   `package.json` / `tsconfig.json` 的契约约束
+  entry      仓里任何 TS 源文件都不许 `process.exit()`（Windows 上 Node 会在**退出期**崩溃）
   all        以上全部
 
 设计纪律（都是本仓踩过的坑）
@@ -50,6 +51,14 @@ import os
 import re
 import subprocess
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+# 「怎么把 TypeScript 源码变成可扫描的文本」这类判定**只定义一次**
+# —— 定义两次 = 两份真源 = 迟早漂，而漂的方向通常是「以为都守住了，
+# 其实有一条没扫到」。`tools/tsscan.py` 是那个真源（`check_cocos_binding.py`
+# 也共用它）。
+import tsscan  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -138,60 +147,13 @@ def mask_noncode(text: str) -> str:
 
     剥掉之后，花括号计数才可信 —— 否则注释里一个 `` {`` 就能把深度数错，
     而「深度数错」会让抽取器把函数体里的局部变量当成公开成员。
+
+    ⚠️ **实现搬到了 `tools/tsscan.py`** —— 「怎么把 TS 源码变成可扫描的文本」
+    这类判定**必须只定义一次**（定义两次 = 两份真源 = 迟早漂，
+    而漂的方向通常是「以为都守住了，其实有一条没扫到」）。
+    这里保留一个薄壳，只为不改动下面所有调用点。
     """
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        # 块注释（Swift 的块注释**可嵌套**，所以要数深度）。
-        if text.startswith("/*", i):
-            depth = 1
-            j = i + 2
-            while j < n and depth > 0:
-                if text.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                elif text.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            out.append(" " * (j - i))
-            i = j
-            continue
-        # 行注释
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            if j < 0:
-                j = n
-            out.append(" " * (j - i))
-            i = j
-            continue
-        # Kotlin 的原始字符串（"""..."""）—— 必须先于普通字符串判断。
-        if text.startswith('"""', i):
-            j = text.find('"""', i + 3)
-            j = n if j < 0 else j + 3
-            out.append(" " * (j - i))
-            i = j
-            continue
-        # 普通字符串（双引号 / 单引号 / TS 的反引号模板串）
-        if ch in ('"', "'", "`"):
-            j = i + 1
-            while j < n:
-                if text[j] == "\\":
-                    j += 2
-                    continue
-                if text[j] == ch:
-                    j += 1
-                    break
-                j += 1
-            out.append(" " * (j - i))
-            i = j
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    return tsscan.mask_ts(text)
 
 
 def read_text(path: str):
@@ -863,6 +825,92 @@ def cmd_wiring(args) -> int:
 
 
 # ---------------------------------------------------------------------------
+# ⑥ entry：仓里任何 TS 源文件都不许 `process.exit()`（强退）
+# ---------------------------------------------------------------------------
+#
+# 为什么这是**一条规则**而不是「某个文件的事」
+# --------------------------------------------
+# 触发它的不是哪个文件写错了，而是**上游 Node 的缺陷**：
+# Windows 上 Node 在**退出期**会踩 libuv 断言
+# `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`
+# （上游 nodejs/node#56645；Node ≤24.19 与 26.0–26.6 受影响，
+# 24.20.0 与 26.7.0 修好）。触发条件正是「退出时还有 handle 在飞」——
+# `process.exit()` **强杀运行时**就会撞上。
+#
+# 后果是**假红**：活已经干完（输出文件写好了），却在退出时 abort；
+# 退出码 `0xC0000409` 被 Git Bash 显示成 **127**
+# → 门禁报「执行失败（退出码 127）」，而真相是「Node 自己崩了」。
+# 2026-11-05 本机全量门禁就撞到过一次（`scripts/check-golden.sh` 那一步）。
+#
+# 上游给的绕法是**改用 `process.exitCode`**（退出码完全相同，
+# 但让 Node 自己把事件循环排空 → 不撞那个断言）。
+# → 那就把「不许强退」写成一条**可判定**的规则，而不是「记得别这么写」。
+#
+# 范围是**全仓**：强退在哪一个入口都同样会崩
+# → **不写死文件清单**（写死的清单必然漂），而是**能算就让它算**。
+
+#: 扫 TS 源文件时要跳过的目录（**派生产物** —— 扫它们只会制造噪声）。
+_SKIP_DIRS = {"node_modules", "build", "dist", ".git", "out", "coverage", ".next"}
+
+#: 算「源码」的扩展名。⚠️ `.d.ts` 不算 —— 那是类型声明，没有运行期代码。
+_TS_SUFFIXES = (".ts", ".js", ".mjs", ".cjs")
+
+
+def _ts_sources_in_repo(root: str) -> list[str]:
+    """全仓的 TS 源文件（绝对路径，排序）。
+
+    ⚠️ **排除派生产物目录**（`node_modules` / `build` / `dist` …）——
+    那些是**别人机器上的产物**，扫它们只会制造噪声。
+    """
+    out: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        for name in sorted(filenames):
+            if not name.endswith(_TS_SUFFIXES):
+                continue
+            if name.endswith(".d.ts"):
+                continue
+            out.append(os.path.join(dirpath, name))
+    return out
+
+
+def cmd_entry(args) -> int:
+    hits = 0
+    root = args.root
+    files = _ts_sources_in_repo(root)
+
+    # **空集合必须判红**：一个源文件都没扫到，说明「走错了目录」而不是「没有问题」。
+    # 「扫了 0 个」与「全部通过」在结果上长得一模一样 —— 这条守的就是它。
+    if not files:
+        print("HIT\t-\tno-ts-files\t全仓一个 TS 源文件都没扫到 —— 这次检查是空的")
+        print("SCAN\tfiles=0\thits=1")
+        return 1
+
+    for path in files:
+        relative = os.path.relpath(path, root).replace(os.sep, "/")
+        try:
+            text = io.open(path, "r", encoding="utf-8", errors="replace").read()
+        except OSError as exc:
+            print("HIT\t%s\tread-error\t%s" % (relative, exc))
+            hits += 1
+            continue
+        # 遮罩后再扫：注释里的一句「不要用 `process.exit()`」**不是**一次调用。
+        masked = tsscan.mask_ts(text)
+        for number in tsscan.forced_exit_calls(masked):
+            print("HIT\t%s:%d\tforced-exit\t`process.exit()` —— Windows 上 Node 会在"
+                  "**退出期**崩溃（上游 nodejs/node#56645）→ 门禁假红；改用 `process.exitCode`"
+                  % (relative, number))
+            hits += 1
+
+    if hits:
+        print("SCAN\tfiles=%d\thits=%d" % (len(files), hits))
+        return 1
+    print("PASS\tTS 源文件\t%d 个文件，无一强退" % len(files))
+    print("SCAN\tfiles=%d\thits=0" % len(files))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # ⑤ tap：解析 `node --test --test-reporter=tap` 的输出
 # ---------------------------------------------------------------------------
 #
@@ -973,6 +1021,7 @@ def main(argv=None) -> int:
             ("exports", cmd_exports, "index.ts 必须转出 abi.ts 的全部导出"),
             ("manifest", cmd_manifest, "package.json / tsconfig.json 的契约约束"),
             ("wiring", cmd_wiring, "CI 里必须恰好一处调用这道门禁"),
+            ("entry", cmd_entry, "仓里任何 TS 源文件都不许 process.exit()（Windows 退出期会崩）"),
     ):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("--root", required=True)

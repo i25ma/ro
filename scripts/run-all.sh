@@ -154,7 +154,7 @@ run_one "check-golden.sh" "跨端 golden 一致性"
 # TypeScript 端 Core（第三份实现）。**跨端 golden 比对**由上面那项负责；
 # 这一项管的是 TypeScript 自己的那一半：单测真跑（空转报红）、
 # golden runner 真产出、**ABI 常量与 Core 公开成员三端逐条对账**、
-# 类型检查，以及 **19 条变异自检**（证明上面那些断言真的会红）。
+# 类型检查，以及 **20 条变异自检**（证明上面那些断言真的会红）。
 run_one "check-typescript.sh" "TypeScript 端 Core（单测 + golden + 三端对账 + 类型检查）"
 # `@ro/cocos` 绑定包（T7.3 · Cocos Creator 3.x 的 JS 层绑定）。
 # 它管的是**这个包自己的那一半**：

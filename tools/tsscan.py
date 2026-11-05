@@ -174,3 +174,128 @@ def has_call_argument(source: str, callee: str, literal: str) -> bool:
             if form in args:
                 return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# 遮罩：注释与字符串字面量 → **等长空格**
+# ---------------------------------------------------------------------------
+
+def mask_ts(text: str) -> str:
+    """把注释与字符串字面量替换成 **等长空格**（保留列位置与行号）。
+
+    ## 为什么「等长」而不是「删掉」
+
+    * **保留行号**：删掉会让后面所有的行号偏移 → 报错指不到真正的位置。
+    * **保留列位置**：花括号计数要可信 —— 否则注释里一个 `` {`` 就能把深度数错，
+      而「深度数错」会让抽取器把函数体里的局部变量当成公开成员。
+
+    ## 为什么它住在**这个**模块
+
+    「怎么把 TS 源码变成可扫描的文本」**必须只定义一次** ——
+    定义两次就等于造了两份真源，迟早漂，而漂的方向通常是
+    「以为都守住了，其实有一条没扫到」。
+
+    ⚠️ **与 `strip_ts_comments` 的区别**（两者不是同一件事，别混用）：
+    | | 字符串字面量 | 行号 |
+    |---|---|---|
+    | `strip_ts_comments` | **保留内容** | ✗ 跨行块注释会把行号冲掉 |
+    | `mask_ts`（本函数） | **替换成空格** | ✓ 保留 |
+    → 扫「import 了 `node:crypto`」用前者（要看见字符串里的内容）；
+      扫「有没有**调用**某个东西」用后者（字符串里的字样只是说明文字）。
+    """
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        # 块注释（Swift 的块注释**可嵌套**，所以要数深度）。
+        if text.startswith("/*", i):
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif text.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            out.append(" " * (j - i))
+            i = j
+            continue
+        # 行注释
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            if j < 0:
+                j = n
+            out.append(" " * (j - i))
+            i = j
+            continue
+        # Kotlin 的原始字符串（"""..."""）—— 必须先于普通字符串判断。
+        if text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            out.append(" " * (j - i))
+            i = j
+            continue
+        # 普通字符串（双引号 / 单引号 / TS 的反引号模板串）
+        if ch in ('"', "'", "`"):
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == ch:
+                    j += 1
+                    break
+                j += 1
+            out.append(" " * (j - i))
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+# ---------------------------------------------------------------------------
+# 「不许强退」：Node 的 Windows 退出期崩溃
+# ---------------------------------------------------------------------------
+
+#: `process.exit(` —— 只认**调用**形态。
+#: `process.exitCode = …` **不匹配**（`exit` 后面必须紧跟 `(`）。
+_FORCED_EXIT_RE = re.compile(r"\bprocess\s*\.\s*exit\s*\(")
+
+
+def forced_exit_calls(masked: str) -> list[int]:
+    """`process.exit(` 的调用点**行号**（1 起）。
+
+    入参必须是 **已遮罩** 的源码（`mask_ts` 的输出）——
+    否则注释里的一句「不要用 `process.exit()`」会被当成一次调用。
+
+    ## 为什么禁它
+
+    Windows 上 Node 在**退出期**会踩 libuv 断言：
+
+        Assertion failed: !(handle->flags & UV_HANDLE_CLOSING),
+        file src\\win\\async.c, line 94
+
+    那是**上游 Node 缺陷**（nodejs/node#56645；Node ≤24.19 与 26.0–26.6 受影响，
+    24.20.0 与 26.7.0 修好）。触发条件正是「进程退出时还有 handle 在飞」，
+    而 `process.exit()` **强杀运行时**正好会撞上。
+
+    后果不是「跑不出来」，而是**假红**：活已经干完（输出文件已写好），
+    却在退出时 abort；退出码 `0xC0000409` 被 Git Bash 显示成 **127**
+    → 门禁报「执行失败（退出码 127）」，而真相是「Node 自己崩了」。
+
+    上游给的绕法：**改用 `process.exitCode`**，退出码完全相同，
+    但让 Node 自己把事件循环排空 → 不撞那个断言。
+
+    ⚠️ **已知边界**：遮罩会把字符串字面量的内容也抹掉 →
+    `process["exit"](0)` 这种异形写法**扫不出来**（仓里没有这种写法）。
+    """
+    out: list[int] = []
+    for number, line in enumerate(masked.split("\n"), start=1):
+        if _FORCED_EXIT_RE.search(line):
+            out.append(number)
+    return out

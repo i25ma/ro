@@ -2,19 +2,24 @@
 # =============================================================================
 # TypeScript 端 Core 门禁（RO 第三份 Core 实现的主计划 T7.1）。
 #
-# 这道门禁闭合五件事
+# 这道门禁闭合六件事
 # ------------------
 #   ⓪  CI 接线：断言 `ci.yml` 里**恰好一处**调用了这道门禁。
 #      （门禁的价值有一半是「CI 也跑同样的断言」；接线断了没人会注意到。）
-#   ①  跨端对账：ABI 枚举常量与 Core 公开成员，TS ↔ Kotlin ↔ Swift 三端逐条对账。
-#   ②  单测真跑：`node --test`，并断言**真的跑了测试**（条数 > 0）。
+#   ①  入口不许强退：仓里任何 TS 源文件都**不许** `process.exit()`。
+#      Windows 上 Node 会在**退出期**踩 libuv 断言（上游 nodejs/node#56645）
+#      → **活已经干完却 abort**，退出码被 Git Bash 显示成 127 → 门禁**假红**。
+#      改用 `process.exitCode` 即可（退出码相同）。**静态**，且**不依赖 node**
+#      → 排在找 node **之前**：没有 node 的机器也必须受这条约束。
+#   ②  跨端对账：ABI 枚举常量与 Core 公开成员，TS ↔ Kotlin ↔ Swift 三端逐条对账。
+#   ③  单测真跑：`node --test`，并断言**真的跑了测试**（条数 > 0）。
 #      退出码 0 ≠ 跑了测试 —— 空转必须报红。
-#   ③  golden runner 真跑：跑**真实**的 `golden/core/vectors.json`，
+#   ④  golden runner 真跑：跑**真实**的 `golden/core/vectors.json`，
 #      断言与 `expect` 全部一致，且**输出文件行数 == 向量里的用例数**。
 #      ⚠️ 只看退出码会被骗：runner 的入口若没触发，进程会以 0 退出但**什么也没产出**
 #      （本仓 2026-11 第一次真跑 TS runner 时就踩到了：`file://` 手工拼路径在
 #      Windows 上少一个斜杠 → 入口永不触发 → 退出码 0、输出文件不存在）。
-#   ④  类型检查：`tsc --noEmit`。**本机没有 tsc 时显式 SKIP**，
+#   ⑤  类型检查：`tsc --noEmit`。**本机没有 tsc 时显式 SKIP**，
 #      并点名由 CI 的 node job 闭合 —— 不假装通过。
 #
 # ⚠️ **顺序：静态对账在运行时检查之前**
@@ -107,6 +112,28 @@ if [ "$WIRING_RC" -ne 0 ]; then
 fi
 ro_pass "CI 接线断言通过"
 
+# ---- ① 入口不许强退（静态；排在找 node 之前）---------------------------------
+#
+# 为什么排在**找 node 之前**：这一轮**不需要 node** ——
+# 而「本机没有 node 就整道门禁跳过」正是它要防的那种漏网。
+# → 没有 node 的机器**也必须**受这条约束。
+#
+# 它挡的是什么：Windows 上 Node 在**退出期**会踩 libuv 断言
+# `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)`（上游 nodejs/node#56645）。
+# 触发条件正是「退出时还有 handle 在飞」——`process.exit()` 强杀运行时就会撞上。
+# → 活已经干完（输出文件写好了）却在退出时 abort → 门禁**假红**。
+#   2026-11-05 本机全量门禁就撞到过一次（`scripts/check-golden.sh` 那一步）。
+ro_info "断言 TS 入口不许强退（process.exit()）..."
+set +e
+"$PY" -X utf8 "$CHECKER_ARG" entry --root "$PY_ROOT"
+ENTRY_RC=$?
+set -e
+if [ "$ENTRY_RC" -ne 0 ]; then
+  ro_fail "TS 入口强退检查失败 —— 有源文件用了 process.exit()"
+  exit 1
+fi
+ro_pass "TS 入口强退检查通过"
+
 # ---- 找 node ---------------------------------------------------------------
 find_node() {
   if [ -n "${RO_NODE:-}" ] && [ -x "$RO_NODE" ]; then
@@ -142,7 +169,7 @@ ro_note "node: $NODE ($("$NODE" --version))"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-# ---- ① 跨端对账（TS ↔ Kotlin ↔ Swift）-------------------------------------
+# ---- ② 跨端对账（TS ↔ Kotlin ↔ Swift）-------------------------------------
 FAILED=0
 for sub in constants surface exports manifest; do
   printf '\n--- 跨端对账：%s ---\n' "$sub"
@@ -160,7 +187,7 @@ if [ "$FAILED" -ne 0 ]; then
 fi
 ro_pass "跨端对账通过（ABI 常量 / Core 公开成员 / 导出面 / 工程契约）"
 
-# ---- ② 单测真跑 -----------------------------------------------------------
+# ---- ③ 单测真跑 -----------------------------------------------------------
 ro_info "运行 TypeScript 单测（node --test，TAP 报告） ..."
 set +e
 (cd "$TS_DIR" && "$NODE" --test --test-reporter=tap "test/*.test.ts") \
@@ -194,7 +221,7 @@ if [ "$TEST_RC" -ne 0 ]; then
 fi
 ro_pass "TypeScript 单测通过（真实用例 ${TAP_REAL:-?} 条，退出码 0）"
 
-# ---- ③ golden runner 真跑 --------------------------------------------------
+# ---- ④ golden runner 真跑 --------------------------------------------------
 ro_info "运行 TypeScript golden runner（真实冻结向量） ..."
 TS_OUT="$TMP_DIR/ts.out"
 set +e
@@ -235,7 +262,7 @@ if [ "$ACTUAL_LINES" -ne "$EXPECTED_CASES" ]; then
 fi
 ro_pass "TypeScript golden runner 与冻结向量逐条一致（$ACTUAL_LINES 条用例）"
 
-# ---- ④ 类型检查 -----------------------------------------------------------
+# ---- ⑤ 类型检查 -----------------------------------------------------------
 #
 # ⚠️ **入口必须选「包内真实入口」，不能选 `.bin/tsc`**：
 #

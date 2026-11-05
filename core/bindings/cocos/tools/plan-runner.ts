@@ -121,4 +121,20 @@ function main(): number {
   return 0;
 }
 
-process.exit(main());
+// ⚠️ **这里不许用 `process.exit()`** ——
+//
+// Windows 上 Node 在**退出期**会踩 libuv 断言：
+//   `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`
+// 那是**上游 Node 缺陷**（nodejs/node#56645，Node ≤24.19 / 26.0–26.6 受影响，
+// 24.20.0 与 26.7.0 修好）—— 触发条件正是「进程退出时还有 handle 在飞」，
+// 而 `process.exit()` **强杀运行时**正好会撞上。
+//
+// 后果不是「跑不出来」，而是**假红**：活已经干完（输出文件已写好），
+// 却在退出时 abort，退出码 `0xC0000409` 被 Git Bash 显示成 **127**
+// → 门禁报「执行失败（退出码 127）」，而真相是「Node 自己崩了」。
+// 2026-11-05 本机全量门禁就撞到过一次（`scripts/check-golden.sh` 那一步）。
+//
+// 上游给的绕法就是现在这一行：**用 `process.exitCode` 让 Node 自己排空事件循环**
+// → 退出码完全相同，且不撞那个断言。
+// （本仓的守卫：`tools/check_typescript.py entry` —— 仓里任何 `.ts` 都不许强退。）
+process.exitCode = main();
