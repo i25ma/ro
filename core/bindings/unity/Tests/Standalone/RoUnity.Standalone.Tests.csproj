@@ -22,18 +22,26 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <RootNamespace>RoUnity.Standalone</RootNamespace>
     <AssemblyName>RoUnity.Standalone.Tests</AssemblyName>
-    <!-- Unity 侧的测试文件里没有用到 NUnit 的并行特性，保持串行。 -->
-    <NUnit.NumberOfTestWorkers>1</NUnit.NumberOfTestWorkers>
+    <!-- Unity 侧的测试文件里没有用到 NUnit 的并行特性，保持串行。
+         ⚠️ 属性名 **不能含 `.`** —— MSBuild 会在解析阶段直接报错
+         （MSB5016），整个工程编不过。正确写法是 `NUnitNumberOfTestWorkers`
+         （NUnit3TestAdapter 的 MSBuild 属性，无点号）。 -->
+    <NUnitNumberOfTestWorkers>1</NUnitNumberOfTestWorkers>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 纯逻辑程序集（不依赖 UnityEngine）。 -->
-    <Compile Include="../../Core/**/*.cs" />
+    <!-- 纯逻辑程序集（不依赖 UnityEngine）。
+         ⚠️ 路径必须是 `../../Runtime/Core/**/*.cs` ——真实位置是 `Runtime/Core/`。
+         写成 `../../Core/**` 时 glob 匹配到 **0 个文件** → MSBuild 不报错 →
+         工程照样「编译成功」→ 测试一个都没跑 → **假绿**。
+         路径有效性由 `check_unity_conformance.py` 的 C24 机械守卫。 -->
+    <Compile Include="../../Runtime/Core/**/*.cs" />
     <!-- 与 Unity 侧共享的同一份测试与替身。 -->
     <Compile Include="../FakeCoreBridge.cs" />
     <Compile Include="../RoOrchestratorTests.cs" />
     <Compile Include="../RoPlanHeaderTests.cs" />
     <Compile Include="../RoIdleWatcherTests.cs" />
+    <Compile Include="../RoConsentTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

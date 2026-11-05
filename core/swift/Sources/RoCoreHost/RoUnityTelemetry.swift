@@ -23,6 +23,17 @@ import RoTelemetryKit
 /// > **为什么不在 C# 侧重写一份**：两套实现必然漂移（主计划 T1.5 明确否决）。
 /// > **为什么不给 `IRoTelemetrySink` 加方法**：破坏性变更，且签名里仍然没有那些字段。
 ///
+/// ## `businessState`：业务态与三值的分工
+///
+/// Core 侧的同意状态 **只有三值**（unknown / granted / denied），
+/// 「撤回」（`revoked`）在 Core 侧 **与 denied 同义**（`spec/gate-semantics.md` §2.3）。
+/// 但 **遥测侧必须区分**（`ro.consent.state` 的 `state` 值域含 `revoked`，不变量 G-7）。
+/// 于是本门面给 `consentState` / `sdkInitSkipped` 开了第 4 个参数
+/// `businessState`：宿主把它**已知**的业务态交上来；不给（nil / 空串）时
+/// **完全退回**到由三值派生的名字——即与本门面加这个槽之前 **行为一致**。
+///
+/// 这与 Kotlin 侧门面的同名参数 **逐条同构**。
+///
 /// ## 默认关闭（遥测规范 §6.3）
 ///
 /// **没调 [install] 之前，本门面完全惰性**：不分配序号、不落盘、不发送、不起线程、不抛异常。
@@ -165,29 +176,50 @@ public enum RoUnityTelemetry {
     }
 
     /// `ro.sdk.init.skipped`。
+    ///
+    /// - Parameters:
+    ///   - consentState: Core 侧的同意状态（**只有三值**：unknown / granted / denied）。
+    ///   - businessState: 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`）；
+    ///     给它时**优先于** `consentState` 派生的名字 —— Core 侧的三值**测不出**「撤回」
+    ///     （`spec/gate-semantics.md` §2.3：撤回与拒绝同义），那是宿主的账；
+    ///     但遥测侧**必须区分**（不变量 G-7）。
+    ///     空串 = 未提供 → 退回由 `consentState` 派生的名字（**向后兼容**）。
     public static func sdkInitSkipped(
         sdkId: UInt32,
         reason: UInt32,
-        consentState: Int?
+        consentState: Int?,
+        businessState: String?
     ) {
+        // 空串 = 未提供 → 视作 nil（与 Java 桥同口径；行为与本门面改动前完全一致）。
+        let business = businessState.flatMap { $0.isEmpty ? nil : $0 }
         withClient {
             $0.emitSdkInitSkipped(
                 sdkId: sdkId,
                 reason: reason,
-                consentState: consentState.map { consentStateName(Int($0)) }
+                consentState: business ?? consentState.map { consentStateName(Int($0)) }
             )
         }
     }
 
     /// `ro.consent.state`。
+    ///
+    /// - Parameters:
+    ///   - state: Core 侧的同意状态（**只有三值**：unknown / granted / denied）。
+    ///   - businessState: 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`）；
+    ///     给它时**优先于** `state` 派生的名字 —— 「拒绝」与「撤回」在 Core 侧同义，
+    ///     但在遥测里**必须区分**（不变量 G-7）。
+    ///     空串 = 未提供 → 退回由 `state` 派生的名字（**向后兼容**）。
     public static func consentState(
         state: Int,
         source: Int,
-        reason: String?
+        reason: String?,
+        businessState: String?
     ) {
+        // 空串 = 未提供 → 视作 nil（与 Java 桥同口径；行为与本门面改动前完全一致）。
+        let business = businessState.flatMap { $0.isEmpty ? nil : $0 }
         withClient {
             $0.emitConsentState(
-                state: consentStateName(state),
+                state: business ?? consentStateName(state),
                 source: consentSourceName(source),
                 reason: reason
             )

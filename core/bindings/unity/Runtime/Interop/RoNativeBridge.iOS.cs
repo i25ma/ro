@@ -423,13 +423,13 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
-        public void SdkInitSkipped(int sdkId, int reason, int consentState)
+        public void SdkInitSkipped(int sdkId, int reason, int consentState, string businessState)
         {
             // 遥测未接通——不产生任何事件。
         }
 
         /// <inheritdoc />
-        public void ConsentState(int consentState, int consentSource, string reason)
+        public void ConsentState(int consentState, int consentSource, string reason, string businessState)
         {
             // 遥测未接通——不产生任何事件。
         }

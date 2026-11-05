@@ -44,8 +44,8 @@ final class RoUnityTelemetryTests: XCTestCase {
         // 这些调用必须 **什么都不做**（不抛异常、不产生事件）。
         RoUnityTelemetry.sdkInitBegin(sdkId: 0, trigger: 1, priority: 0, requiresConsent: false)
         RoUnityTelemetry.sdkInitEnd(sdkId: 0, durationMs: 12, result: "ok", resultDetail: nil)
-        RoUnityTelemetry.sdkInitSkipped(sdkId: 0, reason: 1, consentState: 0)
-        RoUnityTelemetry.consentState(state: 1, source: 2, reason: nil)
+        RoUnityTelemetry.sdkInitSkipped(sdkId: 0, reason: 1, consentState: 0, businessState: nil)
+        RoUnityTelemetry.consentState(state: 1, source: 2, reason: nil, businessState: nil)
         RoUnityTelemetry.budgetExceeded(budgetKind: "init", actual: 100, limit: 50, sdkId: 0)
         RoUnityTelemetry.flush()
 
@@ -86,8 +86,8 @@ final class RoUnityTelemetryTests: XCTestCase {
 
         RoUnityTelemetry.sdkInitBegin(sdkId: 0, trigger: 1, priority: 0, requiresConsent: false)
         RoUnityTelemetry.sdkInitEnd(sdkId: 0, durationMs: 42, result: "ok", resultDetail: nil)
-        RoUnityTelemetry.sdkInitSkipped(sdkId: 1, reason: 1, consentState: 0)
-        RoUnityTelemetry.consentState(state: 1, source: 2, reason: nil)
+        RoUnityTelemetry.sdkInitSkipped(sdkId: 1, reason: 1, consentState: 0, businessState: nil)
+        RoUnityTelemetry.consentState(state: 1, source: 2, reason: nil, businessState: nil)
         XCTAssertTrue(
             RoUnityTelemetry.sessionEnd(totalInitMs: 42, sdkCount: 1, deferredCount: 2),
             "会话结束事件应当产出")
@@ -131,5 +131,46 @@ final class RoUnityTelemetryTests: XCTestCase {
         } else {
             XCTFail("没有 ro.sdk.init.begin")
         }
+    }
+
+    /// 业务态优先于三值派生的名字；不给业务态时退回派生的名字（向后兼容）。
+    ///
+    /// 与 Kotlin 侧的同名测试 **对等**。
+    func testBusinessStateOverridesDerivedName() {
+        let transport = CallbackTelemetryTransport(mode: .http, sender: { _ in true })
+        RoUnityTelemetry.uninstall()
+        XCTAssertTrue(
+            RoUnityTelemetry.install(
+                endpoint: endpoint,
+                platform: "ios",
+                appVersion: "1.0.0",
+                transport: transport),
+            "装上应当成功")
+
+        // ① 「撤回」在 Core 侧与 denied 同义，但遥测侧必须能区分（不变量 G-7）。
+        RoUnityTelemetry.consentState(state: 2, source: 2, reason: nil, businessState: "revoked")
+        // ② 不给业务态 → 退回由三值派生的名字（向后兼容）。
+        RoUnityTelemetry.consentState(state: 2, source: 2, reason: nil, businessState: nil)
+        // ③ 空串 = 未提供 → 同样退回派生的名字。
+        RoUnityTelemetry.consentState(state: 1, source: 2, reason: nil, businessState: "")
+        // ④ ro.sdk.init.skipped 同理。
+        RoUnityTelemetry.sdkInitSkipped(sdkId: 7, reason: 1, consentState: 2, businessState: "revoked")
+        RoUnityTelemetry.sdkInitSkipped(sdkId: 8, reason: 1, consentState: 2, businessState: nil)
+
+        XCTAssertTrue(
+            RoUnityTelemetry.sessionEnd(totalInitMs: 0, sdkCount: 0, deferredCount: 0),
+            "会话结束事件应当产出")
+
+        let envelopes = transport.sentBatches.flatMap { $0 }
+        let consents = envelopes.filter { $0.record.eventType == "ro.consent.state" }
+        XCTAssertEqual(consents.count, 3, "应当产出三条 ro.consent.state（实际 \(consents.count) 条）")
+        XCTAssertEqual(consents[0].record.fields["state"], .string("revoked"), "业务态必须优先于三值派生的名字")
+        XCTAssertEqual(consents[1].record.fields["state"], .string("denied"), "不给业务态 → 退回派生的名字")
+        XCTAssertEqual(consents[2].record.fields["state"], .string("granted"), "空串 = 未提供 → 退回派生的名字")
+
+        let skipped = envelopes.filter { $0.record.eventType == "ro.sdk.init.skipped" }
+        XCTAssertEqual(skipped.count, 2, "应当产出两条 ro.sdk.init.skipped（实际 \(skipped.count) 条）")
+        XCTAssertEqual(skipped[0].record.fields["consent_state"], .string("revoked"), "业务态必须优先于三值派生的名字")
+        XCTAssertEqual(skipped[1].record.fields["consent_state"], .string("denied"), "不给业务态 → 退回派生的名字")
     }
 }

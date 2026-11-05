@@ -142,6 +142,43 @@ fun unityTelemetrySuite(r: TestRegistry) {
             Check.assertFalse(RoUnityTelemetry.isInstalled(), "卸下之后必须报告未装上")
         }
 
+        test("业务态优先于三值派生的名字；不给业务态时退回派生的名字（向后兼容）") {
+            val transport = RecordingTransport()
+            RoUnityTelemetry.uninstall()
+            RoUnityTelemetry.install(
+                endpoint = "https://example.invalid/ro",
+                platform = "android",
+                appVersion = "1.0.0",
+                transport = transport,
+            )
+
+            // ① 「撤回」在 Core 侧与 denied 同义，但遥测侧必须能区分（不变量 G-7）。
+            RoUnityTelemetry.consentState(state = 2, source = 2, reason = null, businessState = "revoked")
+            // ② 不给业务态 → 退回由三值派生的名字（向后兼容）。
+            RoUnityTelemetry.consentState(state = 2, source = 2, reason = null, businessState = null)
+            // ③ 空串 = 未提供 → 同样退回派生的名字。
+            RoUnityTelemetry.consentState(state = 1, source = 2, reason = null, businessState = "")
+            // ④ ro.sdk.init.skipped 同理。
+            RoUnityTelemetry.sdkInitSkipped(sdkId = 7, reason = 1, consentState = 2, businessState = "revoked")
+            RoUnityTelemetry.sdkInitSkipped(sdkId = 8, reason = 1, consentState = 2, businessState = null)
+
+            // 会话末强制冲刷（否则事件还在队列里）。
+            RoUnityTelemetry.sessionEnd(totalInitMs = 0, sdkCount = 0, deferredCount = 0)
+
+            val consents = transport.sent.filter { it.type.eventType == "ro.consent.state" }
+            Check.assertEquals(3, consents.size, "应当产出三条 ro.consent.state（实际 ${consents.size} 条）")
+            Check.assertEquals("revoked", consents[0].payload.state, "业务态必须优先于三值派生的名字")
+            Check.assertEquals("denied", consents[1].payload.state, "不给业务态 → 退回派生的名字")
+            Check.assertEquals("granted", consents[2].payload.state, "空串 = 未提供 → 退回派生的名字")
+
+            val skipped = transport.sent.filter { it.type.eventType == "ro.sdk.init.skipped" }
+            Check.assertEquals(2, skipped.size, "应当产出两条 ro.sdk.init.skipped（实际 ${skipped.size} 条）")
+            Check.assertEquals("revoked", skipped[0].payload.consentState, "业务态必须优先于三值派生的名字")
+            Check.assertEquals("denied", skipped[1].payload.consentState, "不给业务态 → 退回派生的名字")
+
+            RoUnityTelemetry.uninstall()
+        }
+
         test("会话声明只产生一条：显式调与自动补发合起来也只有一条") {
             val transport = RecordingTransport()
             RoUnityTelemetry.uninstall()

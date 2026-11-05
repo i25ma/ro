@@ -56,6 +56,16 @@ HARNESS_DIR_NAME = "unity-ci"
 # 待办标记（拆开写，避免本文件本身被 C9 扫成「留待办」）。
 TODO_MARK = "TO" + "DO"
 
+# C26 需要读的 **Kotlin 源码**（相对仓库根）。
+#
+# ⚠️ 只列 Java 桥 import 的那几个 —— C26 判「这个 Kotlin 类型是不是 `object`」
+#    就靠读它们。复制整个 Kotlin 工程太慢（自检每个用例都要重拷一遍）。
+KOTLIN_SOURCES_FOR_C26 = (
+    "core/kotlin/src/main/kotlin/com/ro/core/host/RoUnityTelemetry.kt",
+    "core/kotlin/src/main/kotlin/com/ro/core/host/PlanLoader.kt",
+    "core/kotlin/src/main/kotlin/com/ro/core/RoCore.kt",
+)
+
 # 每个用例：(检查项 ID, 相对文件, 原文, 改写后)
 CASES = (
     (
@@ -175,6 +185,36 @@ CASES = (
         "            var worker = new System.Threading.Thread(() => { });\n"
         "            if (!installed)",
     ),
+    (
+        # C24：把编译路径改回那个 **不存在的** 目录 ——
+        # 这正是 2026-11-05 修 `dotnet test` 时发现的真实缺陷。
+        # ⚠️ MSBuild 对「glob 匹配 0 个文件」**不报错** → 工程照样「编译成功」
+        #    → 一个用例都不跑 → **静默假绿**。所以 C24 必须靠「真的展开 glob」
+        #    才抓得住，光比对字符串是抓不住的。
+        "C24",
+        "Tests/Standalone/RoUnity.Standalone.Tests.csproj",
+        '<Compile Include="../../Runtime/Core/**/*.cs" />',
+        '<Compile Include="../../Core/**/*.cs" />',
+    ),
+    (
+        # C25：把 MSBuild 属性名写回带点号的形式 ——
+        # 这也是 2026-11-05 修 `dotnet test` 时发现的真实缺陷：
+        # 解析阶段直接报 MSB5016，整个工程编不过。
+        "C25",
+        "Tests/Standalone/RoUnity.Standalone.Tests.csproj",
+        "<NUnitNumberOfTestWorkers>1</NUnitNumberOfTestWorkers>",
+        "<NUnit.NumberOfTestWorkers>1</NUnit.NumberOfTestWorkers>",
+    ),
+    (
+        # C26：把 Kotlin `object` 的调用写回「当静态方法调」——
+        # 这正是 2026-11-05 实编 javac 时抓到的真实缺陷（HEAD 版编译不过）。
+        # ⚠️ 注入点必须在 **修好后** 的形态上（`RoUnityTelemetry.INSTANCE.xxx`），
+        #    否则替换的是不存在的东西 → 变成「用例过期」而不是「抓到缺陷」。
+        "C26",
+        "Plugins/Android/RoUnityBridge.java",
+        "RoUnityTelemetry.INSTANCE.uninstall();",
+        "RoUnityTelemetry.uninstall();",
+    ),
 )
 
 # 需要 **新建文件**（而不是替换文本）的用例：(检查项 ID, 相对路径, 文件内容)
@@ -194,6 +234,21 @@ CREATE_CASES = (
         "name: 片段副本（GitHub 不会跑它）\n",
     ),
 )
+
+
+# 每个检查项的 **期望理由**（输出里必须逐字出现）。
+#
+# ⚠️ 只对「一个文件的一次改写 ↔ 一个检查项」的用例有意义；
+#    WORKFLOW_CASES 自带 reason（同一作业里有多条缺陷共用一个检查项）。
+#
+# ⚠️ C24 / C25 必须点名理由 —— 因为它们的注入点都在 **同一个 csproj 文件** 里，
+#    而那个文件一旦有别的毛病，检查器也会红 → 「因为别的理由红了」照样算过
+#    → 这条用例就「证明了一个从没被验证过的保护」。
+CASE_REASONS = {
+    "C24": "匹配不到任何文件",
+    "C25": "MSB5016",
+    "C26": "INSTANCE",
+}
 
 
 # C18 / C19 的注入点：改 **workflow 文件**。
@@ -639,6 +694,16 @@ def copy_package(destination: str) -> str:
         os.makedirs(os.path.dirname(wf_dst), exist_ok=True)
         shutil.copy2(wf_src, wf_dst)
 
+    # C26 需要读 **Kotlin 源码** 才能判「这个类是不是 `object`」。
+    # 只复制被 Java 桥 import 的那几个文件（复制整个 Kotlin 工程太慢）。
+    for rel in KOTLIN_SOURCES_FOR_C26:
+        src = os.path.join(REPO_ROOT, rel.replace("/", os.sep))
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(destination, rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+
     return package_dest
 
 
@@ -719,7 +784,8 @@ def main(argv=None) -> int:
                 fh.write(text.replace(old, new, 1))
 
             code, output = run_checker(package_root)
-            if not judge(check_id, rel, code, output, args.verbose):
+            if not judge(check_id, rel, code, output, args.verbose,
+                         reason=CASE_REASONS.get(check_id)):
                 failures += 1
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)

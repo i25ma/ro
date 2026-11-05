@@ -154,13 +154,13 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
-        public void SdkInitSkipped(int sdkId, int reason, int consentState)
+        public void SdkInitSkipped(int sdkId, int reason, int consentState, string businessState)
         {
             // 没有原生遥测子系统——不产生任何事件。
         }
 
         /// <inheritdoc />
-        public void ConsentState(int consentState, int consentSource, string reason)
+        public void ConsentState(int consentState, int consentSource, string reason, string businessState)
         {
             // 没有原生遥测子系统——不产生任何事件。
         }

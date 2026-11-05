@@ -537,7 +537,7 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
-        public void SdkInitSkipped(int sdkId, int reason, int consentState)
+        public void SdkInitSkipped(int sdkId, int reason, int consentState, string businessState)
         {
             if (!installed)
             {
@@ -556,7 +556,8 @@ namespace RoUnity.Interop
                     RoNativeNames.TelemetrySdkInitSkipped,
                     sdkId,
                     reason,
-                    consentState);
+                    consentState,
+                    businessState ?? string.Empty);
             }
             catch (Exception ex)
             {
@@ -565,7 +566,7 @@ namespace RoUnity.Interop
         }
 
         /// <inheritdoc />
-        public void ConsentState(int consentState, int consentSource, string reason)
+        public void ConsentState(int consentState, int consentSource, string reason, string businessState)
         {
             if (!installed)
             {
@@ -584,7 +585,8 @@ namespace RoUnity.Interop
                     RoNativeNames.TelemetryConsentState,
                     consentState,
                     consentSource,
-                    reason ?? string.Empty);
+                    reason ?? string.Empty,
+                    businessState ?? string.Empty);
             }
             catch (Exception ex)
             {

@@ -24,6 +24,7 @@
 // =============================================================================
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace RoUnity.Core
@@ -76,6 +77,42 @@ namespace RoUnity.Core
         private int entryCount;
         private int spentInitMs;
         private int totalBudgetMs;
+
+        /// <summary>
+        /// 宿主级同意 **业务态**（<see cref="RoHostConsentState"/>）——Core 侧测不出「撤回」，
+        /// 那是宿主的账（`spec/gate-semantics.md` §7）。
+        /// </summary>
+        /// <remarks>
+        /// 它决定两件事：遥测 <c>state</c> 字段报什么、skip 事件的 <c>consent_state</c> 报什么。
+        /// </remarks>
+        private RoHostConsentState consentBusiness = RoHostConsentState.Unknown;
+
+        /// <summary>
+        /// 「等待同意表态」的计时器（`spec/gate-semantics.md` §5.5）。
+        /// </summary>
+        /// <remarks>
+        /// 超时上限来自计划的 <c>consent.timeoutMs</c>；<c>0</c> = **不计时**。
+        /// <para>
+        /// ⚠️ **C# 侧拿不到 plan，只能从原生桥取** → 所以它 **不能** 在构造时建
+        /// （那时还没有会话）→ <see cref="Install"/> 成功后才建（见
+        /// <see cref="EnsureConsentWait"/>）。
+        /// </para>
+        /// </remarks>
+        private RoConsentWait consentWait;
+
+        /// <summary>
+        /// **已成功初始化**的适配器实例（<c>sdk_id</c> → 实例）。
+        /// </summary>
+        /// <remarks>
+        /// 存在的唯一理由：**撤回同意** 时要通知它们停用
+        /// （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+        /// 工厂的 <c>Create</c> **每次都返回新实例** → 不留住就找不到「那一个」。
+        /// <para>
+        /// ⚠️ 用 <see cref="gate"/> 保护：通知可能来自任意线程
+        /// （游戏在主线程回调同意变化，而 init 在工作线程上跑）。
+        /// </para>
+        /// </remarks>
+        private readonly Dictionary<int, IRoAdapter> initializedAdapters = new Dictionary<int, IRoAdapter>();
 
         /// <summary>
         /// 本会话全部 init 的 **累计耗时**（遥测规范 §3.2.3 的 `total_init_ms`）。
@@ -283,6 +320,10 @@ namespace RoUnity.Core
 
             if (ok)
             {
+                // 同意等待的计时器：只有装配成功（会话建立）后才拿得到 `consent.timeoutMs`
+                // （C# 侧不解析 plan.bin，那个上限只能从原生桥取）。
+                EnsureConsentWait();
+
                 // 计划是 **异步** 读到的（Android 的 StreamingAssets 必须走 UnityWebRequest），
                 // 因此首帧 / 同意 / 登录都可能 **早于** 装配完成。
                 // trigger 是 **闩锁**（`core-abi.md` §5.0）：到了就是到了，
@@ -363,6 +404,25 @@ namespace RoUnity.Core
         }
 
         /// <summary>
+        /// **推进同意等待计时**（`spec/gate-semantics.md` §5.5）。
+        /// </summary>
+        /// <remarks>
+        /// ## 为什么需要宿主来调
+        /// --------------------
+        /// Core 不读时钟（core-abi.md §1），而「宿主从什么时候开始等同意」只有宿主知道
+        /// → 超时只能由宿主发现。
+        /// <para>
+        /// **不调用也能工作**：每次派发事件（首帧 / 空闲 / 手动 / 同意变化）都会顺带检查一次。
+        /// 但宿主若在等待期间 **不再派发任何事件**，就永远发现不了超时 →
+        /// 想及时上报，就得定期调它（与 Kotlin / Swift 的 <c>tick()</c> 同一个道理）。
+        /// </para>
+        /// </remarks>
+        public void Tick()
+        {
+            ConsentWaitTick();
+        }
+
+        /// <summary>
         /// 登录态变化（`state.login_state` 已更新）。
         /// </summary>
         /// <param name="loginState">0=unknown 1=logged_in 2=logged_out。</param>
@@ -390,10 +450,15 @@ namespace RoUnity.Core
         /// **门闩回升**（`core-abi.md` §5.2.1）：从「不可初始化」迁移到 `granted` 时，
         /// **清空整个 `skipped_mask`**，否则「先拒绝 → 后同意」的 SDK 在本会话内
         /// 永远不会被初始化（与「设置里改选热生效」冲突）。
+        /// <para>
+        /// ⚠️ 这个入口 **表达不了 revoked**：Core 的三值里 denied(2) 与 revoked 同义，
+        /// 而遥测必须区分 → 撤回走 <see cref="OnConsentRevoked"/>。
+        /// </para>
         /// </remarks>
         public void OnConsentChanged(int consentState)
         {
             int consentMode;
+            RoHostConsentState business;
             lock (gate)
             {
                 if (consentState < 0 || consentState >= RoAbi.ConsentStateCount)
@@ -409,6 +474,16 @@ namespace RoUnity.Core
                     state.ClearSkippedMask();
                 }
 
+                business = RoHostConsentStates.FromCoreValue(consentState);
+                consentBusiness = business;
+
+                // 同意已经有答案 → 等待结束（§5.5）：此后不再计时，也不会再报「超时」。
+                // ⚠️ 报 `unknown` **不算**答案 —— 那正是「还在等」的意思。
+                if (business != RoHostConsentState.Unknown)
+                {
+                    SettleConsentWait();
+                }
+
                 consentMode = (degraded || session == 0) ? RoAbi.ConsentModeManual : bridge.GetConsentMode(session);
             }
 
@@ -419,8 +494,74 @@ namespace RoUnity.Core
 
             if (telemetryForwarder != null)
             {
-                telemetryForwarder.ConsentState(consentState, consentMode, null);
+                telemetryForwarder.ConsentState(
+                    consentState,
+                    consentMode,
+                    null,
+                    RoHostConsentStates.TelemetryName(business));
             }
+
+            NotifyConsentHook(business);
+
+            Dispatch(RoAbi.EventConsentChanged);
+        }
+
+        /// <summary>
+        /// **用户撤回同意**（`spec/gate-semantics.md` §2.1 的 revoked · §5.4 · 不变量 G-7 / G-8）。
+        /// </summary>
+        /// <remarks>
+        /// ## 它与「拒绝」差在哪
+        /// ---------------------
+        /// | | 拒绝（denied） | **撤回（revoked）** |
+        /// |---|---|---|
+        /// | Core 输入 | `denied(2)` | `denied(2)`（**同义**，§2.3） |
+        /// | Core 动作 | skip，reason 1 | skip，reason 1（**一样**） |
+        /// | 遥测 `state` | `denied` | **`revoked`**（G-7） |
+        /// | 已初始化的 SDK | 没什么可停的（本来就没初始化） | **要停**（G-8：收到 `OnConsentDenied()`） |
+        /// | 门闩回升 | 有（之后同意 → 清 `skipped_mask`） | **没有**（撤回不是同意） |
+        ///
+        /// ## 动作顺序（为什么是这个顺序）
+        /// --------------------------------
+        /// 1. 先把业务态记成 `revoked`、Core 值置 `denied(2)`；
+        /// 2. 再上报遥测 `ro.consent.state`（`state=revoked`）；
+        /// 3. 再 **停用已初始化的 SDK**（G-8）；
+        /// 4. 最后才派发 `CONSENT_CHANGED` → Core 重新评估 → 未初始化的 SDK 被 skip，
+        ///    这些 skip 事件的 `consent_state` 字段带 **`revoked`**。
+        ///
+        /// 顺序反了会怎样：先派发再记业务态 → skip 事件会带成 `denied`（G-7 的后半段落空），
+        /// 而且「已初始化」这件事还没发生 → G-8 的通知也发不出去。
+        /// </remarks>
+        public void OnConsentRevoked()
+        {
+            int consentMode;
+            lock (gate)
+            {
+                consentBusiness = RoHostConsentState.Revoked;
+                state.ConsentState = RoHostConsentStates.CoreValue(RoHostConsentState.Revoked);
+
+                // 撤回也是答案 → 等待结束（§5.5）。
+                SettleConsentWait();
+
+                consentMode = (degraded || session == 0) ? RoAbi.ConsentModeManual : bridge.GetConsentMode(session);
+            }
+
+            if (telemetry != null)
+            {
+                // 宿主出口只收 Core 三值 → 撤回在那一层与 denied 同义（Core 侧无法区分）。
+                telemetry.OnConsentState(state.ConsentState, consentMode);
+            }
+
+            if (telemetryForwarder != null)
+            {
+                telemetryForwarder.ConsentState(
+                    RoHostConsentStates.CoreValue(RoHostConsentState.Revoked),
+                    consentMode,
+                    null,
+                    RoHostConsentStates.TelemetryName(RoHostConsentState.Revoked));
+            }
+
+            // G-8：撤回 → **停用已初始化的 SDK**（适配器只做转发，见 §5.4 第 3 条）。
+            NotifyConsentHook(RoHostConsentState.Revoked);
 
             Dispatch(RoAbi.EventConsentChanged);
         }
@@ -447,6 +588,195 @@ namespace RoUnity.Core
         // ------------------------------------------------------------------ 内部
 
         /// <summary>
+        /// 通知适配器同意状态变了（**只转发，不判断**；§5.4 第 3 条）。
+        /// </summary>
+        /// <remarks>
+        /// ## 为什么要留住适配器实例
+        /// --------------------------
+        /// 工厂的 <c>Create(sdkId, adapterId)</c> **每次都返回新实例** →
+        /// 不留住「初始化时那个」，撤回时就 **找不到该通知谁**。
+        /// 所以这里留一份 **成功初始化** 的实例表（失败的 / 没初始化的不在表里 ——
+        /// 「已初始化」是 §5.4 的原话）。
+        /// <para>
+        /// ⚠️ **适配器抛异常不许把游戏带崩** —— 与 init 路径同一条底线。
+        /// </para>
+        /// </remarks>
+        /// <param name="business">当前的宿主级业务态。</param>
+        /// <returns>实际收到通知的适配器个数。</returns>
+        private int NotifyConsentHook(RoHostConsentState business)
+        {
+            List<IRoAdapter> adapters;
+            lock (gate)
+            {
+                adapters = new List<IRoAdapter>(initializedAdapters.Values);
+            }
+
+            int notified = 0;
+            for (int i = 0; i < adapters.Count; i++)
+            {
+                IRoConsentHook hook = adapters[i] as IRoConsentHook;
+                if (hook == null)
+                {
+                    // 没实现同意钩子 = no-op，仍然合规（§5.4 第 4 条）。
+                    continue;
+                }
+
+                try
+                {
+                    if (business == RoHostConsentState.Granted)
+                    {
+                        hook.OnConsentGranted();
+                    }
+                    else
+                    {
+                        hook.OnConsentDenied();
+                    }
+
+                    notified++;
+                }
+                catch (Exception ex)
+                {
+                    // 适配器自己炸了也不许影响宿主（与 init 路径同一条底线）。
+                    LogWarn("同意钩子抛异常（已隔离）: " + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+
+            return notified;
+        }
+
+        /// <summary>
+        /// 确保同意等待计时器存在（**装配成功后**才有意义）。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ **C# 侧拿不到 plan**（plan 数据全部来自原生桥）→
+        /// 所以 <c>consent.timeoutMs</c> 只能在 <see cref="Install"/> 成功、
+        /// 会话建立之后才取得到 → 计时器 **不能** 在构造时建。
+        /// <para>
+        /// 「同意先到、plan 后到」的竞态：<c>OnConsentChanged</c> 可能先于
+        /// <see cref="Install"/> 被调用 → 那时 <see cref="SettleConsentWait"/> 找不到计时器
+        /// → 什么也不做；之后 <see cref="Install"/> 建好计时器时，
+        /// 业务态 **已经不是 unknown** → 计时器建出来就应当直接处于「已结束」态，
+        /// 否则会白等一次再报一次假的「超时」。
+        /// </para>
+        /// </remarks>
+        private void EnsureConsentWait()
+        {
+            lock (gate)
+            {
+                if (consentWait != null)
+                {
+                    return;
+                }
+
+                int timeoutMs = (degraded || session == 0) ? 0 : bridge.GetConsentTimeoutMs(session);
+                consentWait = new RoConsentWait(timeoutMs);
+
+                // 同意已经有答案了 → 不该再等（否则会白报一次「超时」）。
+                if (consentBusiness != RoHostConsentState.Unknown)
+                {
+                    consentWait.Settle();
+                }
+            }
+        }
+
+        /// <summary>结束同意等待（收到表态时调用；计时器还不存在时什么都不做）。</summary>
+        private void SettleConsentWait()
+        {
+            lock (gate)
+            {
+                if (consentWait != null)
+                {
+                    consentWait.Settle();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 推进同意等待的计时（`spec/gate-semantics.md` §5.5）。
+        /// </summary>
+        /// <remarks>
+        /// - **什么时候开始等**：第一次派发事件时，且计划里真的有 **启用的**
+        ///   <c>requires: [consent]</c> 的 SDK，且同意态仍是 <c>unknown</c>。
+        ///   同意早就有了答案 → 没有「等」这回事 → 不计时、不报超时。
+        /// - **超时了怎么办**：上报 **一条** <c>ro.consent.state</c>
+        ///   （<c>state=unknown</c> / <c>source=&lt;att|cmp|manual&gt;</c> /
+        ///   <c>reason=consent_unknown</c>）。
+        ///   **不改** Core 的同意值、**不碰** <c>skipped_mask</c>、**不** 重新派发 ——
+        ///   超时前后的 Core 判定输入完全一样（理由见 <see cref="RoConsentWait"/>）。
+        /// </remarks>
+        private void ConsentWaitTick()
+        {
+            RoConsentWait wait;
+            bool hasConsentGatedSdk;
+            int consentMode;
+            lock (gate)
+            {
+                wait = consentWait;
+                if (wait == null || wait.TimeoutMs <= 0)
+                {
+                    return;
+                }
+
+                // 同意已经有答案 → 没有「等」这回事。
+                if (consentBusiness != RoHostConsentState.Unknown)
+                {
+                    return;
+                }
+
+                hasConsentGatedSdk = HasConsentGatedSdk();
+                consentMode = (degraded || session == 0) ? RoAbi.ConsentModeManual : bridge.GetConsentMode(session);
+            }
+
+            long now = clock.MonotonicMs;
+            if (!wait.IsWaiting)
+            {
+                if (!hasConsentGatedSdk)
+                {
+                    // 没有 SDK 需要同意 → 同意来不来都无所谓 → 不值得等。
+                    return;
+                }
+
+                wait.Begin(now);
+                return;
+            }
+
+            if (wait.Poll(now))
+            {
+                if (telemetryForwarder != null)
+                {
+                    telemetryForwarder.ConsentState(
+                        RoAbi.ConsentStateUnknown,
+                        consentMode,
+                        "consent_unknown",
+                        RoHostConsentStates.TelemetryName(RoHostConsentState.Unknown));
+                }
+            }
+        }
+
+        /// <summary>
+        /// 计划里是否存在 **启用的**、声明了 <c>requires: [consent]</c> 的 SDK。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ C# 侧 **读不到 <c>enabled</c>**（它在 plan.bin 的动态段里，
+        /// C# 侧只读静态段的 6 个 int）→ 所以这里只按 <c>RequiresConsent</c> 判断。
+        /// 代价：被 **配置关掉** 的 SDK 会让宿主「白等一次同意超时」——
+        /// 但那只是 **多报一条** <c>ro.consent.state</c>，不会改变任何 SDK 的动作
+        /// （超时本来就不改变动作，见 <see cref="RoConsentWait"/>）。
+        /// </remarks>
+        private bool HasConsentGatedSdk()
+        {
+            for (int i = 0; i < entryCount; i++)
+            {
+                if (entries[i].RequiresConsent)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// 处理一个事件：置 trigger 位 → 调 Core → 更新掩码 → 执行动作。
         /// </summary>
         private void Dispatch(int eventId)
@@ -460,6 +790,9 @@ namespace RoUnity.Core
             lock (gate)
             {
                 lastEventId = eventId;
+
+                // 同意等待的计时（§5.5）：每次派发都顺带检查一次超时。
+                ConsentWaitTick();
 
                 // ① 宿主职责：把 bit(event) 置入 triggered_mask（**调用 Core 之前**）。
                 //
@@ -529,7 +862,14 @@ namespace RoUnity.Core
 
                         if (telemetryForwarder != null)
                         {
-                            telemetryForwarder.SdkInitSkipped(sdkId, reason, state.ConsentState);
+                            // 业务态（`granted` / `denied` / `revoked` / `unknown`）——
+                            // Core 的三值测不出「撤回」，而 skip 事件必须报得出
+                            // （`spec/gate-semantics.md` §4 的表：revoked → `consent_state=revoked`）。
+                            telemetryForwarder.SdkInitSkipped(
+                                sdkId,
+                                reason,
+                                state.ConsentState,
+                                RoHostConsentStates.TelemetryName(consentBusiness));
                         }
                     }
 
@@ -667,7 +1007,7 @@ namespace RoUnity.Core
                     return;
                 }
 
-                ReportInitResult(entry, elapsed, failure);
+                ReportInitResult(entry, adapter, elapsed, failure);
             }
         }
 
@@ -719,11 +1059,15 @@ namespace RoUnity.Core
                 return;
             }
 
-            ReportInitResult(entry, elapsed, failure);
+            ReportInitResult(entry, adapter, elapsed, failure);
         }
 
         /// <summary>上报一次 init 的结果（成功 / 异常）。</summary>
-        private void ReportInitResult(RoPlanEntry entry, long elapsedMs, Exception failure)
+        /// <param name="entry">被初始化的条目。</param>
+        /// <param name="adapter">**本次**用的适配器实例（成功时留进实例表）。</param>
+        /// <param name="elapsedMs">耗时（毫秒）。</param>
+        /// <param name="failure">异常（为 <c>null</c> = 成功）。</param>
+        private void ReportInitResult(RoPlanEntry entry, IRoAdapter adapter, long elapsedMs, Exception failure)
         {
             if (failure != null)
             {
@@ -737,6 +1081,11 @@ namespace RoUnity.Core
             lock (gate)
             {
                 spentInitMs += (int)elapsedMs;
+
+                // 留住这个适配器实例：**撤回同意时** 要通知它停用
+                // （`spec/gate-semantics.md` §5.4 · 不变量 G-8）。
+                // 工厂每次 `Create` 都会给新实例 → 不留住就再也找不到「那一个」了。
+                initializedAdapters[entry.SdkId] = adapter;
             }
 
             ReportInitEnd(entry.SdkId, (int)elapsedMs, "ok", null);

@@ -37,6 +37,15 @@ import com.ro.core.telemetry.TelemetryTransport
  * 只按这套词汇转发，**任何一边改名都必须同时改另一边**
  * （由 `core/bindings/unity/tools/check_unity_telemetry.py` 机械对账）。
  *
+ * ## `businessState`：业务态与三值的分工
+ *
+ * Core 侧的同意状态 **只有三值**（unknown / granted / denied），
+ * 「撤回」（`revoked`）在 Core 侧 **与 denied 同义**（`spec/gate-semantics.md` §2.3）。
+ * 但 **遥测侧必须区分**（`ro.consent.state` 的 `state` 值域含 `revoked`，不变量 G-7）。
+ * 于是本门面给 `consentState` / `sdkInitSkipped` 开了第 4 个参数
+ * [businessState]：宿主把它**已知**的业务态交上来；不给（null / 空串）时
+ * **完全退回**到由三值派生的名字——即与本门面加这个槽之前 **行为一致**。
+ *
  * ## 默认关闭（遥测规范 §6.3）
  *
  * **没调 [install] 之前，本门面完全惰性**：
@@ -161,24 +170,53 @@ object RoUnityTelemetry {
         }
     }
 
-    /** `ro.sdk.init.skipped`。 */
-    fun sdkInitSkipped(sdkId: Int, reason: Int, consentState: Int? = null) {
+    /**
+     * `ro.sdk.init.skipped`。
+     *
+     * @param businessState 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`）。
+     *   给它时**优先于** [consentState] 派生的名字 —— Core 侧的三值**测不出**「撤回」
+     *   （`spec/gate-semantics.md` §2.3：撤回与拒绝同义），那是宿主的账；
+     *   但遥测侧**必须区分**（不变量 G-7）。
+     *   空串 = 未提供 → 退回由 [consentState] 派生的名字（**向后兼容**）。
+     */
+    fun sdkInitSkipped(
+        sdkId: Int,
+        reason: Int,
+        consentState: Int? = null,
+        businessState: String? = null,
+    ) {
         withClient {
             it.sdkInitSkipped(
                 sdkId = sdkId,
                 reason = reason,
                 consentState = consentState,
+                // 空串 = 未提供 → 传 null（与 Java 桥同口径；行为与本门面改动前完全一致）。
+                businessState = businessState?.takeIf { name -> name.isNotEmpty() },
             )
         }
     }
 
-    /** `ro.consent.state`。 */
-    fun consentState(state: Int, source: Int, reason: String? = null) {
+    /**
+     * `ro.consent.state`。
+     *
+     * @param businessState 宿主级同意**业务态**（`granted` / `denied` / `revoked` / `unknown`）。
+     *   给它时**优先于** [state] 派生的名字 —— 「拒绝」与「撤回」在 Core 侧同义，
+     *   但在遥测里**必须区分**（不变量 G-7）。
+     *   空串 = 未提供 → 退回由 [state] 派生的名字（**向后兼容**）。
+     */
+    fun consentState(
+        state: Int,
+        source: Int,
+        reason: String? = null,
+        businessState: String? = null,
+    ) {
         withClient {
             it.consentState(
                 state = state,
                 source = source,
                 reason = reason,
+                // 空串 = 未提供 → 传 null（与 Java 桥同口径；行为与本门面改动前完全一致）。
+                businessState = businessState?.takeIf { name -> name.isNotEmpty() },
             )
         }
     }

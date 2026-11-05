@@ -12,7 +12,7 @@ dotnet test
 
 | 来源 | 内容 |
 |---|---|
-| `../../Core/**/*.cs` | 纯逻辑程序集（ABI 常量、状态、宿主执行层、空闲观察器） |
+| `../../Runtime/Core/**/*.cs` | 纯逻辑程序集（ABI 常量、状态、宿主执行层、空闲观察器） |
 | `../FakeCoreBridge.cs` | 测试替身 |
 | `../RoOrchestratorTests.cs` | 宿主执行层的职责（闩锁 / 掩码 / 门闩回升 / 派发） |
 | `../RoPlanHeaderTests.cs` | `plan.bin` 头解析的 fail-safe 规则 |

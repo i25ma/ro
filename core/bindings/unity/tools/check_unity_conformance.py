@@ -60,6 +60,7 @@ Unity 的原生桥接有几类错误 **编译期完全发现不了**，只会在
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -86,6 +87,13 @@ REL_PACKAGE_JSON = "package.json"
 
 REL_CORE_DIR = "Runtime/Core"
 REL_INTEROP_DIR = "Runtime/Interop"
+
+# 独立测试工程（不依赖 Unity 的 `dotnet test` 工程）。
+#
+# ⚠️ 它是 **C# 代码唯一的本机编译入口** —— Unity EditMode 那条路要 Unity，
+#    而 Unity CI 至今没有本机证据。所以这里的路径写错 = 静默假绿（C24）。
+REL_STANDALONE_DIR = os.path.join("Tests", "Standalone")
+REL_STANDALONE_PROJ = "RoUnity.Standalone.Tests.csproj"
 
 # 本包的 UPM 包名（`package.json` 的 `name`）。
 PACKAGE_NAME = "com.ro.unity"
@@ -2208,6 +2216,164 @@ def check_c23_unity_ci_matrix_coverage(root: str, report: Report) -> None:
             )
 
 
+def check_c24_standalone_compile_paths(root: str, report: Report) -> None:
+    """独立测试工程（`Tests/Standalone`）的编译路径必须 **真的能匹配到文件**。
+
+    **为什么要有这一项**（2026-11-05 修 `dotnet test` 时发现）：
+
+    `RoUnity.Standalone.Tests.csproj` 里原本写着 `<Compile Include="../../Core/**/*.cs" />`，
+    而真实位置是 `Runtime/Core/` —— **那个目录根本不存在**。
+
+    MSBuild 对「glob 匹配到 0 个文件」**不报错**（它只是没东西可编）→
+    工程照样「还原成功、编译成功」→ 但 **一个用例都没跑** →
+    CI 上看到的是一片绿，而 **C# 代码从来没有被任何编译器编译过**。
+
+    这是本仓最安静的一种假绿：它不产生任何一处红灯，只是让红灯消失。
+
+    所以这里 **不能只比对字符串** —— 必须按 glob 规则真的展开一次，
+    断言每条 `Compile Include` 至少匹配到 **1 个** 文件。
+    """
+    proj_dir = os.path.join(root, REL_STANDALONE_DIR)
+    proj = os.path.join(proj_dir, REL_STANDALONE_PROJ)
+    if not os.path.isfile(proj):
+        report.fail("C24", REL_STANDALONE_PROJ, "文件缺失")
+        return
+
+    text = read_text(proj)
+    includes = re.findall(r'<Compile\s+Include="([^"]+)"', text)
+    if not includes:
+        report.fail("C24", REL_STANDALONE_PROJ, "没有任何 `<Compile Include>` —— 工程不会编译任何文件")
+        return
+
+    for pattern in includes:
+        # 路径相对 **工程文件所在目录**（MSBuild 的语义）。
+        abs_pattern = os.path.normpath(os.path.join(proj_dir, pattern.replace("/", os.sep)))
+        matched = glob.glob(abs_pattern, recursive=True)
+        matched = [m for m in matched if os.path.isfile(m)]
+        if not matched:
+            report.fail(
+                "C24", REL_STANDALONE_PROJ,
+                "编译路径 `%s` **匹配不到任何文件** —— MSBuild 不会报错，"
+                "工程会「编译成功」但一个用例都不跑（静默假绿）" % pattern)
+        else:
+            report.ok()
+
+
+def check_c25_msbuild_property_names(root: str, report: Report) -> None:
+    """MSBuild 的属性名 **不能含 `.`** —— 含了会在解析阶段直接报错（MSB5016）。
+
+    **为什么要有这一项**（2026-11-05 修 `dotnet test` 时发现）：
+
+    `RoUnity.Standalone.Tests.csproj` 里原本写着
+    `<NUnit.NumberOfTestWorkers>1</NUnit.NumberOfTestWorkers>`。
+    MSBuild 的属性名只允许 `[A-Za-z_][A-Za-z0-9_]*` → 解析阶段直接 **MSB5016**
+    → 整个工程编不过。
+
+    正确写法是 `NUnitNumberOfTestWorkers`（NUnit3TestAdapter 的 MSBuild 属性，无点号）。
+
+    这条检查让「属性名写错」在 **提交前** 就红，而不是等谁去跑一次 `dotnet test`
+    才发现 —— 那正是它此前的下场：那份工程 **一次都没被在本机跑过**。
+    """
+    proj = os.path.join(root, REL_STANDALONE_DIR, REL_STANDALONE_PROJ)
+    if not os.path.isfile(proj):
+        report.fail("C25", REL_STANDALONE_PROJ, "文件缺失")
+        return
+
+    for match in re.finditer(r"<([A-Za-z_][^<>/\s]*)>", read_text(proj)):
+        name = match.group(1)
+        if "." in name:
+            report.fail(
+                "C25", REL_STANDALONE_PROJ,
+                "MSBuild 属性名 `%s` 含 `.` —— 解析阶段直接报 MSB5016，整个工程编不过" % name)
+        else:
+            report.ok()
+
+
+def check_c26_kotlin_object_instance_access(root: str, report: Report) -> None:
+    """Java 桥调 Kotlin `object` 的成员时，**必须**走 `INSTANCE.`。
+
+    **为什么要有这一项**（2026-11-05 修 T2.3 时实测发现）：
+
+    Kotlin 的 `object RoUnityTelemetry` 编译成 Java 后是
+    「一个 `INSTANCE` 静态字段 + 一堆 **实例** 方法」（`javap` 实测：
+    `public final boolean install(...)` —— **没有** `static`）。
+
+    → 所以 Java 侧只能写 `RoUnityTelemetry.INSTANCE.install(...)`。
+    而当时这个文件里有 **11 处** 写成了 `RoUnityTelemetry.install(...)`
+    （当静态方法调）→ **javac 直接编译不过** → Unity 的 Android 构建必挂。
+
+    ## 为什么这个缺陷能潜伏这么久
+
+    - **CI 从不编译这个文件**：CI 里唯一的 `javac` 编的是 `core/android-native`
+      自己的门面，不是 Unity 这个桥；
+    - **Unity 的 EditMode 测试在编辑器里跑**：Android 的 Java 桥根本不参与编译；
+    - 文件头自称「真机上才炸」——于是它就 **只** 在真机上炸。
+
+    ## 判定方式
+
+    对 Java 桥里每一个「Kotlin 类名.方法名(」的调用点：
+    若该 Kotlin 类型是 `object`（且没有 `@JvmStatic`），则必须写成 `X.INSTANCE.method(`。
+
+    ⚠️ **不靠字符串猜**：Kotlin 源码在 **另一个仓的目录**（`core/kotlin`）里，
+    本脚本按包名 + 类名去读它，判它是不是 `object`。
+    读不到（Kotlin 源码不在）→ **放行并说明**（不因缺输入而假红）。
+    """
+    java_path = os.path.join(root, REL_JAVA)
+    if not os.path.isfile(java_path):
+        report.fail("C26", REL_JAVA, "文件缺失")
+        return
+
+    code = strip_comments(read_text(java_path))
+
+    # ① Java 桥引用了哪些 Kotlin 类（`import com.ro.core...X;`）。
+    imported = set()
+    for match in re.finditer(r"^import\s+(com\.ro\.core\.[\w.]+);", code, re.M):
+        imported.add(match.group(1))
+
+    if not imported:
+        report.fail("C26", REL_JAVA, "没有 import 任何 Kotlin 类 —— 判据无从下手")
+        return
+
+    # ② 逐个 Kotlin 类：是不是 `object`？有没有 `@JvmStatic`？
+    kotlin_root = os.path.abspath(os.path.join(root, "..", "..", "kotlin", "src", "main", "kotlin"))
+    kotlin_objects = {}
+    for fqcn in sorted(imported):
+        rel = fqcn.replace(".", os.sep) + ".kt"
+        path = os.path.join(kotlin_root, rel)
+        if not os.path.isfile(path):
+            continue
+        text = read_text(path)
+        simple = fqcn.rsplit(".", 1)[-1]
+        is_object = re.search(r"^object\s+%s\b" % re.escape(simple), text, re.M) is not None
+        has_jvm_static = "@JvmStatic" in text
+        kotlin_objects[fqcn] = (is_object, has_jvm_static)
+
+    # ③ Java 侧的调用点：`<Kotlin短名>.<method>(` —— 排除 `INSTANCE.`。
+    #
+    # ⚠️ Java 代码里用的是 **短名**（`RoUnityTelemetry.xxx`），不是全限定名 ——
+    #    全限定名只出现在 `import` 行里。
+    found_any = False
+    for fqcn, (is_object, has_jvm_static) in sorted(kotlin_objects.items()):
+        if not is_object or has_jvm_static:
+            # 不是 `object`，或整个类都标了 `@JvmStatic` → 静态调用是合法的。
+            continue
+
+        simple = fqcn.rsplit(".", 1)[-1]
+        pattern = re.compile(r"\b%s\.(?!INSTANCE\b)([A-Za-z_][A-Za-z0-9_]*)\s*\(" % re.escape(simple))
+        for match in pattern.finditer(code):
+            found_any = True
+            report.fail(
+                "C26", REL_JAVA,
+                "`%s.%s(...)` 是把 Kotlin `object` 的 **实例** 方法当静态方法调 —— "
+                "javac 会报「无法从静态上下文引用非静态方法」，Android 构建必挂；"
+                "必须写 `%s.INSTANCE.%s(...)`"
+                % (simple, match.group(1), simple, match.group(1)))
+
+    if not found_any and kotlin_objects:
+        # 没有违规调用点 → 通过。
+        report.ok()
+
+
 CHECKS = (
     ("C1  Android 名字表 ↔ Java 方法", check_c1_android_names),
     ("C2  iOS 名字表 ↔ extern C ↔ DllImport", check_c2_ios_names),
@@ -2238,6 +2404,10 @@ CHECKS = (
      check_c22_unity_ci_env_heredoc),
     ("C23 Unity CI 的版本矩阵覆盖最低支持版本且两个作业一致",
      check_c23_unity_ci_matrix_coverage),
+    ("C24 独立测试工程的编译路径必须真的匹配到文件",
+     check_c24_standalone_compile_paths),
+    ("C25 MSBuild 属性名不含点号", check_c25_msbuild_property_names),
+    ("C26 Java 桥调 Kotlin object 必须走 INSTANCE", check_c26_kotlin_object_instance_access),
 )
 
 

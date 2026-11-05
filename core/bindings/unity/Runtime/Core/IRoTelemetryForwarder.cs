@@ -94,7 +94,17 @@ namespace RoUnity.Core
         /// <param name="sdkId">SDK 编号。</param>
         /// <param name="reason">原因码（`core-abi.md` §4.3）。</param>
         /// <param name="consentState">当时的同意状态（0=unknown 1=granted 2=denied）。</param>
-        void SdkInitSkipped(int sdkId, int reason, int consentState);
+        /// <param name="businessState">
+        /// 同意 **业务态**（<c>granted</c> / <c>denied</c> / <c>revoked</c> / <c>unknown</c>）；
+        /// 空串 = 未提供 → 由原生侧按 <paramref name="consentState"/> 派生。
+        /// </param>
+        /// <remarks>
+        /// ⚠️ **为什么要多这一个槽**：Core 的三值 **测不出** 「撤回」
+        /// （`spec/gate-semantics.md` §2.3：revoked ≡ denied(2)），
+        /// 而 skip 事件 **必须** 报得出 `consent_state=revoked`（不变量 G-7 的后半段）。
+        /// → 宿主必须把业务态 **单独** 送过去。
+        /// </remarks>
+        void SdkInitSkipped(int sdkId, int reason, int consentState, string businessState);
 
         /// <summary>
         /// `ro.consent.state`。
@@ -102,7 +112,17 @@ namespace RoUnity.Core
         /// <param name="consentState">同意状态（0=unknown 1=granted 2=denied）。</param>
         /// <param name="consentSource">同意来源（0=att 1=cmp 2=manual）。</param>
         /// <param name="reason">原因（可为空）。</param>
-        void ConsentState(int consentState, int consentSource, string reason);
+        /// <param name="businessState">
+        /// 同意 **业务态**（<c>granted</c> / <c>denied</c> / <c>revoked</c> / <c>unknown</c>）；
+        /// 空串 = 未提供 → 由原生侧按 <paramref name="consentState"/> 派生。
+        /// </param>
+        /// <remarks>
+        /// ⚠️ **为什么要多这一个槽**：Core 的三值 **测不出** 「撤回」
+        /// （`spec/gate-semantics.md` §2.3：revoked ≡ denied(2)），
+        /// 而 `ro.consent.state` 的 `state` 字段 **必须** 报得出 `revoked`（不变量 G-7）。
+        /// → 宿主必须把业务态 **单独** 送过去。
+        /// </remarks>
+        void ConsentState(int consentState, int consentSource, string reason, string businessState);
 
         /// <summary>
         /// `ro.budget.exceeded`。

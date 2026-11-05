@@ -159,8 +159,17 @@ namespace RoUnity.Tests
         /// <inheritdoc />
         public int GetConsentTimeoutMs(long session)
         {
-            return 800;
+            return ConsentTimeoutMs;
         }
+
+        /// <summary>
+        /// 同意等待上限（毫秒）——可配置（默认 800）。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ 原先是写死的 `return 800;`，**没法测超时**（等不到那个点）。
+        /// 改成可配置后，超时那条用例才写得出来。
+        /// </remarks>
+        internal int ConsentTimeoutMs = 800;
 
         /// <inheritdoc />
         public int GetInitBudgetMs(long session)
@@ -195,7 +204,11 @@ namespace RoUnity.Tests
     /// <summary>
     /// `IRoAdapter` 的测试替身。
     /// </summary>
-    internal sealed class FakeAdapter : IRoAdapter
+    /// <remarks>
+    /// 它 **同时** 实现 <see cref="IRoConsentHook"/> → 撤回时能被通知到。
+    /// （没实现钩子的适配器 = no-op，同样合规，见 `IRoConsentHook` 的说明。）
+    /// </remarks>
+    internal sealed class FakeAdapter : IRoAdapter, IRoConsentHook
     {
         /// <summary>被 init 了几次。</summary>
         internal int InitCount;
@@ -208,6 +221,15 @@ namespace RoUnity.Tests
 
         /// <summary>init 要抛的异常（可空）。</summary>
         internal System.Exception ThrowOnInit;
+
+        /// <summary>收到「已同意」通知的次数。</summary>
+        internal int ConsentGrantedCount;
+
+        /// <summary>收到「已拒绝 / 已撤回」通知的次数。</summary>
+        internal int ConsentDeniedCount;
+
+        /// <summary>同意钩子要抛的异常（可空）——用来验「适配器炸了不许带崩游戏」。</summary>
+        internal System.Exception ThrowOnConsentHook;
 
         /// <inheritdoc />
         public int SdkId { get; set; }
@@ -229,6 +251,26 @@ namespace RoUnity.Tests
             if (ThrowOnInit != null)
             {
                 throw ThrowOnInit;
+            }
+        }
+
+        /// <inheritdoc />
+        public void OnConsentGranted()
+        {
+            ConsentGrantedCount++;
+            if (ThrowOnConsentHook != null)
+            {
+                throw ThrowOnConsentHook;
+            }
+        }
+
+        /// <inheritdoc />
+        public void OnConsentDenied()
+        {
+            ConsentDeniedCount++;
+            if (ThrowOnConsentHook != null)
+            {
+                throw ThrowOnConsentHook;
             }
         }
     }
@@ -303,6 +345,127 @@ namespace RoUnity.Tests
         public void Error(string message)
         {
             Lines.Add("E " + message);
+        }
+    }
+
+    /// <summary>
+    /// `IRoTelemetryForwarder` 的测试替身（把转发出去的编排事实收进列表）。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ 它 **只** 记录「转发给了原生侧什么」，**不** 产出规范格式事件 ——
+    /// 那是原生侧的活（`IRoTelemetryForwarder` 的文件头说明）。
+    /// <para>
+    /// 记录的 **业务态**（<c>businessState</c>）是本轮要验的关键：
+    /// Core 的三值测不出「撤回」，业务态必须 **单独** 穿过门面。
+    /// </para>
+    /// </remarks>
+    internal sealed class FakeTelemetryForwarder : IRoTelemetryForwarder
+    {
+        /// <summary>收到的 <c>ro.consent.state</c> 事件（每次一条）。</summary>
+        internal readonly List<RoConsentStateEvent> ConsentStates = new List<RoConsentStateEvent>();
+
+        /// <summary>收到的 <c>ro.sdk.init.skipped</c> 事件（每次一条）。</summary>
+        internal readonly List<RoSdkInitSkippedEvent> Skipped = new List<RoSdkInitSkippedEvent>();
+
+        /// <summary>一条 <c>ro.consent.state</c> 的快照。</summary>
+        internal struct RoConsentStateEvent
+        {
+            internal int ConsentState;
+            internal int ConsentSource;
+            internal string Reason;
+            internal string BusinessState;
+        }
+
+        /// <summary>一条 <c>ro.sdk.init.skipped</c> 的快照。</summary>
+        internal struct RoSdkInitSkippedEvent
+        {
+            internal int SdkId;
+            internal int Reason;
+            internal int ConsentState;
+            internal string BusinessState;
+        }
+
+        /// <inheritdoc />
+        public bool IsAvailable
+        {
+            get { return true; }
+        }
+
+        /// <inheritdoc />
+        public bool IsInstalled
+        {
+            get { return true; }
+        }
+
+        /// <inheritdoc />
+        public bool Install(RoTelemetryOptions options)
+        {
+            return true;
+        }
+
+        /// <inheritdoc />
+        public void Uninstall()
+        {
+            // 这个替身只记录「转发给了原生侧什么」——卸载不产生事件。
+        }
+
+        /// <inheritdoc />
+        public bool SessionStart()
+        {
+            // 这个替身只记录「转发给了原生侧什么」——会话声明不产生事件。
+            return true;
+        }
+
+        /// <inheritdoc />
+        public void SdkInitBegin(int sdkId, int trigger, int priority, bool requiresConsent)
+        {
+            // 这个替身只记录「转发给了原生侧什么」——init.begin 不产生事件。
+        }
+
+        /// <inheritdoc />
+        public void SdkInitEnd(int sdkId, int durationMs, string result, string resultDetail)
+        {
+            // 这个替身只记录「转发给了原生侧什么」——init.end 不产生事件。
+        }
+
+        /// <inheritdoc />
+        public void SdkInitSkipped(int sdkId, int reason, int consentState, string businessState)
+        {
+            RoSdkInitSkippedEvent item;
+            item.SdkId = sdkId;
+            item.Reason = reason;
+            item.ConsentState = consentState;
+            item.BusinessState = businessState;
+            Skipped.Add(item);
+        }
+
+        /// <inheritdoc />
+        public void ConsentState(int consentState, int consentSource, string reason, string businessState)
+        {
+            RoConsentStateEvent item;
+            item.ConsentState = consentState;
+            item.ConsentSource = consentSource;
+            item.Reason = reason;
+            item.BusinessState = businessState;
+            ConsentStates.Add(item);
+        }
+
+        /// <inheritdoc />
+        public void BudgetExceeded(string budgetKind, int actual, int limit, int sdkId)
+        {
+            // 这个替身只记录「转发给了原生侧什么」——预算超限不产生事件。
+        }
+
+        /// <inheritdoc />
+        public bool SessionEnd(int totalInitMs, int sdkCount, int deferredCount)
+        {
+            return true;
+        }
+
+        /// <inheritdoc />
+        public void Flush()
+        {
+            // 这个替身只记录「转发给了原生侧什么」——冲队列不产生事件。
         }
     }
 

@@ -479,7 +479,7 @@ public final class RoUnityBridge {
             Boolean cold = coldStart < 0 ? null : Boolean.valueOf(coldStart != 0);
             String device = deviceClass == null || deviceClass.length() == 0 ? null : deviceClass;
 
-            boolean ok = RoUnityTelemetry.install(
+            boolean ok = RoUnityTelemetry.INSTANCE.install(
                     endpoint,
                     platform,
                     appVersion,
@@ -502,7 +502,7 @@ public final class RoUnityBridge {
      */
     public static void telemetryUninstall() {
         try {
-            RoUnityTelemetry.uninstall();
+            RoUnityTelemetry.INSTANCE.uninstall();
         } catch (Throwable t) {
             lastError = "telemetryUninstall failed: " + t.getClass().getName() + ": " + t.getMessage();
         }
@@ -515,7 +515,7 @@ public final class RoUnityBridge {
      */
     public static boolean telemetryInstalled() {
         try {
-            return RoUnityTelemetry.isInstalled();
+            return RoUnityTelemetry.INSTANCE.isInstalled();
         } catch (Throwable t) {
             lastError = "telemetryInstalled failed: " + t.getClass().getName() + ": " + t.getMessage();
             return false;
@@ -529,7 +529,7 @@ public final class RoUnityBridge {
      */
     public static boolean telemetrySessionStart() {
         try {
-            return RoUnityTelemetry.sessionStart();
+            return RoUnityTelemetry.INSTANCE.sessionStart();
         } catch (Throwable t) {
             lastError = "telemetrySessionStart failed: " + t.getClass().getName() + ": " + t.getMessage();
             return false;
@@ -550,7 +550,7 @@ public final class RoUnityBridge {
             int priority,
             boolean requiresConsent) {
         try {
-            RoUnityTelemetry.sdkInitBegin(sdkId, trigger, priority, requiresConsent);
+            RoUnityTelemetry.INSTANCE.sdkInitBegin(sdkId, trigger, priority, requiresConsent);
         } catch (Throwable t) {
             lastError = "telemetrySdkInitBegin failed: " + t.getClass().getName() + ": " + t.getMessage();
         }
@@ -570,7 +570,7 @@ public final class RoUnityBridge {
             String result,
             String resultDetail) {
         try {
-            RoUnityTelemetry.sdkInitEnd(
+            RoUnityTelemetry.INSTANCE.sdkInitEnd(
                     sdkId,
                     durationMs,
                     result == null ? "" : result,
@@ -583,13 +583,25 @@ public final class RoUnityBridge {
     /**
      * 上报 init 被跳过（ro.sdk.init.skipped）。
      *
-     * @param sdkId        SDK 编号
-     * @param reason       原因码
-     * @param consentState 当时的同意状态
+     * @param sdkId         SDK 编号
+     * @param reason        原因码
+     * @param consentState  当时的同意状态（Core 侧三值：0=unknown 1=granted 2=denied）
+     * @param businessState 同意**业务态**（granted / denied / revoked / unknown）；
+     *                      给它时优先于由 consentState 派生的名字
+     *                      （Core 的三值测不出「撤回」，那是宿主的账；遥测侧必须区分）；
+     *                      空串或 null = 未提供 → 退回派生的名字（向后兼容）
      */
-    public static void telemetrySdkInitSkipped(int sdkId, int reason, int consentState) {
+    public static void telemetrySdkInitSkipped(
+            int sdkId,
+            int reason,
+            int consentState,
+            String businessState) {
         try {
-            RoUnityTelemetry.sdkInitSkipped(sdkId, reason, Integer.valueOf(consentState));
+            RoUnityTelemetry.INSTANCE.sdkInitSkipped(
+                    sdkId,
+                    reason,
+                    Integer.valueOf(consentState),
+                    businessState == null || businessState.length() == 0 ? null : businessState);
         } catch (Throwable t) {
             lastError = "telemetrySdkInitSkipped failed: " + t.getClass().getName() + ": " + t.getMessage();
         }
@@ -598,16 +610,25 @@ public final class RoUnityBridge {
     /**
      * 上报同意状态变化（ro.consent.state）。
      *
-     * @param state  同意状态
-     * @param source 同意来源
-     * @param reason 原因；空串 = 不带
+     * @param state         同意状态（Core 侧三值：0=unknown 1=granted 2=denied）
+     * @param source        同意来源
+     * @param reason        原因；空串 = 不带
+     * @param businessState 同意**业务态**（granted / denied / revoked / unknown）；
+     *                      给它时优先于由 state 派生的名字
+     *                      （Core 的三值测不出「撤回」，那是宿主的账；遥测侧必须区分）；
+     *                      空串或 null = 未提供 → 退回派生的名字（向后兼容）
      */
-    public static void telemetryConsentState(int state, int source, String reason) {
+    public static void telemetryConsentState(
+            int state,
+            int source,
+            String reason,
+            String businessState) {
         try {
-            RoUnityTelemetry.consentState(
+            RoUnityTelemetry.INSTANCE.consentState(
                     state,
                     source,
-                    reason == null || reason.length() == 0 ? null : reason);
+                    reason == null || reason.length() == 0 ? null : reason,
+                    businessState == null || businessState.length() == 0 ? null : businessState);
         } catch (Throwable t) {
             lastError = "telemetryConsentState failed: " + t.getClass().getName() + ": " + t.getMessage();
         }
@@ -627,7 +648,7 @@ public final class RoUnityBridge {
             int limit,
             int sdkId) {
         try {
-            RoUnityTelemetry.budgetExceeded(
+            RoUnityTelemetry.INSTANCE.budgetExceeded(
                     budgetKind == null ? "" : budgetKind,
                     actual,
                     limit,
@@ -650,7 +671,7 @@ public final class RoUnityBridge {
      */
     public static boolean telemetrySessionEnd(int totalInitMs, int sdkCount, int deferredCount) {
         try {
-            return RoUnityTelemetry.sessionEnd(totalInitMs, sdkCount, deferredCount);
+            return RoUnityTelemetry.INSTANCE.sessionEnd(totalInitMs, sdkCount, deferredCount);
         } catch (Throwable t) {
             lastError = "telemetrySessionEnd failed: " + t.getClass().getName() + ": " + t.getMessage();
             return false;
@@ -662,7 +683,7 @@ public final class RoUnityBridge {
      */
     public static void telemetryFlush() {
         try {
-            RoUnityTelemetry.flush();
+            RoUnityTelemetry.INSTANCE.flush();
         } catch (Throwable t) {
             lastError = "telemetryFlush failed: " + t.getClass().getName() + ": " + t.getMessage();
         }
