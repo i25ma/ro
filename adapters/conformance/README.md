@@ -47,6 +47,24 @@ D:\workspace\learn\ai\.toolchain\gradle-8.14.3\bin\gradle.bat -p ro\adapters :co
 
 **测试框架**：无 JUnit、无 kotlin-test（本仓要求离线可构建），用纯 `main()` 运行器。
 
+### 1.1 门禁
+
+```bash
+scripts/check-adapters-conformance.sh
+```
+
+⚠️ **别直接跑 `gradle` 就当过了** —— 退出码 0 **不等于**它跑了测试：
+
+- 某个模块没声明 `mainClass` → 它的 `roTest` 被 `SKIPPED` → **一个用例都没跑**；
+- 套件里的用例被删空 → `通过 0 / 失败 0` → 也是绿的。
+
+门禁因此**从输出里把真实用例数算出来**，并**逐模块**断言 > 0；
+同时核对「磁盘上的模块目录 ↔ `settings.gradle.kts` 的 `include` ↔ 注册表 ↔
+注册表的 `when` 映射 ↔ `spec/adapter-enum.json` ↔ 本套件的被测清单」**六方一致**
+—— 这六份清单各写各的，漂了没有任何单测会报错。
+
+详见 [`adapters/README.md`](../README.md) §6.1。
+
 ---
 
 ## 2. 静态扫描器（C4 / C5 / C6）

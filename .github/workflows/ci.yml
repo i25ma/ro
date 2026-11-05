@@ -9,6 +9,7 @@
 # Job 清单：
 #   rust                 三平台 lint / clippy / 单测
 #   kotlin               Android 端 Core 构建与测试（工程未落地时跳过）
+#   adapters             RO 适配器层（Kotlin）：结构对账 + conformance 套件 + 全部适配器单测
 #   swift                iOS 端 Core 构建与测试（工程未落地时跳过）
 #   typescript           Web / 小游戏端 Core（TypeScript 第三份实现）
 #   boundary-assertions  ★ 开源边界四条 CI 断言（最重要的一环）
@@ -204,6 +205,69 @@ jobs:
         if: steps.probe.outputs.present != 'true'
         run: |
           echo "::notice title=跳过 Kotlin::core/kotlin/build.gradle.kts 尚不存在（端上 Core 由并行工作流交付）→ 本次跳过 Kotlin 构建与测试"
+
+  # ---------------------------------------------------------------------------
+  # 2a. RO 适配器层（Kotlin）—— conformance 套件 + 全部适配器的单测
+  #
+  #     ⚠️ **为什么必须是独立作业**，不能塞进上面那一格：
+  #        那一格跑的是 `core/kotlin`（端上 Core），而它通过
+  #        `includeBuild("../../adapters")` 把适配器层作为 **composite build**
+  #        引进来 —— 两边共用同一套适配器构建、同一个 **JDK 17 闸门**
+  #        （`adapters/build.gradle.kts` 里那道闸门对 core/kotlin 同样生效）。
+  #        混在一起 → 适配器构建失败会**伪装成** Core 构建失败，
+  #        排查时会被引到错误的方向。
+  #
+  #     ⚠️ **这道作业之前不存在**：本仓曾有 32 道门禁**一道也没有**指向
+  #        `ro/adapters/` → 第 5 个适配器建出来之后，它在 CI 里**完全没有任何
+  #        保护**：改坏了没人拦、单测烂了没人知道。
+  #
+  #     ⚠️ **Gradle 版本只有一处真源**：`adapters/gradle-version.txt`。
+  #        写成两处就等于给「版本漂移」开了口子（两处会漂得不一样）——
+  #        同一套路见 `rust-toolchain.toml`。
+  # ---------------------------------------------------------------------------
+  adapters:
+    name: adapters conformance
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Gradle 版本从**唯一真源**读（与 rust-toolchain.toml 同一套路）。
+      #
+      # ⚠️ 读不出来 / 格式不对 → **硬失败**：版本定不下来，
+      #    后面每一格的结论都不可信（而报告看上去还是绿的）。
+      - name: 读取 Gradle 版本（唯一真源：adapters/gradle-version.txt）
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < adapters/gradle-version.txt)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::adapters/gradle-version.txt 的内容不是合法版本号：${version}"
+            exit 1
+          fi
+          echo "RO_GRADLE_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "Gradle 版本：${version}"
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: ${{ env.RO_GRADLE_VERSION }}
+      # 门禁自己会断言：
+      #                  ① CI 接线：`ci.yml` 与 `scripts/run-all.sh` 里**各恰好一处**
+      #                  ② 结构对账（六方）：模块目录 ↔ include ↔ 注册表 ↔
+      #                     注册表的 when 映射 ↔ 枚举表 ↔ conformance 被测清单
+      #                  ③ 每个适配器模块都声明了 `mainClass`（否则它的测试被
+      #                     SKIPPED → 一个用例都没跑）
+      #                  ④ conformance 套件**真跑**（通过数 > 0，空转报红）
+      #                  ⑤ 适配器全量测试**真跑**，且**每个模块都有真跑过的用例**
+      #                  ⑥ **变异自检**：注入缺陷 → 上面每一轮都必须报红
+      #                     **并点名正确的理由**
+      - name: 适配器层（结构对账 + conformance 套件 + 全部适配器单测 + 空转判定 + 变异自检）
+        env:
+          RO_ADAPTERS_REQUIRED: '1'
+        run: bash scripts/check-adapters-conformance.sh
 
   # ---------------------------------------------------------------------------
   # 3. Swift（iOS 端 Core）—— 工程尚未落地时跳过，不阻断 CI

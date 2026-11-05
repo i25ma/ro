@@ -44,6 +44,7 @@
 #  30. check-task-matrix.sh               任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
 #  31. check-naming.sh                    命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
 #  32. check-workflow-yaml.sh             workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
+#  33. check-adapters-conformance.sh      适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
 #
 # 退出码
 # ------
@@ -243,6 +244,17 @@ run_one "check-naming.sh" "命名守卫（模块名 ≠ 顶层类型名 / 旧名
 # 一个解析不了的 ci.yml → GitHub 在加载阶段就拒绝它 → 一个作业都不跑，
 # 而本地门禁照常全绿 → 「本地绿」与「CI 绿」在结果上完全一样。
 run_one "check-workflow-yaml.sh" "workflow 可解析（每个 workflow 都能被 YAML 解析 + 有作业）"
+# RO 适配器层（Kotlin）。它管的是**这一族适配器自己的那一半**：
+#   · **结构对账（六方）** —— 磁盘上的模块目录 ↔ `settings.gradle.kts` 的 include ↔
+#     注册表 ↔ 注册表的 `when` 映射 ↔ `spec/adapter-enum.json` ↔ conformance 被测清单
+#   · **每个适配器模块都声明了 `mainClass`**（否则它的 roTest 被 SKIPPED → 空转）
+#   · **conformance 套件真跑**（通过数 > 0 —— 空转不算通过）
+#   · **适配器全量测试真跑**，且**每个模块都有真跑过的用例**
+#   · **变异自检** —— 注入缺陷 → 上面每一轮都必须报红并点名正确的理由
+#
+# ⚠️ **这道门禁之前不存在**：此前 32 项里**一项也没有**指向 `ro/adapters/` →
+#    第 5 个适配器建出来之后，它在 CI 里**完全没有任何保护**。
+run_one "check-adapters-conformance.sh" "适配器层 conformance（结构对账 + 套件真跑 + 空转判定 + 变异自检）"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

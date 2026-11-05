@@ -136,7 +136,7 @@ ro-adapter-<sdk>-<platform>
 1. 在 `spec/sdk-enum.json` 追加 SDK（**只增不改**，拿新 `sdk_id`）；
 2. 在 `spec/adapter-enum.json` 追加两个 adapter（android + ios），拿新 `adapter_id`；
 3. 复制 `adapter-sdk/` 模板 → 填 `init()` 实现；
-4. 跑 conformance；
+4. 跑 `scripts/check-adapters-conformance.sh`（它会替你核对「目录 ↔ include ↔ 注册表 ↔ `when` 映射 ↔ 枚举表 ↔ 被测清单」**六方一致**，并真跑 conformance）；
 5. 在宿主 `orchestrator.yaml` 里加一条 `sdks[]` 记录；
 6. `ro-cli validate` → `ro-cli build` → 真机验证。
 
@@ -154,15 +154,23 @@ ro-adapter-<sdk>-<platform>
 ## 6. 构建与测试
 
 本仓 **不携带 gradle wrapper**（wrapper jar 无法在离线环境可靠生成）。
-用本机 Gradle 8.14.3：
+
+**Gradle 版本只有一处真源**：[`gradle-version.txt`](gradle-version.txt)（当前 `8.14.3`）。
+转发脚本会**校验实际版本与它一致** —— 版本漂了直接报错，而不是「能跑就算」。
+（CI 的 `adapters` 作业也从这个文件读版本再装 Gradle，两边不会各跑各的版本。）
+
+用本机 Gradle：
 
 ```bash
 # Windows
 set JAVA_HOME=D:\workspace\learn\ai\.toolchain\jdk-17.0.20.1+1
 D:\workspace\learn\ai\.toolchain\gradle-8.14.3\bin\gradle.bat -p ro\adapters build
 
-# 或者用转发脚本（自动找本机 Gradle 8.14.3 与 JDK 17，找不到会给出可操作的报错）
+# 或者用转发脚本（自动找本机 Gradle 与 JDK 17，找不到会给出可操作的报错）
 ro\adapters\gradlew.cmd build
+
+# CI 上：没有 RO_GRADLE_HOME / GRADLE_HOME 时，回退到 PATH 上的 `gradle`
+RO_GRADLE_HOME=/opt/gradle/8.14.3 ro\adapters\gradlew.sh roTestAll
 ```
 
 > **Windows 上想要可读的构建日志**（测试输出含中文）：先设 `JAVA_OPTS=-Dfile.encoding=UTF-8`，
@@ -187,6 +195,27 @@ ro\adapters\gradlew.cmd build
 失败以非 0 退出码结束，Gradle 任务随之失败。
 
 **依赖**：只有 Kotlin stdlib。Kotlin 插件 2.2.10（与本机 Gradle 缓存一致）。
+
+### 6.1 门禁：适配器层 conformance
+
+```bash
+scripts/check-adapters-conformance.sh
+```
+
+它闭合六件事：
+
+| # | 环节 | 挡住什么 |
+|---|---|---|
+| ⓪ | **CI 接线**：`ci.yml` 与 `scripts/run-all.sh` 里**各恰好一处**调用它（**注释行不算**） | 接线断了没人会注意到 —— 门禁照样全绿，只是从此不再有 CI 侧的对应 |
+| ① | **结构对账（六方）**：磁盘上的适配器模块目录 ↔ `settings.gradle.kts` 的 `include` ↔ 注册表 `registeredAdapterIds` ↔ 注册表 `create()` 的 `when` 映射 ↔ `spec/adapter-enum.json` ↔ conformance 的被测清单 | **模块目录存在却没被 `include`** → gradle 根本不编译它 → 它不在注册表里 → 客户按枚举表配了它就会拿到 `adapter_not_found`；**`when` 与 `registeredAdapterIds` 漂了** → `create()` 能返回一个「注册表说没注册」的适配器 |
+| ② | **每个适配器模块都声明了 `mainClass`** | 它的 `roTest` 被 `SKIPPED` → **一个用例都没跑**，而 `roTestAll` 照样 BUILD SUCCESSFUL |
+| ③ | **conformance 套件真跑**（通过数 > 0） | 退出码 0 ≠ 跑了检查项 —— **空转不算通过** |
+| ④ | **适配器全量测试真跑**，且**每个模块都有真跑过的用例** | 某个模块的用例被删空 / 被 `SKIPPED` → 逃逸 |
+| ⑤ | **变异自检**（**22 条**） | 守卫自己全绿 ≠ 它真的会红 —— 注入缺陷 → 每一轮都必须报红**并点名正确的理由** |
+
+> ⚠️ **门禁输出不是 UTF-8**：Windows 上 Gradle 把子进程输出**重编码成控制台代码页**（GBK），
+> Linux 上是 UTF-8 → 判定器**逐行容错解码**（UTF-8 → GBK → 替换字符）。
+> 解析只认 **ASCII 结构**（`> Task :path:roTest` 与汇总行里的数字位），**不按中文词匹配**。
 
 ---
 
