@@ -235,11 +235,12 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 **关闭时零成本**：没开启时，转发出口的每个方法都是空操作
 （不分配、不序列化、不跨 JNI 边界）。
 
-⚠️ **三个已知的口径缺口**（先说清楚，别在看板上误读）：
+⚠️ **两个已知的口径缺口**（先说清楚，别在看板上误读）：
+>
+> **2026-11-05 起 iOS 与 Android 同口径** —— iOS 的遥测链路已接通（`ro_core_telemetry_*`），下面两条对 **两个平台同样成立**（它们源于 C# 宿主读不到 plan.bin 的动态段，与平台无关）。
 
 | 缺口 | 影响 |
 |---|---|
-| **iOS 侧没有链路** | `IosTelemetryForwarder` 是 **显式不可用** 的桩。Unity 的 iOS 通路走 **冻结的 `ro_core_*` C ABI**，加一个新函数必须让 `RO_CORE_ABI_VERSION` +1（宿主在 **建会话前** 核对版本号，不一致就拒绝建会话）。⚠️ **2026-11-04 订正**：升它 **不会** 改 `plan.bin` 头里的 `core_abi_version` → **不会** 让 `golden/build/` 的冻结向量失效 —— 两者是 **两个版本号**，**各自独立演进**（此前「扩 C ABI 会作废冻结向量」的说法是错的，源于门禁把两者强制相等）。在那之前，**iOS 的 Unity 遥测不可用** |
 | **`priority` 只能报 0** | `priority` 在 plan.bin 的 **动态段**里，而 Unity 的 C# 宿主层 **只读静态段的 6 个 int** → 拿不到真实值。它是 `ro.sdk.init.begin` 的 **必填字段**（缺了整条事件被拒收），因此报 **0**（合法取值 0–999）。**服务端不能把这个 0 读成「优先级 0」** |
 | **`deferred_count` 可能偏高** | 规范口径是「**从未被调度的 enabled** SDK 个数」，而 C# 侧同样 **读不到 `enabled`** → 被配置关掉的 SDK 会被算进去 |
 
@@ -272,7 +273,7 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 | 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器，或用后续的适配器包 | 主计划 T3.3–T3.6 |
 | 4 | **IL2CPP / PlayMode 后端在本环境跑不了** | 本机装了 Unity 6000.6.7f1，但**没装 IL2CPP 模块**（`PlaybackEngines` 只有 WebGL 与 windowsstandalonesupport） | 有 Unity licence 的 CI（`.github/workflows/unity-tests.yml`） |
 
-| 5 | **iOS 的 Unity 遥测没有链路** | `IosTelemetryForwarder` 是 **显式不可用** 的桩（原因见 §4.6）；Android 侧是通的（**未经真机验证**） | 要给 `ro_core_*` C ABI **追加**遥测符号。⚠️ **2026-11-04 订正**：升 `RO_CORE_ABI_VERSION` **不会**作废冻结向量 —— 它与 plan 契约版本 `core_abi_version` **各自独立演进**（此前「扩 C ABI 会让冻结向量失效」的说法是错的，源于门禁把两者强制相等）。已有的先例：`ro_core_session_consent_timeout`（2026-11-04 加）只升了 C ABI 版本 |
+| 5 | **iOS 的 Unity 遥测未经真机验证** | **链路已接通**（2026-11-05：C ABI 追加 `ro_core_telemetry_*`，`RO_CORE_ABI_VERSION` 4 → 5）。**静态对账 + 变异自检 + 本机真编译**都有证据；但 **真机 / XCFramework 那条路** 仍缺 —— `ro-core-ios` XCFramework **至今没有任何流水线产出它**（见 `spec/c-abi.md` §10） | 要先有 XCFramework 打包链路（与 T8.1 同一条线）+ macOS runner 上的真机验证 |
 | 6 | **C# 侧读不到 plan.bin 动态段** | `priority` 只能报 **0**；`deferred_count` 可能 **偏高**（见 §4.6） | plan.bin 动态段的 C# 解码器（本轮 **不写** —— 那是另一个缺口） |
 | 7 | **Unity 侧遥测不落盘** | 进程被杀 → 未发事件丢失（由 `ro.session.end` 的 `partial` 如实标出） | 要跨 JNI 传文件系统路径（**不建议**） |
 

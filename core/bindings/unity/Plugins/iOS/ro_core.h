@@ -50,7 +50,7 @@
 /// 两者曾经「恰好都是 3」，那是 **巧合**，不是约定 ——
 /// 门禁曾把两者强制相等，于是「加一个只读 getter」也被迫升 plan 契约版本、
 /// 作废全部冻结向量。2026-11-04 起门禁把两者 **拆成两条独立断言**。
-#define RO_CORE_ABI_VERSION 4
+#define RO_CORE_ABI_VERSION 5
 
 #ifdef __cplusplus
 extern "C" {
@@ -58,7 +58,7 @@ extern "C" {
 
 /// 取 C ABI 版本号（运行时版本协商）。
 ///
-/// - Returns: 版本号（当前是 `RO_CORE_ABI_VERSION`，即 4）。
+/// - Returns: 版本号（当前是 `RO_CORE_ABI_VERSION`，即 5）。
 int32_t ro_core_abi_version(void);
 
 /// 解码 plan.bin 并建立会话。
@@ -170,6 +170,182 @@ int32_t ro_core_last_error(int64_t session, uint8_t *outBytes, int32_t capacity)
 /// - Note: 值域是 `u32`；**超过 `INT32_MAX` 的按 `INT32_MAX` 截断**（不取模）——
 ///   取模会得到负数，而负数在宿主侧表示「不计时」，那是 **静默的语义反转**。
 int32_t ro_core_session_consent_timeout(int64_t session);
+
+// ---------------------------------------------------------------------------
+// 遥测（**宿主层**）
+//
+// 这组符号把 **编排事实** 交给 Swift 侧的 `RoUnityTelemetry` 门面，
+// 由后者产出 **规范格式** 的事件（遥测规范 §3 / §4）。
+//
+// ⚠️ **它不是 Core 的一部分**：Core 是纯函数调度器，而遥测要分配、要加锁、
+//    要发网络请求。它之所以住在这套 ABI 里，是因为 **Unity 的 iOS 通路
+//    只能走 C ABI** —— `.mm` 是 Objective-C，而 Swift 门面不是 `@objc`
+//    （见 `spec/c-abi.md` §10）。
+//
+// ## 文本怎么传
+//
+// **显式长度**，且 **不要求 NUL 结尾**（与 `ro_core_session_create` 的 `plan`
+// 同一口径）：
+//
+//   * 长度 `<= 0` → **不提供**（空串与 `NULL` 指针都归到这一档）；
+//   * 文本一律 **ASCII**；
+//   * 调用方 **必须** 保证缓冲区至少有 `len` 个可读字节 ——
+//     本 ABI **不** 替调用方做越界检查（那是调用方的 bug，不是本层能兜的）。
+//
+// ## 布尔与三态怎么传
+//
+// C ABI 里 **没有** `bool`（宽度不定）：一律用 `int32_t`，`0` = 否，`1` = 是。
+// **可为 nil** 的三态用 `-1` 表示「**不提供**」（见 `coldStart`）。
+//
+// ## 负值怎么办
+//
+// | 情形 | 处理 |
+// |---|---|
+// | `sdkId < 0`（事件发射类） | **不发事件**，返回 `0` —— `sdk_id` 是 **身份字段**，报一个错的比不报更糟 |
+// | `sdkId == -1`（`budget_exceeded`） | **没有** 关联的 SDK（字段不存在） |
+// | `coldStart == -1` | 字段 **不存在** |
+// | 其它数值参数为负 | 按 `0` 处理（不产生越界语义） |
+//
+// ## 「已转交」是什么意思
+//
+// 返回 `1` 只表示 **已把编排事实交给原生侧** —— **不代表** 事件一定被产出
+// （那由原生侧的遥测子系统判定：会话未装上、队列满了、事件被丢弃……）。
+// 返回 `0` 表示 **根本没转交**（遥测未装上 / 参数非法）。
+// ---------------------------------------------------------------------------
+
+/// 遥测是否已装上。
+///
+/// - Returns: `1` = 已装上；`0` = **未装上**（遥测 **默认关闭**）。
+int32_t ro_core_telemetry_is_installed(void);
+
+/// 装上遥测（**宿主显式开启**）。
+///
+/// - Parameters:
+///   - endpoint: 接收端点（**必须由宿主给出** —— 本 ABI **没有** 默认端点，
+///     也 **绝不** 隐式上报）。字节数 `<= 0` → 失败。
+///   - platform: 平台（`android` / `ios` / `web` / `pc`）。字节数 `<= 0` → 失败。
+///   - appVersion: App 版本号（`ro.session.start` 的必填字段）。
+///     字节数 `<= 0` → 失败。
+///   - coldStart: 本次会话是否冷启动。`-1` = **不提供**（字段不存在），
+///     `0` = 否，`1` = 是。
+///   - deviceClass: 设备档位分档。字节数 `<= 0` → **不提供**（字段不存在）。
+///   - sdkVersions: `sdk_id → 版本号` 的打包表（编码见下）。
+///     字节数 `<= 0` → **空表**（不是失败）。
+/// - Returns: `1` = 装上成功；`0` = 失败（**遥测保持关闭**）。
+///
+/// ### `sdkVersions` 的编码
+///
+/// **小端**；重复若干条记录，每条 =
+///
+/// | 偏移 | 类型 | 含义 |
+/// |---|---|---|
+/// | 0 | `int32` | `sdk_id`（`< 0` = 无效，**该条被跳过**） |
+/// | 4 | `int32` | 版本号字节数 `n`（`>= 0`） |
+/// | 8 | `uint8[n]` | 版本号（ASCII） |
+///
+/// 记录 **不** 对齐填充；解析器按上面的偏移 **逐条** 走。
+/// 尾部不足一条完整记录 → **整条丢弃**（不猜、不越界）。
+int32_t ro_core_telemetry_install(const uint8_t *endpoint, int32_t endpointLen,
+                                  const uint8_t *platform, int32_t platformLen,
+                                  const uint8_t *appVersion, int32_t appVersionLen,
+                                  int32_t coldStart,
+                                  const uint8_t *deviceClass, int32_t deviceClassLen,
+                                  const uint8_t *sdkVersions, int32_t sdkVersionsLen);
+
+/// 卸下遥测（**幂等**；没装上就直接返回）。
+void ro_core_telemetry_uninstall(void);
+
+/// `ro.session.start`（遥测规范 §3.2.1）。
+///
+/// - Returns: `1` = 真的产出了会话声明；`0` = **没有**（遥测没装上）。
+int32_t ro_core_telemetry_session_start(void);
+
+/// `ro.sdk.init.begin`。
+///
+/// - Parameters:
+///   - sdkId: SDK 编号。
+///   - trigger: 触发源（`core-abi.md` §4.1 的位序）。
+///   - priority: 调度优先级（0–999）。
+///   - requiresConsent: `1` = 该 SDK 声明了 `requires: [consent]`；`0` = 没有。
+/// - Returns: `1` = **已转交**原生侧；`0` = **没转交**
+///   （遥测未装上，或 `sdkId` 非法——见下面的「负值怎么办」）。
+int32_t ro_core_telemetry_sdk_init_begin(int32_t sdkId, int32_t trigger,
+                                          int32_t priority, int32_t requiresConsent);
+
+/// `ro.sdk.init.end`。
+///
+/// - Parameters:
+///   - sdkId: SDK 编号。
+///   - durationMs: 耗时（毫秒）。`< 0` → 按 `0` 处理。
+///   - result: 结果码（`ok` / `timeout` / `exception` / `native_crash`）。
+///     字节数 `<= 0` → **不提供**。
+///   - resultDetail: 细节。字节数 `<= 0` → **不提供**。
+/// - Returns: `1` = **已转交**原生侧；`0` = **没转交**。
+int32_t ro_core_telemetry_sdk_init_end(int32_t sdkId, int32_t durationMs,
+                                        const uint8_t *result, int32_t resultLen,
+                                        const uint8_t *resultDetail, int32_t resultDetailLen);
+
+/// `ro.sdk.init.skipped`。
+///
+/// - Parameters:
+///   - sdkId: SDK 编号。
+///   - reason: 原因码（`core-abi.md` §4.3）。
+///   - consentState: 当时的同意状态（`0=unknown 1=granted 2=denied`）。
+///   - businessState: 同意 **业务态**
+///     （`granted` / `denied` / `revoked` / `unknown`）。
+///     字节数 `<= 0` → **不提供** → 由 `consentState` 派生。
+///
+/// > ⚠️ **为什么要多这一个槽**：Core 的三值 **测不出**「撤回」
+/// > （`spec/gate-semantics.md` §2.3：撤回 ≡ 拒绝），
+/// > 而 skip 事件 **必须** 报得出 `consent_state=revoked`（不变量 G-7 的后半段）。
+/// - Returns: `1` = **已转交**原生侧；`0` = **没转交**。
+int32_t ro_core_telemetry_sdk_init_skipped(int32_t sdkId, int32_t reason,
+                                            int32_t consentState,
+                                            const uint8_t *businessState, int32_t businessStateLen);
+
+/// `ro.consent.state`。
+///
+/// - Parameters:
+///   - consentState: 同意状态（`0=unknown 1=granted 2=denied`）。
+///   - consentSource: 同意来源（`0=att 1=cmp 2=manual`）。
+///   - reason: 原因。字节数 `<= 0` → **不提供**。
+///   - businessState: 同意 **业务态**。
+///     字节数 `<= 0` → **不提供** → 由 `consentState` 派生。
+/// - Returns: `1` = **已转交**原生侧；`0` = **没转交**。
+int32_t ro_core_telemetry_consent_state(int32_t consentState, int32_t consentSource,
+                                         const uint8_t *reason, int32_t reasonLen,
+                                         const uint8_t *businessState, int32_t businessStateLen);
+
+/// `ro.budget.exceeded`。
+///
+/// - Parameters:
+///   - budgetKind: 预算种类（遥测规范 §3 的 `budget_kind`）。
+///     字节数 `<= 0` → **不提供**。
+///   - actual: 实际值。
+///   - limit: 上限值。
+///   - sdkId: 相关的 SDK 编号；`-1` = **没有**。
+/// - Returns: `1` = **已转交**原生侧；`0` = **没转交**。
+int32_t ro_core_telemetry_budget_exceeded(const uint8_t *budgetKind, int32_t budgetKindLen,
+                                           int32_t actual, int32_t limit, int32_t sdkId);
+
+/// `ro.session.end`（遥测规范 §3.2.2 / §3.2.3）。
+///
+/// - Parameters:
+///   - totalInitMs: Σ 同会话全部 `ro.sdk.init.end.duration_ms`。
+///   - sdkCount: `result = ok` 的 SDK 个数。
+///   - deferredCount: 从未被调度的 enabled SDK 个数。
+/// - Returns: `1` = 真的产出了会话结束事件；`0` = **没有**。
+///
+/// > ⚠️ `partial` **不由调用方传**：它只能在「试发之后」才判得出来，
+/// > 因此由 **原生侧** 的遥测子系统自己判（规范 §3.2.2 的顺序 ②）。
+int32_t ro_core_telemetry_session_end(int32_t totalInitMs, int32_t sdkCount,
+                                      int32_t deferredCount);
+
+/// 冲一次队列（**不**强制）。
+///
+/// P1 的「攒够 5 条」规则因此在每条事件之后都会被检查一次；
+/// 「10 秒」规则需要宿主 **周期** 调用本函数。
+void ro_core_telemetry_flush(void);
 
 #ifdef __cplusplus
 }

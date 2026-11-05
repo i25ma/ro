@@ -22,6 +22,7 @@
 
 using System;
 using System.Collections.Generic;
+using RoUnity.Core;
 using UnityEngine;
 
 namespace RoUnity.Interop

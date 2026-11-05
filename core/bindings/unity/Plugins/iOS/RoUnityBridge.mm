@@ -238,4 +238,117 @@ int32_t ro_unity_consent_timeout(int64_t handle) {
     }
 }
 
+
+#pragma mark - 遥测（转发到 C ABI 的遥测符号）
+//
+// 这组符号把 C# 的 `ro_unity_telemetry_*` **原样转发**给 C ABI；
+// 真正的实现在 Swift 侧的 `RoUnityTelemetry` 门面里（`spec/c-abi.md` §3.12 起）。
+//
+// ⚠️ **转发层不做任何判断**：连「遥测装上了没有」都不查 ——
+//    那是 Swift 侧的事（C ABI 自己会返回 0 / 1）。
+//
+// 文本一律 **显式长度**、**不要求 NUL 结尾**（与 `ro_core.h` 同一口径）。
+
+/// 遥测是否已装上。
+int32_t ro_unity_telemetry_is_installed(void) {
+    @autoreleasepool {
+        return ro_core_telemetry_is_installed();
+    }
+}
+
+/// 装上遥测（宿主显式开启）。
+int32_t ro_unity_telemetry_install(const uint8_t *endpoint, int32_t endpointLen,
+                                   const uint8_t *platform, int32_t platformLen,
+                                   const uint8_t *appVersion, int32_t appVersionLen,
+                                   int32_t coldStart,
+                                   const uint8_t *deviceClass, int32_t deviceClassLen,
+                                   const uint8_t *sdkVersions, int32_t sdkVersionsLen) {
+    @autoreleasepool {
+        return ro_core_telemetry_install(endpoint, endpointLen,
+                                         platform, platformLen,
+                                         appVersion, appVersionLen,
+                                         coldStart,
+                                         deviceClass, deviceClassLen,
+                                         sdkVersions, sdkVersionsLen);
+    }
+}
+
+/// 卸下遥测（幂等）。
+void ro_unity_telemetry_uninstall(void) {
+    @autoreleasepool {
+        ro_core_telemetry_uninstall();
+    }
+}
+
+/// `ro.session.start`。
+int32_t ro_unity_telemetry_session_start(void) {
+    @autoreleasepool {
+        return ro_core_telemetry_session_start();
+    }
+}
+
+/// `ro.sdk.init.begin`。
+int32_t ro_unity_telemetry_sdk_init_begin(int32_t sdkId, int32_t trigger,
+                                           int32_t priority, int32_t requiresConsent) {
+    @autoreleasepool {
+        return ro_core_telemetry_sdk_init_begin(sdkId, trigger, priority, requiresConsent);
+    }
+}
+
+/// `ro.sdk.init.end`。
+int32_t ro_unity_telemetry_sdk_init_end(int32_t sdkId, int32_t durationMs,
+                                         const uint8_t *result, int32_t resultLen,
+                                         const uint8_t *resultDetail, int32_t resultDetailLen) {
+    @autoreleasepool {
+        return ro_core_telemetry_sdk_init_end(sdkId, durationMs,
+                                               result, resultLen,
+                                               resultDetail, resultDetailLen);
+    }
+}
+
+/// `ro.sdk.init.skipped`。
+int32_t ro_unity_telemetry_sdk_init_skipped(int32_t sdkId, int32_t reason,
+                                             int32_t consentState,
+                                             const uint8_t *businessState, int32_t businessStateLen) {
+    @autoreleasepool {
+        return ro_core_telemetry_sdk_init_skipped(sdkId, reason, consentState,
+                                                   businessState, businessStateLen);
+    }
+}
+
+/// `ro.consent.state`。
+int32_t ro_unity_telemetry_consent_state(int32_t consentState, int32_t consentSource,
+                                          const uint8_t *reason, int32_t reasonLen,
+                                          const uint8_t *businessState, int32_t businessStateLen) {
+    @autoreleasepool {
+        return ro_core_telemetry_consent_state(consentState, consentSource,
+                                                reason, reasonLen,
+                                                businessState, businessStateLen);
+    }
+}
+
+/// `ro.budget.exceeded`。
+int32_t ro_unity_telemetry_budget_exceeded(const uint8_t *budgetKind, int32_t budgetKindLen,
+                                            int32_t actual, int32_t limit, int32_t sdkId) {
+    @autoreleasepool {
+        return ro_core_telemetry_budget_exceeded(budgetKind, budgetKindLen,
+                                                  actual, limit, sdkId);
+    }
+}
+
+/// `ro.session.end`。
+int32_t ro_unity_telemetry_session_end(int32_t totalInitMs, int32_t sdkCount,
+                                       int32_t deferredCount) {
+    @autoreleasepool {
+        return ro_core_telemetry_session_end(totalInitMs, sdkCount, deferredCount);
+    }
+}
+
+/// 冲一次队列（不强制）。
+void ro_unity_telemetry_flush(void) {
+    @autoreleasepool {
+        ro_core_telemetry_flush();
+    }
+}
+
 }  // extern "C"

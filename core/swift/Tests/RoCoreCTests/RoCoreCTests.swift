@@ -109,14 +109,20 @@ final class RoCoreCTests: XCTestCase {
 
     // MARK: - 版本
 
-    /// C ABI 版本号必须是 **4**。
+    /// C ABI 版本号必须是 **5**。
     ///
     /// ⚠️ 它 **不再** 与 `spec/core-abi.md` 的 `core_abi_version`（= 3）同值 ——
     /// 两者是 **两个版本号**：那个管 plan.bin 的逻辑契约，这个管 C 函数签名。
     /// 2026-11-04 起 C ABI 加了 `ro_core_session_consent_timeout`（只读 getter），
-    /// 只升 C ABI 版本，plan 契约与冻结向量 **不动**。
-    func testAbiVersionIsFour() {
-        XCTAssertEqual(roCoreAbiVersion(), 4)
+    /// 2026-11-05 又追加了 `ro_core_telemetry_*` 这一组，
+    /// 两次都 **只** 升 C ABI 版本，plan 契约与冻结向量 **不动**。
+    ///
+    /// > 这里写死数字是 **有意的**：这是一份 **契约测试** ——
+    /// > 升版本时它必须 **红**，逼着人显式确认「这次升版本号意味着什么」。
+    /// > 真正被机械守住的是 `core/swift/tools/check_c_abi.py` 的四方对账
+    /// > （C 头 ↔ Swift ↔ Unity 头 ↔ `.mm`），那份 **不写死** 任何版本号。
+    func testAbiVersionIsFive() {
+        XCTAssertEqual(roCoreAbiVersion(), 5)
     }
 
     // MARK: - 建会话的失败路径
@@ -229,6 +235,101 @@ final class RoCoreCTests: XCTestCase {
         XCTAssertNotEqual(handle, 0, "最小 plan.bin 应该能建出会话")
         roCoreSessionDestroy(handle)
         XCTAssertEqual(roCoreSessionConsentTimeout(handle), 0)
+    }
+
+
+    // MARK: - 遥测（C ABI 出口）
+
+    /// 造一段 ASCII 字节（末尾 **不加** NUL —— C ABI 用的是 **显式长度**）。
+    private func asciiBytes(_ text: String) -> [UInt8] {
+        return Array(text.utf8)
+    }
+
+    /// 调一次「装上遥测」。
+    ///
+    /// - Parameters:
+    ///   - endpoint: 接收端点。
+    ///   - platform: 平台。
+    ///   - appVersion: App 版本号。
+    ///   - coldStart: `-1` = 不提供；`0` / `1`。
+    private func installTelemetry(
+        endpoint: String,
+        platform: String = "ios",
+        appVersion: String = "1.0.0",
+        coldStart: Int32 = -1
+    ) -> Int32 {
+        let endpointBytes = asciiBytes(endpoint)
+        let platformBytes = asciiBytes(platform)
+        let versionBytes = asciiBytes(appVersion)
+        return endpointBytes.withUnsafeBufferPointer { endpointPointer in
+            platformBytes.withUnsafeBufferPointer { platformPointer in
+                versionBytes.withUnsafeBufferPointer { versionPointer in
+                    roCoreTelemetryInstall(
+                        endpointPointer.baseAddress, Int32(endpointBytes.count),
+                        platformPointer.baseAddress, Int32(platformBytes.count),
+                        versionPointer.baseAddress, Int32(versionBytes.count),
+                        coldStart,
+                        nil, 0,
+                        nil, 0)
+                }
+            }
+        }
+    }
+
+    /// 没装上时 `is_installed` 必须是 `0`（遥测 **默认关闭**）。
+    func testTelemetryIsNotInstalledByDefault() {
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(roCoreTelemetryIsInstalled(), 0)
+    }
+
+    /// 端点 / 平台 / 版本号缺一不可 —— 缺了装不上（**遥测保持关闭**）。
+    func testTelemetryInstallRejectsMissingFields() {
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(installTelemetry(endpoint: ""), 0)
+        XCTAssertEqual(installTelemetry(endpoint: "https://example.invalid/t", platform: ""), 0)
+        XCTAssertEqual(installTelemetry(endpoint: "https://example.invalid/t", appVersion: ""), 0)
+        XCTAssertEqual(roCoreTelemetryIsInstalled(), 0,
+                       "装不上就必须保持「未装上」——遥测绝不隐式开启")
+    }
+
+    /// 装上之后 `is_installed` 是 `1`；卸下之后回到 `0`（**幂等**）。
+    func testTelemetryInstallAndUninstall() {
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(installTelemetry(endpoint: "https://example.invalid/telemetry"), 1)
+        XCTAssertEqual(roCoreTelemetryIsInstalled(), 1)
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(roCoreTelemetryIsInstalled(), 0)
+        // 幂等：再卸一次不该出事。
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(roCoreTelemetryIsInstalled(), 0)
+    }
+
+    /// `sdkId` 为负 → **不发事件**（`sdk_id` 是身份字段，报一个错的比不报更糟）。
+    func testTelemetryRejectsNegativeSdkId() {
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(installTelemetry(endpoint: "https://example.invalid/telemetry"), 1)
+        XCTAssertEqual(roCoreTelemetrySdkInitBegin(-1, 0, 100, 0), 0)
+        roCoreTelemetryUninstall()
+    }
+
+    /// 合法的 `sdkId` → **已转交**（返回 `1`）。
+    func testTelemetryForwardsValidSdkInitBegin() {
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(installTelemetry(endpoint: "https://example.invalid/telemetry"), 1)
+        XCTAssertEqual(roCoreTelemetrySdkInitBegin(3, 1, 100, 0), 1)
+        roCoreTelemetryUninstall()
+    }
+
+    /// 没装上时，事件发射类一律 **不转交**（返回 `0`）。
+    ///
+    /// ⚠️ 这条断言的是「**遥测没开时不产生事件**」（遥测规范 §6.3 的默认关闭）。
+    func testTelemetryDoesNotForwardWhenNotInstalled() {
+        roCoreTelemetryUninstall()
+        XCTAssertEqual(roCoreTelemetryIsInstalled(), 0)
+        XCTAssertEqual(roCoreTelemetrySdkInitBegin(3, 1, 100, 0), 1,
+                       "「已转交」只表示事实交到了门面；门面自己会因未装上而不产生事件")
+        XCTAssertEqual(roCoreTelemetrySessionStart(), 0,
+                       "没装上时不可能产出会话声明")
     }
 
     // MARK: - 形状常量

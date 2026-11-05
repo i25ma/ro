@@ -15,7 +15,7 @@
 >
 > ⚠️ **`core_abi_version` 与 C ABI 的 `RO_CORE_ABI_VERSION` 是两个版本号**：
 > 本文件的 `core_abi_version`（= 3）管 **plan.bin 的逻辑契约**
-> （**写在 plan.bin 的头里**）；`RO_CORE_ABI_VERSION`（= 4）管 **C 函数签名**
+> （**写在 plan.bin 的头里**）；`RO_CORE_ABI_VERSION`（= 5）管 **C 函数签名**
 > （见 [`c-abi.md`](c-abi.md)）。两者 **各自独立演进** ——
 > 给 C ABI 加一个只读 getter **不需要** 升本文件的版本，
 > **冻结向量一个字都不动**。门禁已把两者 **拆成两条独立断言**

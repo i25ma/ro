@@ -209,7 +209,7 @@ private final class RoCoreCSessionStore {
 /// 宿主（Unity 的 `.mm`）在建立会话前会核对它：不一致就 **拒绝建会话**。
 @_cdecl("ro_core_abi_version")
 public func roCoreAbiVersion() -> Int32 {
-    return 4
+    return 5
 }
 
 /// 解码 plan.bin 并建立会话。
@@ -487,4 +487,257 @@ public func roCoreSessionConsentTimeout(_ session: Int64) -> Int32 {
         return Int32.max
     }
     return Int32(timeout)
+}
+
+// =============================================================================
+// MARK: - 遥测（C ABI 出口）
+//
+// 这组符号把 **编排事实** 转交给 Swift 侧的 `RoUnityTelemetry` 门面，
+// 由后者产出 **规范格式** 的事件（遥测规范 §3 / §4）。
+//
+// ⚠️ **它不是 Core**：Core 是纯函数调度器，而遥测要分配、要加锁、要发网络请求。
+//    它住在 C ABI 里，是因为 **Unity 的 iOS 通路只能走 C ABI** ——
+//    `.mm` 是 Objective-C，而 Swift 门面不是 `@objc`（见 `spec/c-abi.md` §10）。
+//
+// ## 文本的编码
+//
+// **显式长度**，且 **不要求 NUL 结尾**（与 `plan` 同一口径）：
+// 长度 `<= 0` → **不提供**；文本一律 ASCII。
+//
+// ## 「已转交」的含义
+//
+// 返回 `1` 只表示 **已把编排事实交给门面** —— **不代表** 事件一定被产出
+// （那由遥测子系统判定：没装上、队列满了、事件被丢弃……）。
+// 返回 `0` 表示 **根本没转交**（遥测没装上 / 参数非法）。
+//
+// ## 负值的口径
+//
+// 与 `include/ro_core.h` 里写的 **完全一致**：
+// `sdkId < 0` → **不发事件**（身份字段不能报错值）；
+// `budget_exceeded` 的 `sdkId == -1` → 没有关联 SDK；
+// `coldStart == -1` → 字段不存在；其它数值参数为负 → 按 `0` 处理。
+// =============================================================================
+
+/// 把一段字节读成字符串；长度 `<= 0` → `nil`（**不提供**）。
+private func roCoreCText(_ bytes: UnsafePointer<UInt8>?, _ length: Int32) -> String? {
+    guard let bytes = bytes, length > 0 else {
+        return nil
+    }
+    let buffer = UnsafeBufferPointer(start: bytes, count: Int(length))
+    return String(decoding: buffer, as: UTF8.self)
+}
+
+/// 从字节缓冲里读一个 **小端 int32**。
+private func roCoreCLittleEndianInt32(_ bytes: UnsafePointer<UInt8>, _ offset: Int) -> Int32 {
+    var value: UInt32 = 0
+    for index in 0..<4 {
+        value |= UInt32(bytes[offset + index]) << UInt32(8 * index)
+    }
+    return Int32(bitPattern: value)
+}
+
+/// 解析 `sdkVersions` 的打包表（编码见 `include/ro_core.h`）。
+///
+/// **小端**；每条记录 = `int32 sdk_id` + `int32 版本号字节数` + 版本号字节。
+/// 尾部不足一条完整记录 → **整条丢弃**（不猜、不越界）。
+private func roCoreCSdkVersions(
+    _ bytes: UnsafePointer<UInt8>?,
+    _ length: Int32
+) -> [UInt32: String] {
+    guard let bytes = bytes, length >= 8 else {
+        return [:]
+    }
+    let total = Int(length)
+    var result: [UInt32: String] = [:]
+    var offset = 0
+    while offset + 8 <= total {
+        let sdkId = roCoreCLittleEndianInt32(bytes, offset)
+        let versionLength = roCoreCLittleEndianInt32(bytes, offset + 4)
+        offset += 8
+        guard versionLength >= 0 else {
+            break
+        }
+        let versionCount = Int(versionLength)
+        guard offset + versionCount <= total else {
+            break
+        }
+        if sdkId >= 0 {
+            if versionCount > 0 {
+                let slice = UnsafeBufferPointer(start: bytes + offset, count: versionCount)
+                result[UInt32(sdkId)] = String(decoding: slice, as: UTF8.self)
+            } else {
+                result[UInt32(sdkId)] = ""
+            }
+        }
+        offset += versionCount
+    }
+    return result
+}
+
+/// 遥测是否已装上。
+@_cdecl("ro_core_telemetry_is_installed")
+public func roCoreTelemetryIsInstalled() -> Int32 {
+    return RoUnityTelemetry.isInstalled ? 1 : 0
+}
+
+/// 装上遥测（**宿主显式开启**）。
+///
+/// 端点 / 平台 / App 版本 **缺一不可**（否则产不出合法的 `ro.session.start`）。
+@_cdecl("ro_core_telemetry_install")
+public func roCoreTelemetryInstall(
+    _ endpoint: UnsafePointer<UInt8>?,
+    _ endpointLen: Int32,
+    _ platform: UnsafePointer<UInt8>?,
+    _ platformLen: Int32,
+    _ appVersion: UnsafePointer<UInt8>?,
+    _ appVersionLen: Int32,
+    _ coldStart: Int32,
+    _ deviceClass: UnsafePointer<UInt8>?,
+    _ deviceClassLen: Int32,
+    _ sdkVersions: UnsafePointer<UInt8>?,
+    _ sdkVersionsLen: Int32
+) -> Int32 {
+    guard let endpointText = roCoreCText(endpoint, endpointLen),
+          let platformText = roCoreCText(platform, platformLen),
+          let appVersionText = roCoreCText(appVersion, appVersionLen)
+    else {
+        return 0
+    }
+
+    let coldStartValue: Bool? = coldStart < 0 ? nil : (coldStart != 0)
+    let installed = RoUnityTelemetry.install(
+        endpoint: endpointText,
+        platform: platformText,
+        appVersion: appVersionText,
+        coldStart: coldStartValue,
+        deviceClass: roCoreCText(deviceClass, deviceClassLen),
+        sdkVersions: roCoreCSdkVersions(sdkVersions, sdkVersionsLen),
+        transport: nil)
+    return installed ? 1 : 0
+}
+
+/// 卸下遥测（**幂等**；没装上就直接返回）。
+@_cdecl("ro_core_telemetry_uninstall")
+public func roCoreTelemetryUninstall() {
+    RoUnityTelemetry.uninstall()
+}
+
+/// `ro.session.start`（遥测规范 §3.2.1）。
+@_cdecl("ro_core_telemetry_session_start")
+public func roCoreTelemetrySessionStart() -> Int32 {
+    return RoUnityTelemetry.sessionStart() ? 1 : 0
+}
+
+/// `ro.sdk.init.begin`。
+@_cdecl("ro_core_telemetry_sdk_init_begin")
+public func roCoreTelemetrySdkInitBegin(
+    _ sdkId: Int32,
+    _ trigger: Int32,
+    _ priority: Int32,
+    _ requiresConsent: Int32
+) -> Int32 {
+    guard sdkId >= 0 else {
+        return 0
+    }
+    RoUnityTelemetry.sdkInitBegin(
+        sdkId: UInt32(sdkId),
+        trigger: UInt32(trigger < 0 ? 0 : trigger),
+        priority: UInt32(priority < 0 ? 0 : priority),
+        requiresConsent: requiresConsent != 0)
+    return 1
+}
+
+/// `ro.sdk.init.end`。
+@_cdecl("ro_core_telemetry_sdk_init_end")
+public func roCoreTelemetrySdkInitEnd(
+    _ sdkId: Int32,
+    _ durationMs: Int32,
+    _ result: UnsafePointer<UInt8>?,
+    _ resultLen: Int32,
+    _ resultDetail: UnsafePointer<UInt8>?,
+    _ resultDetailLen: Int32
+) -> Int32 {
+    guard sdkId >= 0 else {
+        return 0
+    }
+    RoUnityTelemetry.sdkInitEnd(
+        sdkId: UInt32(sdkId),
+        durationMs: UInt32(durationMs < 0 ? 0 : durationMs),
+        result: roCoreCText(result, resultLen) ?? "",
+        resultDetail: roCoreCText(resultDetail, resultDetailLen))
+    return 1
+}
+
+/// `ro.sdk.init.skipped`。
+@_cdecl("ro_core_telemetry_sdk_init_skipped")
+public func roCoreTelemetrySdkInitSkipped(
+    _ sdkId: Int32,
+    _ reason: Int32,
+    _ consentState: Int32,
+    _ businessState: UnsafePointer<UInt8>?,
+    _ businessStateLen: Int32
+) -> Int32 {
+    guard sdkId >= 0 else {
+        return 0
+    }
+    RoUnityTelemetry.sdkInitSkipped(
+        sdkId: UInt32(sdkId),
+        reason: UInt32(reason < 0 ? 0 : reason),
+        consentState: consentState < 0 ? nil : Int(consentState),
+        businessState: roCoreCText(businessState, businessStateLen))
+    return 1
+}
+
+/// `ro.consent.state`。
+@_cdecl("ro_core_telemetry_consent_state")
+public func roCoreTelemetryConsentState(
+    _ consentState: Int32,
+    _ consentSource: Int32,
+    _ reason: UnsafePointer<UInt8>?,
+    _ reasonLen: Int32,
+    _ businessState: UnsafePointer<UInt8>?,
+    _ businessStateLen: Int32
+) -> Int32 {
+    RoUnityTelemetry.consentState(
+        state: Int(consentState),
+        source: Int(consentSource < 0 ? 0 : consentSource),
+        reason: roCoreCText(reason, reasonLen),
+        businessState: roCoreCText(businessState, businessStateLen))
+    return 1
+}
+
+/// `ro.budget.exceeded`。
+@_cdecl("ro_core_telemetry_budget_exceeded")
+public func roCoreTelemetryBudgetExceeded(
+    _ budgetKind: UnsafePointer<UInt8>?,
+    _ budgetKindLen: Int32,
+    _ actual: Int32,
+    _ limit: Int32,
+    _ sdkId: Int32
+) -> Int32 {
+    RoUnityTelemetry.budgetExceeded(
+        budgetKind: roCoreCText(budgetKind, budgetKindLen) ?? "",
+        actual: UInt32(actual < 0 ? 0 : actual),
+        limit: UInt32(limit < 0 ? 0 : limit),
+        sdkId: sdkId < 0 ? nil : UInt32(sdkId))
+    return 1
+}
+
+/// `ro.session.end`（遥测规范 §3.2.2 / §3.2.3）。
+@_cdecl("ro_core_telemetry_session_end")
+public func roCoreTelemetrySessionEnd(
+    _ totalInitMs: Int32,
+    _ sdkCount: Int32,
+    _ deferredCount: Int32
+) -> Int32 {
+    return RoUnityTelemetry.sessionEnd(
+        totalInitMs: UInt32(totalInitMs < 0 ? 0 : totalInitMs),
+        sdkCount: UInt32(sdkCount < 0 ? 0 : sdkCount),
+        deferredCount: UInt32(deferredCount < 0 ? 0 : deferredCount)) ? 1 : 0
+}
+
+/// 冲一次队列（**不**强制）。
+@_cdecl("ro_core_telemetry_flush")
+public func roCoreTelemetryFlush() {
+    RoUnityTelemetry.flush()
 }

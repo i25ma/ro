@@ -53,6 +53,39 @@ namespace RoUnity.Interop
 
         /// <summary>取最近一次失败的原因。</summary>
         internal const string LastError = "ro_unity_last_error";
+
+        /// <summary>遥测是否已装上。</summary>
+        internal const string TelemetryIsInstalled = "ro_unity_telemetry_is_installed";
+
+        /// <summary>装上遥测。</summary>
+        internal const string TelemetryInstall = "ro_unity_telemetry_install";
+
+        /// <summary>卸下遥测。</summary>
+        internal const string TelemetryUninstall = "ro_unity_telemetry_uninstall";
+
+        /// <summary>会话声明（`ro.session.start`）。</summary>
+        internal const string TelemetrySessionStart = "ro_unity_telemetry_session_start";
+
+        /// <summary>init.begin（`ro.sdk.init.begin`）。</summary>
+        internal const string TelemetrySdkInitBegin = "ro_unity_telemetry_sdk_init_begin";
+
+        /// <summary>init.end（`ro.sdk.init.end`）。</summary>
+        internal const string TelemetrySdkInitEnd = "ro_unity_telemetry_sdk_init_end";
+
+        /// <summary>init.skipped（`ro.sdk.init.skipped`）。</summary>
+        internal const string TelemetrySdkInitSkipped = "ro_unity_telemetry_sdk_init_skipped";
+
+        /// <summary>同意状态（`ro.consent.state`）。</summary>
+        internal const string TelemetryConsentState = "ro_unity_telemetry_consent_state";
+
+        /// <summary>预算超限（`ro.budget.exceeded`）。</summary>
+        internal const string TelemetryBudgetExceeded = "ro_unity_telemetry_budget_exceeded";
+
+        /// <summary>会话结束（`ro.session.end`）。</summary>
+        internal const string TelemetrySessionEnd = "ro_unity_telemetry_session_end";
+
+        /// <summary>冲一次队列。</summary>
+        internal const string TelemetryFlush = "ro_unity_telemetry_flush";
     }
 }
 

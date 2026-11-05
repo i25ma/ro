@@ -34,7 +34,9 @@
 #if UNITY_IOS && !UNITY_EDITOR
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using RoUnity.Core;
 
 namespace RoUnity.Interop
 {
@@ -331,125 +333,489 @@ namespace RoUnity.Interop
     }
 
     /// <summary>
-    /// iOS 侧的 **遥测转发** 出口 —— **当前不可用**（明确写下的边界，不是「还没测到」）。
+    /// iOS 侧的 **遥测转发** 出口（走 P/Invoke → C ABI → Swift 门面）。
     /// </summary>
     /// <remarks>
-    /// ## 为什么不可用
+    /// ## 它与 Android 侧的 **对等物**
     ///
-    /// iOS 的原生侧是 Swift，而 Unity 只能通过 **C ABI**（<c>ro_core_*</c>）调到 Swift。
-    /// 而那套 C ABI 是 **冻结的公开合同**：改了它，客户的旧工程就会在链接期炸。
+    /// Android：JNI → Kotlin 的 <c>com.ro.core.host.RoUnityTelemetry</c> 门面。
+    /// iOS：P/Invoke → <c>ro_core_telemetry_*</c>（C ABI）→ Swift 的
+    /// <c>RoUnityTelemetry</c> 门面。
     ///
-    /// 1. <c>spec/c-abi.md</c> §11 写死：「新增函数（追加在末尾）→ <c>RO_CORE_ABI_VERSION</c> **+1**」；
-    /// 2. <c>scripts/check-c-abi.sh</c> 把 <c>RO_CORE_ABI_VERSION</c> 与 Swift 导出、
-    ///    C 头、<c>spec/c-abi.md</c> **四方对账**；
-    /// 3. 宿主（<c>RoUnityBridge.mm</c>）在 **建会话前** 核对版本号，
-    ///    **不一致就拒绝建会话**。
+    /// 两边转发的 **都是编排事实** —— 规范格式事件由原生侧的遥测子系统产出
+    /// （<c>session_id</c> / <c>seq</c> / 双时钟 / <c>event_id</c> / <c>spec_version</c>
+    /// 全在那边）。C# 侧 **拼不出** 规范格式事件，也 **不许** 拼。
     ///
-    /// ### ⚠️ 2026-11-04 订正：扩 C ABI **不会**作废冻结向量
+    /// ## 2026-11-05：这条链路 **接通了**
     ///
-    /// 此前这里写着「扩 C ABI 必须让 <c>RO_CORE_ABI_VERSION</c> +1，
-    /// 而它会改动 plan.bin 头里的 <c>core_abi_version</c> → 冻结向量失效」——
-    /// **那一句是错的**。<c>RO_CORE_ABI_VERSION</c>（C 函数签名）与
-    /// <c>core_abi_version</c>（plan.bin 的逻辑契约）是 **两个版本号**，
-    /// **各自独立演进**；门禁曾把两者 **强制相等**，
-    /// 那才是「扩 C ABI 被迫作废冻结向量」的真正原因。
-    /// 现在门禁已 **拆成两条独立断言**，扩 C ABI 只升 C ABI 版本，
-    /// plan.bin 与 <c>golden/</c> 的冻结向量 **一个字都不动**。
+    /// 此前本类是 **显式不可用** 的桩（<see cref="IsAvailable"/> 恒 <c>false</c>），
+    /// 原因是 <c>ro_core_*</c> C ABI 里 **没有** 遥测符号，而那套 ABI 是冻结的公开合同。
+    /// 现在 C ABI **追加** 了 <c>ro_core_telemetry_*</c> 这一组
+    /// （C ABI 版本 4 → 5），plan 契约版本与冻结向量 **一个字都不动</c>。
     ///
-    /// 先例：<c>ro_core_session_consent_timeout</c>（2026-11-04 加）
-    /// 只让 <c>RO_CORE_ABI_VERSION</c> 3 → 4。
+    /// ## 失败模式
     ///
-    /// ### 因此本类的行为是
+    /// XCFramework 版本不对（少了遥测符号）→ **链接期** 就失败，
+    /// 而不是「编译通过、运行时才报『原生遥测不可用』」。
     ///
-    /// * <see cref="IsAvailable"/> 恒为 <c>false</c>；
-    /// * <see cref="Install"/> 恒返回 <c>false</c>（**遥测保持关闭**）；
-    /// * 其余方法全是空操作。
+    /// ## 关闭时 **零成本**
     ///
-    /// ### 关闭 iOS 这条缺口的最小动作
+    /// 没装上遥测时，<see cref="IsInstalled"/> 为 <c>false</c>，
+    /// 每个方法 **立刻返回** —— 不分配、不序列化、**不跨 P/Invoke 边界**。
     ///
-    /// 给 <c>ro_core_*</c> **追加**一组遥测符号（只读 getter 的形状，
-    /// 照 <c>ro_core_session_consent_timeout</c> 抄），
-    /// 让 <c>RO_CORE_ABI_VERSION</c> +1，**不动** <c>core_abi_version</c>。
+    /// ## 文本怎么传
+    ///
+    /// 原生侧一律 **ASCII** + **显式长度**（不要求 NUL 结尾），
+    /// 与 C ABI 的口径一致（见 <c>spec/c-abi.md</c> §3.12）。
     /// </remarks>
     internal sealed class IosTelemetryForwarder : IRoTelemetryForwarder
     {
-        /// <summary>统一的原因（宿主能直接看到「为什么没数据」）。</summary>
-        private const string Reason =
-            "iOS 的遥测链路尚未接通：ro_core_* C ABI 里还没有遥测符号，"
-            + "接遥测需要追加 C ABI 导出并升 RO_CORE_ABI_VERSION"
-            + "（plan 契约版本与冻结向量不受影响）";
+        /// <summary>
+        /// 「**不提供**」的三态值（与 C ABI 的 <c>coldStart == -1</c> 同口径）。
+        /// </summary>
+        private const int NotProvided = -1;
+
+        /// <summary>
+        /// 「**没有关联的 SDK**」的值（与 C ABI 的 <c>sdkId == -1</c> 同口径）。
+        /// </summary>
+        private const int NoSdkId = -1;
+
+        /// <summary>遥测是否已装上（本进程内的事实）。</summary>
+        private bool installed;
+
+        // ── 原生符号（与 Plugins/iOS/RoUnityBridge.mm 一一对应）───────────────
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_is_installed")]
+        private static extern int NativeTelemetryIsInstalled();
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_install")]
+        private static extern int NativeTelemetryInstall(
+            byte[] endpoint,
+            int endpointLen,
+            byte[] platform,
+            int platformLen,
+            byte[] appVersion,
+            int appVersionLen,
+            int coldStart,
+            byte[] deviceClass,
+            int deviceClassLen,
+            byte[] sdkVersions,
+            int sdkVersionsLen);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_uninstall")]
+        private static extern void NativeTelemetryUninstall();
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_session_start")]
+        private static extern int NativeTelemetrySessionStart();
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_sdk_init_begin")]
+        private static extern int NativeTelemetrySdkInitBegin(
+            int sdkId,
+            int trigger,
+            int priority,
+            int requiresConsent);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_sdk_init_end")]
+        private static extern int NativeTelemetrySdkInitEnd(
+            int sdkId,
+            int durationMs,
+            byte[] result,
+            int resultLen,
+            byte[] resultDetail,
+            int resultDetailLen);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_sdk_init_skipped")]
+        private static extern int NativeTelemetrySdkInitSkipped(
+            int sdkId,
+            int reason,
+            int consentState,
+            byte[] businessState,
+            int businessStateLen);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_consent_state")]
+        private static extern int NativeTelemetryConsentState(
+            int consentState,
+            int consentSource,
+            byte[] reason,
+            int reasonLen,
+            byte[] businessState,
+            int businessStateLen);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_budget_exceeded")]
+        private static extern int NativeTelemetryBudgetExceeded(
+            byte[] budgetKind,
+            int budgetKindLen,
+            int actual,
+            int limit,
+            int sdkId);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_session_end")]
+        private static extern int NativeTelemetrySessionEnd(
+            int totalInitMs,
+            int sdkCount,
+            int deferredCount);
+
+        [DllImport("__Internal", EntryPoint = "ro_unity_telemetry_flush")]
+        private static extern void NativeTelemetryFlush();
 
         /// <inheritdoc />
         public bool IsAvailable
         {
-            get { return false; }
+            // 原生侧的符号 **在链接期** 就必须存在（`.mm` 引用了 `ro_core_telemetry_*`）：
+            // XCFramework 版本不对 → **链接期** 失败，而不是运行时才发现。
+            get { return true; }
         }
 
         /// <inheritdoc />
         public bool IsInstalled
         {
-            get { return false; }
+            get
+            {
+                if (!installed)
+                {
+                    return false;
+                }
+
+                // **问原生侧**，而不是只信本地标志：
+                // 本地标志只说明「本进程调过 install」，
+                // 而「遥测现在是不是真的开着」是原生侧的事实。
+                // 顺带让 `ro_core_telemetry_is_installed` 这个符号 **真的** 被用到
+                // —— 否则它就是一段「声明了但没人调」的死代码。
+                try
+                {
+                    return NativeTelemetryIsInstalled() == 1;
+                }
+                catch (Exception ex)
+                {
+                    UnityEngine.Debug.LogError("[RO] 查询遥测状态失败: " + Describe("telemetryIsInstalled", ex));
+                    return false;
+                }
+            }
         }
 
         /// <inheritdoc />
         public bool Install(RoTelemetryOptions options)
         {
-            UnityEngine.Debug.LogWarning("[RO] " + Reason);
-            return false;
+            if (options == null)
+            {
+                return false;
+            }
+
+            string endpoint = options.Endpoint ?? string.Empty;
+            string platform = options.Platform ?? string.Empty;
+            string appVersion = options.AppVersion ?? string.Empty;
+
+            // 端点 / 平台 / 版本号缺一不可：缺了产不出合法的 `ro.session.start`
+            // （`platform` / `app_version` 是必填字段，缺了服务端整批拒收）。
+            if (endpoint.Length == 0 || platform.Length == 0 || appVersion.Length == 0)
+            {
+                return false;
+            }
+
+            byte[] endpointBytes = ToAscii(endpoint);
+            byte[] platformBytes = ToAscii(platform);
+            byte[] appVersionBytes = ToAscii(appVersion);
+            byte[] deviceClassBytes = ToAscii(options.DeviceClass ?? string.Empty);
+            byte[] sdkVersionsBytes = PackSdkVersions(options.SdkVersions);
+
+            int coldStart = NotProvided;
+            if (options.ColdStart.HasValue)
+            {
+                coldStart = options.ColdStart.Value ? 1 : 0;
+            }
+
+            try
+            {
+                int ok = NativeTelemetryInstall(
+                    endpointBytes,
+                    endpointBytes.Length,
+                    platformBytes,
+                    platformBytes.Length,
+                    appVersionBytes,
+                    appVersionBytes.Length,
+                    coldStart,
+                    deviceClassBytes,
+                    deviceClassBytes.Length,
+                    sdkVersionsBytes,
+                    sdkVersionsBytes.Length);
+                installed = ok == 1;
+                return installed;
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 装上遥测失败: " + Describe("telemetryInstall", ex));
+                installed = false;
+                return false;
+            }
         }
 
         /// <inheritdoc />
         public void Uninstall()
         {
-            // 从来没装上过——没有可卸的东西。
+            if (!installed)
+            {
+                return;
+            }
+
+            installed = false;
+
+            try
+            {
+                NativeTelemetryUninstall();
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 卸下遥测失败: " + Describe("telemetryUninstall", ex));
+            }
         }
 
         /// <inheritdoc />
         public bool SessionStart()
         {
-            return false;
+            if (!installed)
+            {
+                return false;
+            }
+
+            try
+            {
+                return NativeTelemetrySessionStart() == 1;
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 会话声明失败: " + Describe("telemetrySessionStart", ex));
+                return false;
+            }
         }
 
         /// <inheritdoc />
         public void SdkInitBegin(int sdkId, int trigger, int priority, bool requiresConsent)
         {
-            // 遥测未接通——不产生任何事件。
+            if (!installed)
+            {
+                return;
+            }
+
+            try
+            {
+                NativeTelemetrySdkInitBegin(sdkId, trigger, priority, requiresConsent ? 1 : 0);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] init.begin 上报失败: " + Describe("telemetrySdkInitBegin", ex));
+            }
         }
 
         /// <inheritdoc />
         public void SdkInitEnd(int sdkId, int durationMs, string result, string resultDetail)
         {
-            // 遥测未接通——不产生任何事件。
+            if (!installed)
+            {
+                return;
+            }
+
+            byte[] resultBytes = ToAscii(result ?? string.Empty);
+            byte[] detailBytes = ToAscii(resultDetail ?? string.Empty);
+
+            try
+            {
+                NativeTelemetrySdkInitEnd(
+                    sdkId,
+                    durationMs,
+                    resultBytes,
+                    resultBytes.Length,
+                    detailBytes,
+                    detailBytes.Length);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] init.end 上报失败: " + Describe("telemetrySdkInitEnd", ex));
+            }
         }
 
         /// <inheritdoc />
         public void SdkInitSkipped(int sdkId, int reason, int consentState, string businessState)
         {
-            // 遥测未接通——不产生任何事件。
+            if (!installed)
+            {
+                return;
+            }
+
+            byte[] businessBytes = ToAscii(businessState ?? string.Empty);
+
+            try
+            {
+                NativeTelemetrySdkInitSkipped(
+                    sdkId,
+                    reason,
+                    consentState,
+                    businessBytes,
+                    businessBytes.Length);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] init.skipped 上报失败: " + Describe("telemetrySdkInitSkipped", ex));
+            }
         }
 
         /// <inheritdoc />
         public void ConsentState(int consentState, int consentSource, string reason, string businessState)
         {
-            // 遥测未接通——不产生任何事件。
+            if (!installed)
+            {
+                return;
+            }
+
+            byte[] reasonBytes = ToAscii(reason ?? string.Empty);
+            byte[] businessBytes = ToAscii(businessState ?? string.Empty);
+
+            try
+            {
+                NativeTelemetryConsentState(
+                    consentState,
+                    consentSource,
+                    reasonBytes,
+                    reasonBytes.Length,
+                    businessBytes,
+                    businessBytes.Length);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 同意状态上报失败: " + Describe("telemetryConsentState", ex));
+            }
         }
 
         /// <inheritdoc />
         public void BudgetExceeded(string budgetKind, int actual, int limit, int sdkId)
         {
-            // 遥测未接通——不产生任何事件。
+            if (!installed)
+            {
+                return;
+            }
+
+            byte[] kindBytes = ToAscii(budgetKind ?? string.Empty);
+
+            try
+            {
+                NativeTelemetryBudgetExceeded(
+                    kindBytes,
+                    kindBytes.Length,
+                    actual,
+                    limit,
+                    sdkId < 0 ? NoSdkId : sdkId);
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 预算超限上报失败: " + Describe("telemetryBudgetExceeded", ex));
+            }
         }
 
         /// <inheritdoc />
         public bool SessionEnd(int totalInitMs, int sdkCount, int deferredCount)
         {
-            return false;
+            if (!installed)
+            {
+                return false;
+            }
+
+            try
+            {
+                return NativeTelemetrySessionEnd(totalInitMs, sdkCount, deferredCount) == 1;
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 会话结束上报失败: " + Describe("telemetrySessionEnd", ex));
+                return false;
+            }
         }
 
         /// <inheritdoc />
         public void Flush()
         {
-            // 遥测未接通——没有队列可冲。
+            if (!installed)
+            {
+                return;
+            }
+
+            try
+            {
+                NativeTelemetryFlush();
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogError("[RO] 遥测队列冲刷失败: " + Describe("telemetryFlush", ex));
+            }
+        }
+
+        // ── 内部工具 ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 把一段文本转成 **ASCII** 字节（非 ASCII 字符一律换成 <c>'?'</c>）。
+        /// </summary>
+        /// <remarks>
+        /// 原生侧只收 ASCII（见 C ABI 的约定），所以这里 **不** 用 UTF-8 ——
+        /// 一个多字节字符会让「字节长度」与「字符个数」对不上。
+        /// </remarks>
+        private static byte[] ToAscii(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return new byte[0];
+            }
+
+            byte[] bytes = new byte[text.Length];
+            for (int index = 0; index < text.Length; index++)
+            {
+                char value = text[index];
+                bytes[index] = value > 0x7F ? (byte)'?' : (byte)value;
+            }
+            return bytes;
+        }
+
+        /// <summary>
+        /// 把 <c>sdk_id → 版本号</c> 打包成原生侧的字节表
+        /// （编码见 <c>spec/c-abi.md</c> §3.12）。
+        /// </summary>
+        /// <remarks>
+        /// 每条记录 = <c>int32 sdk_id</c> + <c>int32 版本号字节数</c> + 版本号字节，
+        /// **小端**、**不对齐填充**。
+        /// </remarks>
+        private static byte[] PackSdkVersions(IDictionary<int, string> sdkVersions)
+        {
+            if (sdkVersions == null || sdkVersions.Count == 0)
+            {
+                return new byte[0];
+            }
+
+            List<byte> buffer = new List<byte>();
+            foreach (KeyValuePair<int, string> pair in sdkVersions)
+            {
+                if (pair.Key < 0)
+                {
+                    continue;
+                }
+
+                byte[] version = ToAscii(pair.Value ?? string.Empty);
+                AppendInt32(buffer, pair.Key);
+                AppendInt32(buffer, version.Length);
+                buffer.AddRange(version);
+            }
+            return buffer.ToArray();
+        }
+
+        /// <summary>追加一个 **小端** int32。</summary>
+        private static void AppendInt32(List<byte> buffer, int value)
+        {
+            buffer.Add((byte)(value & 0xFF));
+            buffer.Add((byte)((value >> 8) & 0xFF));
+            buffer.Add((byte)((value >> 16) & 0xFF));
+            buffer.Add((byte)((value >> 24) & 0xFF));
+        }
+
+        /// <summary>把异常压成一行可读文本（不抛、不泄漏栈）。</summary>
+        private static string Describe(string op, Exception ex)
+        {
+            return op + ": " + ex.GetType().Name + ": " + ex.Message;
         }
     }
 }

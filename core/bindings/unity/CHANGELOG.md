@@ -11,6 +11,27 @@
 
 ### 变更
 
+- **iOS 的遥测出口接通了**（2026-11-05）：`IosTelemetryForwarder` 从 **显式不可用** 的桩
+  变成 **真转发**（P/Invoke → `ro_core_telemetry_*` → Swift 的 `RoUnityTelemetry` 门面）。
+  - **C ABI 追加了一组遥测符号**（`RO_CORE_ABI_VERSION` 4 → **5**）：
+    `ro_core_telemetry_{is_installed,install,uninstall,session_start,sdk_init_begin,sdk_init_end,sdk_init_skipped,consent_state,budget_exceeded,session_end,flush}`。
+    文本一律 **显式长度**（不要求 NUL 结尾）；布尔用 `int32_t`（`0`/`1`）；
+    `coldStart == -1` = 字段不存在；`sdkId < 0` → **不发事件**（身份字段不能报错值）。
+  - ⚠️ **冻结向量未失效**：plan 契约版本 `core_abi_version` **保持 3** ——
+    `RO_CORE_ABI_VERSION` 与 `core_abi_version` 是 **两个版本号**，**各自独立演进**。
+  - ⚠️ **它不是 Unity 编译器**：`UnityEngine` 那一小块是 **桩** ——
+    证不了「Unity 的真编译器也接受」，只挡得住「语法错误 / 类型不存在」这一类粗错。
+  - **全链**：C ABI 头（真源 + Unity 副本 **逐字节相同**）→ Swift `@_cdecl` 导出 →
+    `RoUnityBridge.mm` 的 `ro_unity_telemetry_*` → C# 名字表 / `IosTelemetryForwarder`。
+- **平台桥接层第一次被真编译过**（2026-11-05）：
+  `RoNativeBridge.iOS.cs` 与 `RoNativeBridge.Android.cs` 都被
+  `#if UNITY_IOS/UNITY_ANDROID && !UNITY_EDITOR` 排除在编辑器构建之外，而本仓的 Unity CI
+  **不构建** Android / iOS 播放器 → 它们 **一次都没被编译过**。
+  真编译立刻暴露：两个文件 **都缺** `using RoUnity.Core;` → **CS0246**
+  （`IRoCoreBridge` 解析不到）。已修。
+  - 新增 `scripts/check-unity-platform-compile.sh`（第 **34** 项硬门禁）：
+    用探针工程（`core/bindings/unity-ci/PlatformCompileProbe/`，配 `UnityEngine` 桩）
+    把两个平台桥接真编一遍 + **变异自检**（注入缺陷 → 必须报红**并点名那个桥接文件**）。
 - **C ABI 新增 `ro_core_session_consent_timeout`**（`RO_CORE_ABI_VERSION` 3 → **4**）：
   返回 plan 里的 `consent_timeout_ms`（`0` = **不计时**），未知句柄 → `0`。
   - **它解决什么**：Unity 的 C# 侧 plan 数据 **全部来自原生桥**

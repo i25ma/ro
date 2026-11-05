@@ -31,7 +31,7 @@
 
 > ⚠️ **本 ABI 与 `core_abi_version` 是两回事**：
 > `core_abi_version`（= 3）管的是 **plan.bin 的逻辑契约**；
-> 本 ABI 的版本（`RO_CORE_ABI_VERSION` = 4）管的是 **本文件的函数签名**。
+> 本 ABI 的版本（`RO_CORE_ABI_VERSION` = 5）管的是 **本文件的函数签名**。
 > 两者 **各自独立演进** ——
 >
 > | 改了什么 | 升哪个 | 连带后果 |
@@ -63,6 +63,17 @@
 | `ro_core_session_consent_timeout` | `roCoreSessionConsentTimeout(_) -> Int32` | 同意等待上限（毫秒） |
 | `ro_core_session_init_budget_ms` | `roCoreSessionInitBudgetMs(_) -> Int32` | init 总预算（毫秒） |
 | `ro_core_last_error` | `roCoreLastError(_:_:_:) -> Int32` | 最近一次失败的原因（ASCII） |
+| `ro_core_telemetry_is_installed` | `roCoreTelemetryIsInstalled() -> Int32` | 遥测是否已装上 |
+| `ro_core_telemetry_install` | `roCoreTelemetryInstall(_:_:_:_:_:_:_:_:_:_:_:) -> Int32` | 装上遥测 |
+| `ro_core_telemetry_uninstall` | `roCoreTelemetryUninstall()` | 卸下遥测（幂等） |
+| `ro_core_telemetry_session_start` | `roCoreTelemetrySessionStart() -> Int32` | `ro.session.start` |
+| `ro_core_telemetry_sdk_init_begin` | `roCoreTelemetrySdkInitBegin(_:_:_:_:) -> Int32` | `ro.sdk.init.begin` |
+| `ro_core_telemetry_sdk_init_end` | `roCoreTelemetrySdkInitEnd(_:_:_:_:_:_:) -> Int32` | `ro.sdk.init.end` |
+| `ro_core_telemetry_sdk_init_skipped` | `roCoreTelemetrySdkInitSkipped(_:_:_:_:_:) -> Int32` | `ro.sdk.init.skipped` |
+| `ro_core_telemetry_consent_state` | `roCoreTelemetryConsentState(_:_:_:_:_:_:) -> Int32` | `ro.consent.state` |
+| `ro_core_telemetry_budget_exceeded` | `roCoreTelemetryBudgetExceeded(_:_:_:_:_:) -> Int32` | `ro.budget.exceeded` |
+| `ro_core_telemetry_session_end` | `roCoreTelemetrySessionEnd(_:_:_:) -> Int32` | `ro.session.end` |
+| `ro_core_telemetry_flush` | `roCoreTelemetryFlush()` | 冲一次队列 |
 
 ---
 
@@ -70,7 +81,7 @@
 
 ### 3.1 `ro_core_abi_version(void) -> int32_t`
 
-返回 `RO_CORE_ABI_VERSION`（当前 `4`）。无参数。
+返回 `RO_CORE_ABI_VERSION`（当前 `5`）。无参数。
 
 ### 3.2 `ro_core_session_create(const uint8_t *plan, int64_t planLen) -> int64_t`
 
@@ -175,6 +186,90 @@
 - 值域是 `u32`；**超过 `INT32_MAX` 的按 `INT32_MAX` 截断**（不取模）——
   取模会得到负数，而负数在宿主侧表示「不计时」，那是 **静默的语义反转**。
 
+### 3.12 遥测这一组（`ro_core_telemetry_*`）
+
+这一组把 **编排事实** 交给 Swift 侧的 `RoUnityTelemetry` 门面，
+由后者产出 **规范格式** 的事件（遥测规范 §3 / §4）。
+
+> ⚠️ **它不是 Core 的一部分**：Core 是纯函数调度器，而遥测要分配、要加锁、
+> 要发网络请求。它住在这套 ABI 里，是因为 **Unity 的 iOS 通路只能走 C ABI**
+> —— `.mm` 是 Objective-C，而 Swift 门面不是 `@objc`（见 §10）。
+
+#### 文本怎么传
+
+**显式长度**，且 **不要求 NUL 结尾**（与 `ro_core_session_create` 的 `plan` 同一口径）：
+
+| 长度 | 含义 |
+|---|---|
+| `<= 0` | **不提供**（空串与 `NULL` 指针都归到这一档） |
+| `> 0` | 前 `len` 个字节就是文本（一律 **ASCII**） |
+
+调用方 **必须** 保证缓冲区至少有 `len` 个可读字节 —— 本 ABI **不** 替调用方
+做越界检查（那是调用方的 bug，不是本层能兜的）。
+
+#### 布尔与三态怎么传
+
+C ABI 里 **没有** `bool`（宽度不定）：一律用 `int32_t`，`0` = 否，`1` = 是。
+**可为 nil** 的三态用 `-1` 表示「**不提供**」。
+
+#### 负值怎么办
+
+| 情形 | 处理 |
+|---|---|
+| `sdkId < 0`（事件发射类） | **不发事件**，返回 `0` —— `sdk_id` 是 **身份字段**，报一个错的比不报更糟 |
+| `sdkId == -1`（`budget_exceeded`） | **没有** 关联的 SDK（字段不存在） |
+| `coldStart == -1` | 字段 **不存在** |
+| 其它数值参数为负 | 按 `0` 处理（不产生越界语义） |
+
+#### 「已转交」是什么意思
+
+返回 `1` 只表示 **已把编排事实交给原生侧** —— **不代表** 事件一定被产出
+（那由遥测子系统判定：没装上、队列满了、事件被丢弃……）。
+返回 `0` 表示 **根本没转交**（遥测没装上 / 参数非法）。
+
+#### 逐个符号
+
+| 符号 | 参数 | 返回 |
+|---|---|---|
+| `ro_core_telemetry_is_installed` | 无 | `1` = 已装上；`0` = **未装上**（默认关闭） |
+| `ro_core_telemetry_install` | 见下 | `1` = 装上成功；`0` = 失败（**遥测保持关闭**） |
+| `ro_core_telemetry_uninstall` | 无 | `void`（**幂等**） |
+| `ro_core_telemetry_session_start` | 无 | `1` = 真的产出了会话声明 |
+| `ro_core_telemetry_sdk_init_begin` | `sdkId` / `trigger` / `priority` / `requiresConsent` | `1` = 已转交 |
+| `ro_core_telemetry_sdk_init_end` | `sdkId` / `durationMs` / `result` / `resultDetail` | `1` = 已转交 |
+| `ro_core_telemetry_sdk_init_skipped` | `sdkId` / `reason` / `consentState` / `businessState` | `1` = 已转交 |
+| `ro_core_telemetry_consent_state` | `consentState` / `consentSource` / `reason` / `businessState` | `1` = 已转交 |
+| `ro_core_telemetry_budget_exceeded` | `budgetKind` / `actual` / `limit` / `sdkId` | `1` = 已转交 |
+| `ro_core_telemetry_session_end` | `totalInitMs` / `sdkCount` / `deferredCount` | `1` = 真的产出了会话结束事件 |
+| `ro_core_telemetry_flush` | 无 | `void` |
+
+`ro_core_telemetry_install` 的参数：
+
+| 参数 | 语义 |
+|---|---|
+| `endpoint` | 接收端点（**必须由宿主给出** —— 本 ABI **没有** 默认端点，也 **绝不** 隐式上报）。长度 `<= 0` → 失败 |
+| `platform` | 平台（`android` / `ios` / `web` / `pc`）。长度 `<= 0` → 失败 |
+| `appVersion` | App 版本号（`ro.session.start` 的必填字段）。长度 `<= 0` → 失败 |
+| `coldStart` | `-1` = **不提供**；`0` = 否；`1` = 是 |
+| `deviceClass` | 设备档位分档。长度 `<= 0` → **不提供**（字段不存在） |
+| `sdkVersions` | `sdk_id → 版本号` 的打包表（编码见下）。长度 `<= 0` → **空表**（不是失败） |
+
+`sdkVersions` 的编码：**小端**；重复若干条记录，每条 =
+
+| 偏移 | 类型 | 含义 |
+|---|---|---|
+| 0 | `int32` | `sdk_id`（`< 0` = 无效，**该条被跳过**） |
+| 4 | `int32` | 版本号字节数 `n`（`>= 0`） |
+| 8 | `uint8[n]` | 版本号（ASCII） |
+
+记录 **不** 对齐填充；解析器按上面的偏移 **逐条** 走。
+尾部不足一条完整记录 → **整条丢弃**（不猜、不越界）。
+
+> ⚠️ `businessState`（`sdk_init_skipped` / `consent_state` 的第 4 个槽）
+> **不提供**（长度 `<= 0`）→ 由 `consentState` 派生；
+> 给了就 **优先于** 派生名 —— Core 的三值 **测不出**「撤回」
+> （`gate-semantics.md` §2.3），而遥测侧 **必须** 区分（不变量 G-7）。
+
 ---
 
 ## 4. 错误码约定
@@ -238,6 +333,7 @@
 | `ro_core_session_entry_count` / `ro_core_session_entries` / `ro_core_session_plan_id` / `ro_core_session_consent_mode` / `ro_core_session_consent_timeout` / `ro_core_session_init_budget_ms` | ✅ 只读快照 | 取到的是 **拷贝**，之后会话被销毁也不影响 |
 | `ro_core_abi_version` | ✅ 纯函数 | |
 | `ro_core_last_error` | ✅ 只读快照 | |
+| `ro_core_telemetry_*` | ✅ **门面内部串行化** | Swift 侧的 `RoUnityTelemetry` 用 **同一把锁** 串行化全部遥测调用 —— 不只是线程安全：`seq` 的分配 **不是** 原子的，并发发事件会打乱 `seq`（规范 §4.3 要求会话内 `seq` 严格连续不跳号） |
 
 **结论：`ro_core_session_evaluate` 是可重入的。**
 
@@ -258,7 +354,7 @@
 ## 8. 版本协商
 
 ```c
-#define RO_CORE_ABI_VERSION 4   /* include/ro_core.h */
+#define RO_CORE_ABI_VERSION 5   /* include/ro_core.h */
 int32_t ro_core_abi_version(void);
 ```
 
@@ -322,6 +418,10 @@ XCFramework（ro-core-ios）              ← 预编译产物，内含 ro_core_*
 
 - `RoUnityBridge.mm` 把 C# 的 `ro_unity_*` **原样转发**给 `ro_core_*`；
   **C# 侧一行都不用改**。
+- **遥测**同样走这条链：C# 的 `ro_unity_telemetry_*` → `ro_core_telemetry_*`
+  → Swift 的 `RoUnityTelemetry` 门面 → 规范格式事件。
+  C# 侧 **不拼** 规范格式事件（那六个字段的归属在遥测子系统，见
+  `Runtime/Core/IRoTelemetryForwarder.cs` 的文件头）。
 - `ro_unity_plan_id` 把 `ro_core_session_plan_id` 写出的 **16 字节** 转成
   **小写十六进制文本**（C# 侧要的是文本）。
 - **失败模式变了**：XCFramework 没链接 → **链接期** 失败，
@@ -376,3 +476,7 @@ XCFramework（ro-core-ios）              ← 预编译产物，内含 ro_core_*
 
 > **行为** 变了 → 那是 `core-abi.md` 的事（升 `core_abi_version` + 更新 golden 向量），
 > **不是** 本 ABI 的事。本 ABI 只负责「怎么调」。
+
+> 📌 **2026-11-05：新增 `ro_core_telemetry_*` 这一组**（Unity 的 iOS 遥测出口），
+> 本 ABI 的版本 **4 → 5**，plan 契约版本 **不动**（仍是 3），冻结向量 **不动**。
+> 这是「新增函数（追加在末尾）」的标准动作（见上表第一行）。
