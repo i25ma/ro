@@ -4,6 +4,7 @@ import com.ro.adapter.RoAdapter
 import com.ro.adapter.RoAdapterFactory
 import com.ro.adapter.appsflyer.android.AppsFlyerAndroidAdapter
 import com.ro.adapter.appsflyer.ios.AppsFlyerIosAdapter
+import com.ro.adapter.crashlytics.android.CrashlyticsAndroidAdapter
 import com.ro.adapter.firebase.android.FirebaseAnalyticsAndroidAdapter
 import com.ro.adapter.firebase.ios.FirebaseAnalyticsIosAdapter
 import com.ro.adapter.max.android.MaxAndroidAdapter
@@ -32,8 +33,14 @@ import com.ro.adapter.onesignal.ios.OneSignalIosAdapter
  */
 object RoAdapterRegistry : RoAdapterFactory {
 
-    /** 本仓已实现的 adapter_id 全集。 */
-    val registeredAdapterIds: Set<Int> = setOf(0, 1, 2, 3, 4, 5, 6, 7)
+    /**
+     * 本仓已实现的 adapter_id 全集。
+     *
+     * ⚠️ 这个集合与 conformance 的「被测清单」必须 **逐个相等** ——
+     *    conformance 有一条断言专门守这件事：
+     *    **注册了却没被 conformance 覆盖的适配器 = 逃逸**（它进了包体，却没人验过它）。
+     */
+    val registeredAdapterIds: Set<Int> = setOf(0, 1, 2, 3, 4, 5, 6, 7, 8)
 
     override fun create(adapterId: Int): RoAdapter? = when (adapterId) {
         0 -> AppsFlyerAndroidAdapter()   // ro-adapter-appsflyer-android
@@ -44,6 +51,7 @@ object RoAdapterRegistry : RoAdapterFactory {
         5 -> OneSignalIosAdapter()       // ro-adapter-onesignal-ios
         6 -> FirebaseAnalyticsAndroidAdapter()  // ro-adapter-firebase-analytics-android
         7 -> FirebaseAnalyticsIosAdapter()      // ro-adapter-firebase-analytics-ios
+        8 -> CrashlyticsAndroidAdapter()        // ro-adapter-crashlytics-android
         else -> null
     }
 

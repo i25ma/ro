@@ -65,17 +65,11 @@ fun runScannerTests(): Int {
         )
     }
 
-    suite.test("真实适配器（8 个）全部通过 C4/C5/C6 扫描") {
-        val modules = listOf(
-            "ro-adapter-appsflyer-android" to SdkSymbolTable.APPSFLYER,
-            "ro-adapter-appsflyer-ios" to SdkSymbolTable.APPSFLYER,
-            "ro-adapter-max-android" to SdkSymbolTable.MAX,
-            "ro-adapter-max-ios" to SdkSymbolTable.MAX,
-            "ro-adapter-onesignal-android" to SdkSymbolTable.ONESIGNAL,
-            "ro-adapter-onesignal-ios" to SdkSymbolTable.ONESIGNAL,
-            "ro-adapter-firebase-analytics-android" to SdkSymbolTable.FIREBASE_ANALYTICS,
-            "ro-adapter-firebase-analytics-ios" to SdkSymbolTable.FIREBASE_ANALYTICS,
-        )
+    suite.test("真实适配器（全部被测的）都通过 C4/C5/C6 扫描") {
+        // ⚠️ 模块清单 **从 conformance 套件借**，不在这里手写第二份 ——
+        //    两份清单迟早会漂，而漂掉的那一份会让这条断言悄悄少扫一个模块。
+        val modules = ConformanceSuite(layout).scannedModules
+        RoAssert.assertTrue(modules.isNotEmpty(), "被测适配器清单是空的（空转不算通过）")
         modules.forEach { (module, sdkKey) ->
             val scope = ScanScope(module = module, sdkKey = sdkKey)
             val found = scanner.scanDirectory(

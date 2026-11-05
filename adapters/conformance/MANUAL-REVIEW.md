@@ -27,6 +27,7 @@
 | `ro-adapter-onesignal-ios` | false | | |
 | `ro-adapter-firebase-analytics-android` | false | | |
 | `ro-adapter-firebase-analytics-ios` | false | | |
+| `ro-adapter-crashlytics-android` | false | | |
 
 ---
 

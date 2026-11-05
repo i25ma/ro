@@ -14,7 +14,7 @@
 |---|---|---|
 | `adapter-api/` | 共享接口：`RoAdapter` / `RoContext` / `RoAdapterException` / `RoAdapterFactory` / `RoAdapterDeclaration` / `RoConsentHook` / `RoIosPlatformGuard` | ✅ 进 |
 | `adapter-api-ts/` | **TypeScript 版适配器 SPI**（Web 端唯一真源）：`RoAdapter` / `RoAdapterContext` / `RoAdapterRegistry` / `createRoAdapterRegistry` | ✅ 进 |
-| `adapters/ro-adapter-<sdk>-<platform>/` | **8 个真实适配器**（4 个 SDK × 2 个平台），每个一个独立 artifact | ✅ 进（按需） |
+| `adapters/ro-adapter-<sdk>-<platform>/` | **9 个真实适配器**（4 个 SDK × 2 个平台 + Crashlytics-Android），每个一个独立 artifact | ✅ 进（按需） |
 | `adapters-web/` | **Web 端（TypeScript）适配器**：`ro-adapter-ga4-web` / `ro-adapter-facebook-pixel-web` + 编排端到端用例 | ✅ 进（按需） |
 | `adapters/registry/` | 构建期生成风格的注册表（`create(adapterId)`，**零反射**） | ✅ 进 |
 | `stubs/` | 第三方 SDK 的 **编译期替身** | ❌ **不进**（`compileOnly`） |

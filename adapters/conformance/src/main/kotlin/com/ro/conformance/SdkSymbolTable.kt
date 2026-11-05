@@ -16,6 +16,7 @@ object SdkSymbolTable {
     const val MAX = "max"
     const val ONESIGNAL = "onesignal"
     const val FIREBASE_ANALYTICS = "firebase_analytics"
+    const val CRASHLYTICS = "crashlytics"
     const val TEMPLATE = "template"
 
     /** 每个 SDK 的自有符号。 */
@@ -24,6 +25,7 @@ object SdkSymbolTable {
         MAX to setOf("AppLovinSdk", "ALSdk"),
         ONESIGNAL to setOf("OneSignal", "OneSignalPush"),
         FIREBASE_ANALYTICS to setOf("FirebaseAnalytics", "FIRAnalytics"),
+        CRASHLYTICS to setOf("FirebaseCrashlytics"),
         TEMPLATE to setOf("ExampleSdk"),
     )
 

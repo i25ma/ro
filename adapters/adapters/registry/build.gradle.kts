@@ -20,4 +20,5 @@ dependencies {
     api(project(":adapters:ro-adapter-onesignal-ios"))
     api(project(":adapters:ro-adapter-firebase-analytics-android"))
     api(project(":adapters:ro-adapter-firebase-analytics-ios"))
+    api(project(":adapters:ro-adapter-crashlytics-android"))
 }

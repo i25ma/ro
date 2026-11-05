@@ -1,12 +1,14 @@
 package com.ro.conformance
 
 import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.ro.adapter.RoAdapter
 import com.ro.adapter.RoAdapterException
 import com.ro.adapter.RoContext
 import com.ro.adapter.RoPlatform
 import com.ro.adapter.appsflyer.android.AppsFlyerAndroidAdapter
 import com.ro.adapter.appsflyer.ios.AppsFlyerIosAdapter
+import com.ro.adapter.crashlytics.android.CrashlyticsAndroidAdapter
 import com.ro.adapter.firebase.android.FirebaseAnalyticsAndroidAdapter
 import com.ro.adapter.firebase.ios.FirebaseAnalyticsIosAdapter
 import com.ro.adapter.max.android.MaxAndroidAdapter
@@ -166,6 +168,7 @@ class ConformanceSuite(private val layout: RoRepoLayout) {
         5 to false, // OneSignal iOS     —— 同上
         6 to false, // Firebase Android  —— getInstance 触发的是懒初始化（磁盘 I/O）
         7 to false, // Firebase iOS      —— configure 同理
+        8 to false, // Crashlytics Android —— getInstance 触发懒初始化（加载 native 采集库 + 读磁盘配置）
     )
 
     private fun adaptersUnderTest(): List<AdapterUnderTest> = listOf(
@@ -257,7 +260,38 @@ class ConformanceSuite(private val layout: RoRepoLayout) {
                 armFailure = { FIRAnalytics.failure = IllegalStateException(CONFORMANCE_BOOM) },
             ),
         ),
+        AdapterUnderTest(
+            module = "ro-adapter-crashlytics-android",
+            adapterId = 8,
+            sdkKey = SdkSymbolTable.CRASHLYTICS,
+            platform = RoPlatform.ANDROID,
+            create = { CrashlyticsAndroidAdapter() },
+            stub = StubHandle(
+                reset = { FirebaseCrashlytics.reset() },
+                armFailure = { FirebaseCrashlytics.failure = IllegalStateException(CONFORMANCE_BOOM) },
+            ),
+        ),
     )
+
+    /**
+     * 本套件 **实际覆盖** 的 adapter_id 集合。
+     *
+     * ⚠️ 这不是「自证」：conformance 的测试会拿它与
+     *    `RoAdapterRegistry.registeredAdapterIds` **逐个比对** ——
+     *    注册表里有、而这里没有的适配器（**逃逸**）会让那条断言报红。
+     */
+    val coveredAdapterIds: Set<Int>
+        get() = adaptersUnderTest().map { it.adapterId }.toSet()
+
+    /**
+     * 被测适配器的「模块名 -> SDK key」映射。
+     *
+     * ⚠️ 扫描器自检（SourceScannerTest）**复用这一份**，而不是自己再写一份模块清单 ——
+     *    两份清单迟早会漂，而漂掉的那一份会让「真实适配器全部通过扫描」这条断言
+     *    悄悄少扫一个模块。
+     */
+    val scannedModules: Map<String, String>
+        get() = adaptersUnderTest().associate { it.module to it.sdkKey }
 
     fun run(): ConformanceReport {
         val adapters = adaptersUnderTest()

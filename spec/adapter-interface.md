@@ -53,7 +53,7 @@
 
 | 平台 | SPI 真源位置 | 形态 | 谁在消费 |
 |---|---|---|---|
-| Kotlin / Android | `ro/adapters/adapter-api/` | artifact `com.ro.adapters:adapter-api` | 8 个适配器模块、conformance 套件、模板工程、运行时（`ro/core/kotlin`） |
+| Kotlin / Android | `ro/adapters/adapter-api/` | artifact `com.ro.adapters:adapter-api` | 9 个适配器模块（4 个 SDK × 2 平台 + Crashlytics-Android）、conformance 套件、模板工程、运行时（`ro/core/kotlin`） |
 | Swift / iOS | `ro/core/swift/Sources/RoAdapterKit/` | SwiftPM target `RoAdapterKit` | Swift 适配器、`ro/core/swift` 运行时 |
 | **TypeScript / Web** | `ro/adapters/adapter-api-ts/` | npm 包 `@ro/adapter-api` | Web 适配器、`@ro/cocos`（**再导出**，不另立一份） |
 
@@ -65,7 +65,7 @@
 | 事实 | 说明 |
 |---|---|
 | **真源位置** | `ro/adapters/adapter-api/`（artifact `com.ro.adapters:adapter-api`） |
-| **消费方** | 8 个适配器模块、conformance 套件、适配器模板工程，以及**运行时**（`ro/core/kotlin`） |
+| **消费方** | 9 个适配器模块、conformance 套件、适配器模板工程，以及**运行时**（`ro/core/kotlin`） |
 | **运行时如何拿到它** | Gradle **composite build**：`ro/core/kotlin/settings.gradle.kts` 里 `includeBuild("../../adapters")` |
 
 **为什么这条是硬约束**：同一 classpath 上出现**同包同名**的两份定义，
