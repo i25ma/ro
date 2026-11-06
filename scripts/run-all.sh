@@ -46,6 +46,7 @@
 #  32. check-workflow-yaml.sh             workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
 #  33. check-adapters-conformance.sh      适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
 #  34. check-unity-platform-compile.sh     平台桥接真编译 硬门禁（iOS / Android 两个平台桥接真编译 + 变异自检）
+#  35. check-onboarding-docs.sh            接入文档对账    硬门禁（文档 ↔ 实现：ro-cli 语法 / SPM product / Gradle 坐标 / 仓库地址 / 符号 / 链接 / 占位符 + 变异自检）
 #
 # 退出码
 # ------
@@ -210,6 +211,14 @@ run_one "check-unity-telemetry.sh" "Unity 遥测链路（分层对账）"
 # `using RoUnity.Core;` → 真编译直接 CS0246）。
 # 这一道用 **探针工程**（配 `UnityEngine` 桩）把那一层编一遍 + 变异自检。
 run_one "check-unity-platform-compile.sh" "Unity 平台桥接真编译（iOS / Android）"
+# 客户接入文档 ↔ 实现 对账（主计划 T5.3）。
+#
+# 为什么它必须是**硬门禁**：接入文档是唯一会离开这个仓的产物 ——
+# 文档里的坐标 / product 名 / 命令行**一个字都不进编译期**，
+# 所以「文档看起来对」与「文档真的对」在结果上长得一模一样。
+# 2026-11-06 照着文档真跑，当场抓到 7 类缺陷（5 类「照抄必失败」）。
+# 这道门禁把其中可机械判定的那部分变成必然报红。
+run_one "check-onboarding-docs.sh" "客户接入文档 ↔ 实现对账"
 # Shell 可移植性：变量引用紧跟非 ASCII 字符 → bash 把那个字符吃进变量名 →
 # `set -u` 报 unbound variable。**本机 Git Bash 抓不到**（四种 locale 都不炸），
 # 只有 macOS runner 会 → 只能静态扫。带守卫自检（注入缺陷必须被抓到）。
