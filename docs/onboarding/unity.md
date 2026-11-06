@@ -3,7 +3,7 @@
 > **本文件是 RO 的 Unity 客户接入指南。**
 > 目标：**读完这一页就能接完**。接入耗时目标 ≤1 小时。
 >
-> - 适用版本：RO v1（`ro-unity` UPM 包 1.0.0）
+> - 适用版本：本文写的是 **RO v1 的目标形态**；本仓库当前版本是 **`0.1.0`**（见 §1.2）
 > - 前置条件：能构建出 Android / iOS 包的 Unity 工程；已接入至少一个第三方 SDK
 > - 耗时：约 30–60 分钟（其中**真机验证**另需一台设备）
 
@@ -31,7 +31,7 @@
 // Packages/manifest.json
 {
   "dependencies": {
-    "com.ro.unity": "https://github.com/<org>/ro.git?path=core/bindings/unity"
+    "com.ro.unity": "https://github.com/i25ma/ro.git?path=core/bindings/unity"
   }
 }
 ```
@@ -45,13 +45,47 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 | **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core` 的 **AAR** 也放进 `Assets/Plugins/Android/` |
 | **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/` | 把 `ro-core-ios` 的 **XCFramework** 加进 Xcode 工程 |
 
-> ⚠️ **Android 的 AAR 必须存在**，否则构建会报 `package com.ro.core does not exist`。
+> ⚠️ **AAR / XCFramework 今天都还没有产出** —— 本仓库当前版本（`0.1.0`）
+> **没有任何流水线产出这两个件**：
 >
-> ✅ **iOS 侧不再需要任何 `.swift` 源文件**——Swift Core 的 C ABI（`ro_core_*`）
+> - **Android**：端上 Core 是**纯 JVM 模块**（不是 `com.android.library`），
+>   仓里连「产出 AAR」的构建任务都没有；
+> - **iOS**：`ro-core-ios` 的 XCFramework 只在 macOS CI 上产出，
+>   而那个作业**至今一次都没跑过**。
+>
+> 所以**今天照着上面这张表装不了 Unity 原生层**——
+> 少了它，C# 侧会打日志「原生 Core 不可用」，编排器不会真正调度。
+> 上表是 **v1 的目标形态**；发布件产出后照着做即可。
+>
+> ✅ **iOS 侧不需要任何 `.swift` 源文件**——Swift Core 的 C ABI（`ro_core_*`）
 > 由 **预编译的 XCFramework** 直接导出。
 > （旧版本这里有一层 Swift 薄壳，而 Unity 不保证编译 `Assets/Plugins/iOS/` 下的
 > Swift 源文件；那层薄壳已经删掉了。）
 > 细节见 [`core/bindings/unity/Plugins/README.md`](../../core/bindings/unity/Plugins/README.md)。
+
+### 1.3 装 `ro-cli`（§2 编译 `plan.bin` 要用它）
+
+`ro-cli` 是**单个静态二进制**，仓库根目录有两个在线安装器：
+
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.sh | sh
+```
+
+```powershell
+# Windows（PowerShell）
+irm https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.ps1 | iex
+```
+
+装完验证：
+
+```bash
+ro-cli --version     # 0.1.0
+ro-cli --help        # 9 个子命令
+```
+
+> 安装器会**校验 SHA-256**，对不上就失败（不装）；加 `--require-signature` 还会走
+> cosign 离线验签。细节见 [`quickstart-5min.md`](quickstart-5min.md) §1.1。
 
 ---
 
@@ -213,7 +247,7 @@ RO 不会自己弹窗；它调用你注入的钩子。
 **怎么确认删干净**（不需要真机）：
 
 ```bash
-ro-cli bypass-scan path/to/your/unity/project
+ro-cli bypass-scan --path path/to/your/unity/project
 # 期望：0 findings
 ```
 
@@ -242,7 +276,7 @@ ro-cli bypass-scan path/to/your/unity/project
 ```bash
 ro-cli validate orchestrator.yaml                  # 配置合法
 ro-cli build orchestrator.yaml --out plan.bin      # 编译成功（可重复，字节一致）
-ro-cli bypass-scan path/to/your/unity/project      # 0 findings
+ro-cli bypass-scan --path path/to/your/unity/project   # 0 findings
 ```
 
 再确认 `plan.bin` 真的进了包：解包 apk / .app，确认 `Assets/StreamingAssets/plan.bin` 存在。

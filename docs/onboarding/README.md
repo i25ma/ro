@@ -5,6 +5,19 @@
 
 ---
 
+## 今天能走到哪一步
+
+> ⚠️ **接入链路目前只通了一半。** 这一句放在最前面，是为了不让客户照着 §2 装完
+> 才发现端上 Core 装不上。
+
+| 环节 | 状态 |
+|---|---|
+| 装 `ro-cli`（§1.1） | ✅ **可用** —— 仓根有在线安装器，Linux / macOS / Windows 各一份 |
+| 写 `orchestrator.yaml` → 编译 `plan.bin`（§2） | ✅ **可用** —— `ro-cli validate` / `build` 都是真实子命令 |
+| 扫掉手写 init 调用（§5 / §6） | ✅ **可用** —— `ro-cli bypass-scan` 是真实子命令 |
+| **把端上 Core 装进 App**（§1） | ❌ **还不行** —— v1 的发布件（Maven 坐标 / AAR / XCFramework / UPM 注册表）**一个都还没产出** |
+| 装一次编排器、喂同意与登录态（§3 / §4） | ❌ **还不行** —— 那层 **v1 对外门面**（单例 + `install()`）当前版本还没提供 |
+
 ## 文档清单
 
 | 文件 | 读者 | 何时用 |
@@ -46,7 +59,7 @@ orchestrator.yaml  ──[ro-cli build]──▶  plan.bin  ──▶ 打进包�
 |---|---|---|---|
 | 1 | 配置合法 | `ro-cli validate orchestrator.yaml` | ❌ |
 | 2 | plan 编译成功 | `ro-cli build orchestrator.yaml --out plan.bin` | ❌ |
-| 3 | 源码里没有绕过门闩的 init 调用 | `ro-cli bypass-scan <工程目录>` → **0 findings** | ❌ |
+| 3 | 源码里没有绕过门闩的 init 调用 | `ro-cli bypass-scan --path <工程目录>` → **0 findings** | ❌ |
 | 4 | plan.bin 真的进了包 | 解包 apk / .app，确认 `assets/plan.bin` 存在 | ⚠️ 需要构建产物 |
 | 5 | 未同意时追踪类 SDK **零请求** | mitmproxy / Charles 抓包 | ✅ **需要真机** |
 | 6 | 冷启动没有变慢 | `ro-cli perf-gate`（见 `harness/`） | ✅ **需要真机 + 设备农场** |

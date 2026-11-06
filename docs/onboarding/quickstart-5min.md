@@ -3,22 +3,26 @@
 > **本文件是 RO 的客户接入指南**，覆盖 Android 与 iOS 的完整链路。
 > 目标：**读完这一页就能接完**。接入耗时目标 ≤1 小时（主计划 T5.3 的验收标准）。
 
-- **适用版本**：RO v1（`ro-core-android` / `ro-core-ios` 1.0.0）
+- **适用版本**：本文写的是 **RO v1 的目标形态**；本仓库当前版本是 **`0.1.0`**（见下方横幅）
 - **前置条件**：能构建出 release 包的 Android / iOS 工程；已接入至少一个第三方 SDK
 - **耗时**：约 30–60 分钟（其中**真机验证**另需一台设备）
 
 > ⚠️ **本文件写的是 v1 的对外门面，当前仓库还不是那个版本**
 > --------------------------------------------------------------
-> 下面第 1、2、6、8 节的命令与配置**现在就能用**
+> **今天能用**的是第 2、6、8 节里的**命令**
 > （`ro-cli validate` / `build` / `bypass-scan` 都是仓里真实存在的子命令）。
 >
-> 但第 3、4 节里的 `RoOrchestrator.instance` / `ROOrchestrator.shared` /
-> `install()` / `onConsent()` 是 **v1 对外门面**的形态，
-> 而**本仓库当前版本是 `0.1.0`——那一层门面还没提供**：
-> 仓里现在只有**内部宿主 API**（Kotlin `com.ro.core.host.RoOrchestrator` /
-> Swift `RoCoreHost.RoOrchestrator`，**构造 + 事件回调**，没有单例、没有 `install()`）。
+> **今天照抄会失败**的有两处：
 >
-> → 照着第 3、4 节写代码前，**先确认你手上的版本**；
+> 1. **第 1 节（加依赖）** —— v1 的坐标与产物**一个都还没发布**
+>    （没有 Maven 坐标、没有 AAR、没有 XCFramework）。见 §1。
+> 2. **第 3、4、5、7 节** —— 里面的 `RoOrchestrator.instance` /
+>    `ROOrchestrator.shared` / `install()` / `onConsent()` 是 **v1 对外门面**的形态，
+>    而**本仓库当前版本是 `0.1.0`——那一层门面还没提供**：
+>    仓里现在只有**内部宿主 API**（Kotlin `com.ro.core.host.RoOrchestrator` /
+>    Swift `RoCoreHost.RoOrchestrator`，**构造 + 事件回调**，没有单例、没有 `install()`）。
+>
+> → 照着第 3、4、5、7 节写代码前，**先确认你手上的版本**；
 > 拿不准就以 [`spec/`](../../spec/) 下的合同为准。
 > （Unity 那一路的接入指南 [`unity.md`](unity.md) 用的是**仓里真实存在的** C# API。）
 
@@ -40,36 +44,88 @@
 
 只加 **core + 你实际用到的 adapter**——没引入的 adapter 根本不进包体。
 
-### Android（Gradle）
+> ⚠️ **这一节今天照抄会失败。**
+>
+> 下面写的是 **v1 的目标形态**；**本仓库当前版本（`0.1.0`）还没产出任何对外发布件**：
+> 没有 Maven 坐标、没有 AAR、没有 XCFramework、没有 UPM 注册表。
+>
+> | 你需要的件 | v1 目标形态 | 今天的真实状态 |
+> |---|---|---|
+> | Android 端上 Core | Maven 上的 AAR | ❌ **未发布** |
+> | Android 适配器 | 每个 SDK 一个 Maven artifact | ❌ **未发布** |
+> | iOS 端上 Core | `ro-core-ios` XCFramework | ❌ **未发布**（至今没有任何流水线产出它） |
+> | iOS 适配器 | 每个 SDK 一个 XCFramework | ❌ **未发布** |
+>
+> **今天真正能装上的只有 `ro-cli`**（§1.1）。
+> 端上 Core 的源码坐标见 §1.2——坐标是真的，但**今天还没有可用的接法**。
 
-```groovy
-dependencies {
-    implementation("com.ro:ro-core-android:1.0.0")
+### 1.1 装 `ro-cli`（今天唯一能用的发布件）
 
-    // 按需添加，不要全加
-    implementation("com.ro:ro-adapter-appsflyer-android:1.0.0")
-    implementation("com.ro:ro-adapter-max-android:1.0.0")
-    implementation("com.ro:ro-adapter-onesignal-android:1.0.0")
-    implementation("com.ro:ro-adapter-firebase-analytics-android:1.0.0")
-}
+`ro-cli` 是**单个静态二进制**（Linux / macOS / Windows 各一份），仓库根目录有两个在线安装器：
+
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.sh | sh
 ```
 
-### iOS（Swift Package Manager）
-
-```swift
-.package(url: "https://github.com/<org>/ro.git", from: "1.0.0")
+```powershell
+# Windows（PowerShell）
+irm https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.ps1 | iex
 ```
 
-```swift
-.target(
-    name: "Game",
-    dependencies: [
-        .product(name: "ROOrchestrator", package: "ro"),
-        .product(name: "ROAdapterAppsFlyer", package: "ro"),   // 按需添加
-        .product(name: "ROAdapterMAX", package: "ro"),
-    ]
-)
+装完验证：
+
+```bash
+ro-cli --version     # 0.1.0
+ro-cli --help        # 9 个子命令
 ```
+
+> 安装器会**校验 SHA-256**，对不上就失败（不装）；
+> 加 `--require-signature` 还会走 cosign 离线验签。
+> 细节见仓根 [`install.sh`](../../install.sh) 与 [`install.ps1`](../../install.ps1)。
+
+### 1.2 源码坐标对照表（给要读源码的人）
+
+端上 Core 与适配器的**源码就在这个仓里**，坐标也是真的：
+
+| 构件 | 坐标 / 包名 | 在仓里的位置 |
+|---|---|---|
+| 端上 Core（Kotlin / JVM） | `com.ro.core:ro-core:0.1.0` | `core/kotlin` |
+| 适配器 SPI | `com.ro.adapters:adapter-api:0.1.0` | `adapters/adapter-api` |
+| AppsFlyer 适配器（Android） | `com.ro.adapters:ro-adapter-appsflyer-android:0.1.0` | `adapters/adapters/ro-adapter-appsflyer-android` |
+| 端上 Core（Swift） | SwiftPM 包 `RuntimeOrchestrator` | `core/swift` |
+
+> ⚠️ **但今天没有可用的接法**，两件事要说清楚：
+>
+> 1. **Gradle**：这些模块只存在于源码树，没发布到任何仓库；
+>    用 composite build 挂进来的接法**本机实测还有坑**——
+>    同时挂 `core/kotlin` 与 `adapters` 时，端上 Core 的坐标能被替换，
+>    **适配器的坐标不能**（会被当成「去 Maven 上找」）。
+> 2. **SwiftPM**：它**只在仓库根目录找 `Package.swift`**（不支持子目录），
+>    而本仓的 Swift 包在 `core/swift/` —— 所以**没法用远程 URL 加它**，
+>    只有 clone 之后走**本地路径**（下面这条本机实测能解析）：
+>
+>    ```swift
+>    dependencies: [
+>        .package(path: "../ro/core/swift")
+>    ]
+>    ```
+>
+>    ```swift
+>    .target(
+>        name: "Game",
+>        dependencies: [
+>            .product(name: "RoCoreKit", package: "swift"),
+>            .product(name: "RoCoreHost", package: "swift"),
+>        ]
+>    )
+>    ```
+>
+>    ⚠️ **本地路径依赖的 `package:` 标签是目录名（`swift`），不是包名
+>    （`RuntimeOrchestrator`）** —— 写错会报
+>    `unknown package 'RuntimeOrchestrator' in dependencies of target 'Game'`。
+>
+> → 正式接入请等发布件。
 
 > **包体预期**：端上 Core + 全部 adapter 胶水层合计 **≤300KB**（Android ≤120KB / iOS ≤150KB）。
 > SDK 本身的体积是你本来就要付的，不算 RO 的账。
@@ -284,7 +340,7 @@ class GameApplication : Application() {
 **怎么确认删干净**（不需要真机）：
 
 ```bash
-ro-cli bypass-scan path/to/your/project
+ro-cli bypass-scan --path path/to/your/project
 # 期望：0 findings
 ```
 
@@ -314,7 +370,7 @@ ro-cli bypass-scan path/to/your/project
 ```bash
 ro-cli validate orchestrator.yaml                  # 配置合法
 ro-cli build orchestrator.yaml --out plan.bin      # 编译成功（可重复，字节一致）
-ro-cli bypass-scan path/to/your/project             # 0 findings
+ro-cli bypass-scan --path path/to/your/project     # 0 findings
 ```
 
 再确认 `plan.bin` 真的进了包：解包 apk / .app，看 `assets/plan.bin` 是否存在。

@@ -25,6 +25,12 @@
 
 ## 2. 怎么装
 
+> ⚠️ **AAR / XCFramework 今天都还没有产出**（本仓当前版本 `0.1.0`）：
+> Android 侧的端上 Core 是**纯 JVM 模块**（不是 `com.android.library`），
+> 仓里连「产出 AAR」的构建任务都没有；iOS 侧的 `ro-core-ios` XCFramework
+> 只在 macOS CI 上产出，而那个作业**至今没跑过**。
+> → 下面写的是 **v1 的目标形态**；发布件产出前，这一步装不成。
+
 ### Android
 
 1. 把 `Android/RoUnityBridge.java` 复制到 `Assets/Plugins/Android/`；

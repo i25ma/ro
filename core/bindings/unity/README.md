@@ -78,7 +78,7 @@
 // Packages/manifest.json
 {
   "dependencies": {
-    "com.ro.unity": "https://github.com/<org>/ro.git?path=core/bindings/unity"
+    "com.ro.unity": "https://github.com/i25ma/ro.git?path=core/bindings/unity"
   },
   "testables": ["com.ro.unity"]
 }
@@ -92,6 +92,11 @@
 |---|---|
 | Android | ① `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/`；② 把 `ro-core` 的 AAR 也放进 `Assets/Plugins/Android/` |
 | iOS | ① `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`；② `Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/`；③ 把 `ro-core-ios` 的 XCFramework 加进 Xcode 工程 |
+
+> ⚠️ **AAR / XCFramework 今天都还没有产出**（本仓当前版本 `0.1.0`）：
+> Android 侧的端上 Core 是**纯 JVM 模块**，仓里连「产出 AAR」的构建任务都没有；
+> iOS 侧的 `ro-core-ios` XCFramework 只在 macOS CI 上产出，而那个作业**至今没跑过**。
+> 所以上表是 **v1 的目标形态**——少了这两个件，C# 侧会打日志「原生 Core 不可用」。
 
 > ✅ **iOS 侧不再需要任何 `.swift` 源文件**——Swift Core 的 C ABI
 > （`ro_core_*`）由 `core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出，
@@ -174,7 +179,7 @@ RoUnityRuntime.Instance.Orchestrator.OnManual();
 初始化时机不受 `plan.bin` 编排、耗时不进遥测、崩溃不被隔离。
 
 ```bash
-ro-cli bypass-scan path/to/your/unity/project   # 期望：0 findings
+ro-cli bypass-scan --path path/to/your/unity/project   # 期望：0 findings
 ```
 
 ### 4.6 遥测（**默认关闭**，宿主显式开启）
