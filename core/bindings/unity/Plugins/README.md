@@ -16,6 +16,9 @@
 | `iOS/RoUnityBridge.mm` | iOS | **纯转发层**：导出 `extern "C"` 符号（`ro_unity_*`），转发给 `ro_core_*` |
 | `iOS/ro_core.h` | iOS | C ABI 声明（与 `core/swift/include/ro_core.h` **逐字节相同**） |
 
+> **Android 的端上 Core（AAR）不在这个目录里** —— 它是随 tag 发布的 GitHub Release 附件
+> `ro-core-android.aar`（见 §2）。
+
 > ✅ **iOS 侧不再有任何 `.swift` 源文件。**
 > Swift Core 的 C ABI 由 `core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出
 > （规范见 [`spec/c-abi.md`](../../../../spec/c-abi.md)），
@@ -25,16 +28,18 @@
 
 ## 2. 怎么装
 
-> ⚠️ **AAR / XCFramework 今天都还没有产出**（本仓当前版本 `0.1.0`）：
-> Android 侧的端上 Core 是**纯 JVM 模块**（不是 `com.android.library`），
-> 仓里连「产出 AAR」的构建任务都没有；iOS 侧的 `ro-core-ios` XCFramework
-> 只在 macOS CI 上产出，而那个作业**至今没跑过**。
-> → 下面写的是 **v1 的目标形态**；发布件产出前，这一步装不成。
+> ⚠️ **Android 与 iOS 的状态不一样**（本仓当前版本 `0.1.0`）：
+> ✅ **Android 端上 Core 的 AAR 已经产出** —— 随 tag 的 GitHub Release 附件
+> `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）；
+> ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** —— 那个作业需要 macOS runner，
+> **一次都没跑过**。
 
 ### Android
 
 1. 把 `Android/RoUnityBridge.java` 复制到 `Assets/Plugins/Android/`；
-2. 把 `ro-core` 的 **AAR** 也放进 `Assets/Plugins/Android/`（或用 Gradle 模板引入）。
+2. 把 `ro-core-android.aar`（Release 附件）也放进 `Assets/Plugins/Android/`；
+3. **额外放一份 kotlin-stdlib 的 jar** 到 `Assets/Plugins/Android/` ——
+   版本**必须与 `ro-core-android-0.1.0.pom` 里声明的一致**（照 POM 走，**别写死版本号**）。
 
 > **目录结构不用匹配包名。** `RoUnityBridge.java` 里的 `package com.ro.unity;`
 > 与它所在的目录无关——Unity 只是把这些 `.java` 收进 `unityLibrary/src/main/java/`，
@@ -44,11 +49,18 @@
 > ⚠️ **AAR 必须存在**，否则 Android 构建会在编译 `.java` 时报
 > `package com.ro.core does not exist`。这个 AAR 就是端上 Core 产物。
 
+> ⚠️ **为什么第 3 步不能省**：AAR **故意不打包** kotlin-stdlib ——
+> AAR 里的 jar 会被**原样**塞进客户 App 的 classpath；**要是**它带了 stdlib，
+> 客户工程自己带 Kotlin 时就会**重复定义** → AGP 报
+> `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
+> Gradle 工程没这个问题：POM 里声明了 `org.jetbrains.kotlin:kotlin-stdlib`，
+> Gradle 会自动解析；**Unity 没有依赖解析**，所以要手工放，**且只放一份**。
+
 ### iOS
 
 1. 把 `iOS/RoUnityBridge.mm` 复制到 `Assets/Plugins/iOS/`；
 2. 把 `iOS/ro_core.h` 复制到 `Assets/Plugins/iOS/`（与 `.mm` **同目录**）；
-3. 把 `ro-core-ios` 的 **XCFramework** 加进 Xcode 工程（拖到 `Framework, Libraries, and Embedded Content`）。
+3. 把 `RoCoreC.xcframework` 加进 Xcode 工程（拖到 `Framework, Libraries, and Embedded Content`；❌ **至今没产出**）。
 
 > ✅ **不需要任何 `.swift` 源文件。**
 >

@@ -15,7 +15,8 @@
 | 装 `ro-cli`（§1.1） | ✅ **可用** —— 仓根有在线安装器，Linux / macOS / Windows 各一份 |
 | 写 `orchestrator.yaml` → 编译 `plan.bin`（§2） | ✅ **可用** —— `ro-cli validate` / `build` 都是真实子命令 |
 | 扫掉手写 init 调用（§5 / §6） | ✅ **可用** —— `ro-cli bypass-scan` 是真实子命令 |
-| **把端上 Core 装进 App**（§1） | ❌ **还不行** —— v1 的发布件（Maven 坐标 / AAR / XCFramework / UPM 注册表）**一个都还没产出** |
+| **把端上 Core 装进 App**（§1） | ⚠️ **一半** —— **Android ✅ 已产出**（随 tag 发布的 AAR + Maven 布局包，坐标 `com.ro.core:ro-core-android:0.1.0`）；**iOS ❌ 未产出**（XCFramework 至今没有任何流水线产出它） |
+| **把适配器装进 App**（§1） | ❌ **还不行** —— 适配器**源码**在仓里，但**没有**发布成 AAR / XCFramework |
 | 装一次编排器、喂同意与登录态（§3 / §4） | ❌ **还不行** —— 那层 **v1 对外门面**（单例 + `install()`）当前版本还没提供 |
 
 ## 文档清单
@@ -73,12 +74,16 @@ orchestrator.yaml  ──[ro-cli build]──▶  plan.bin  ──▶ 打进包�
 |---|---|
 | 接入步骤、代码片段、自检清单 | 完整 API 参考（随 SDK 包发布） |
 | 合规注意事项（ATT / CMP / 撤回同意） | 商务条款与定价 |
-| 真机步骤的明确标注 | 性能基线数字（**本环境无法实测**，见 `harness/*/README.md`） |
+| 真机步骤的明确标注 | 真机上的性能基线数字（本环境**没有真机**，见 `harness/*/README.md`） |
 | 故障排查的常见症状 | 客户侧的定制开发 |
 
 > **关于性能数字**：接入文档里**不会**出现"接入后冷启动下降 XX ms"这类结论。
 > 那些数字必须来自客户自己设备上的实测报告（`ro-cli perf-gate`），
 > 我们不替客户承诺我们没在他机器上量过的东西。
+>
+> **唯一的例外**：Android 的**包体增量**有一个可引用的实测口径（合成探针 App + R8，
+> 见 [`quickstart-5min.md`](quickstart-5min.md) §1.2）——它**带着口径**一起给，
+> 不作无条件结论。
 
 ---
 

@@ -439,8 +439,30 @@ def derive_package_labels(text):
     return labels
 
 
+def release_version(root: str) -> str:
+    """发布版本的唯一真源 = `Cargo.toml` 的 `[workspace.package] version`。
+
+    为什么读它而不是写死：发布件坐标里的版本号随 tag 变 ——
+    写死 = 下一个版本发布时，文档里的坐标**静默过期**
+    （检查器拿写死的旧值去比对同样写着旧值的文档，**照样全绿**）。
+    """
+    cargo_path = os.path.join(root, "Cargo.toml")
+    if not os.path.isfile(cargo_path):
+        return ""
+    with open(cargo_path, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    m = re.search(r"^\[workspace\.package\]\s*$", text, re.M)
+    if m is None:
+        return ""
+    rest = text[m.end():]
+    nxt = re.search(r"^\[", rest, re.M)
+    body = rest[: nxt.start()] if nxt else rest
+    vm = re.search(r'^version\s*=\s*"([^"]+)"', body, re.M)
+    return vm.group(1) if vm else ""
+
+
 # ---------------------------------------------------------------------------
-# C3 · Gradle 坐标（真源 = 两个 Gradle 构建）
+# C3 · Gradle 坐标（真源 = 两个 Gradle 构建 + 发布计划里的发布件坐标）
 # ---------------------------------------------------------------------------
 
 
@@ -486,6 +508,31 @@ def derive_gradle_coordinates(root: str):
         artifact = include.rsplit(":", 1)[-1]
         artifact = archive_names.get(artifact, artifact)
         coordinates.add((group, artifact, version))
+
+    # ---- **发布出来的**坐标（真源 = release-targets.json + 发布版本真源）-----
+    #
+    # 为什么要单列：上面那些是**源码树里**的坐标（模块在仓里，但没发布）。
+    # 而端上 Core 的 AAR 是**发布件** —— 它由 `release.yml` 的 android 作业产出，
+    # 坐标写在 `release-targets.json` 里，**不在任何 Gradle 构建文件里**
+    # （AAR 是自组装的，见 `tools/build_android_artifacts.py`）。
+    #
+    # 不把它加进「真实坐标」集合的话，文档里写
+    # `com.ro.core:ro-core-android:0.1.0` 会被判成**假坐标** ——
+    # 而那恰恰是**唯一**能让客户一行坐标装上的那个坐标。
+    plan_path = os.path.join(root, "release-targets.json")
+    if os.path.isfile(plan_path):
+        with open(plan_path, "r", encoding="utf-8") as fh:
+            plan = json.load(fh)
+        aars = [a for a in plan.get("artifacts", []) if a.get("kind") == "aar"]
+        for art in aars:
+            maven = art.get("maven") or {}
+            pub_group = str(maven.get("group_id", "")).strip()
+            pub_artifact = str(maven.get("artifact_id", "")).strip()
+            if not pub_group or not pub_artifact:
+                continue
+            pub_version = release_version(root)
+            if pub_version:
+                coordinates.add((pub_group, pub_artifact, pub_version))
 
     if len(coordinates) < 2:
         raise CheckError("推导出的 Gradle 坐标少于 2 个 —— 解析多半出了问题")

@@ -42,20 +42,28 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 
 | 平台 | 复制什么 | 还要做什么 |
 |---|---|---|
-| **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core` 的 **AAR** 也放进 `Assets/Plugins/Android/` |
-| **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/` | 把 `ro-core-ios` 的 **XCFramework** 加进 Xcode 工程 |
+| **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core-android.aar` 也放进 `Assets/Plugins/Android/`（✅ 随 tag 发布），**外加**一份 kotlin-stdlib 的 jar |
+| **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/` | 把 `RoCoreC.xcframework` 加进 Xcode 工程（❌ **至今没产出**） |
 
-> ⚠️ **AAR / XCFramework 今天都还没有产出** —— 本仓库当前版本（`0.1.0`）
-> **没有任何流水线产出这两个件**：
+> ⚠️ **Android 与 iOS 的状态不一样** —— 本仓库当前版本（`0.1.0`）：
 >
-> - **Android**：端上 Core 是**纯 JVM 模块**（不是 `com.android.library`），
->   仓里连「产出 AAR」的构建任务都没有；
-> - **iOS**：`ro-core-ios` 的 XCFramework 只在 macOS CI 上产出，
->   而那个作业**至今一次都没跑过**。
+> - ✅ **Android 端上 Core 的 AAR 已经产出**：随 tag 的 GitHub Release 附件
+>   `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）。
+> - ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** ——
+>   那个作业需要 macOS runner，**一次都没跑过**。
 >
-> 所以**今天照着上面这张表装不了 Unity 原生层**——
+> → 所以**今天 Unity 的 Android 原生层装得上**，**iOS 那一层还装不上**：
 > 少了它，C# 侧会打日志「原生 Core 不可用」，编排器不会真正调度。
-> 上表是 **v1 的目标形态**；发布件产出后照着做即可。
+
+> ⚠️ **Unity 侧还要额外放一份 kotlin-stdlib 的 jar**（放在 `Assets/Plugins/Android/`）——
+> Unity 工程**不带 Kotlin**，而 AAR 里**故意没有**打包 stdlib：
+> 客户工程自己带 Kotlin 时，**手工放的那份**会与客户那份**重复定义** →
+> AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
+> 版本**必须与 POM 里声明的一致**（`ro-core-android-0.1.0.pom` 里 `kotlin-stdlib`
+> 的那个版本）—— **不要写死版本号**，照 POM 走；而且**只放一份**。
+>
+> （Gradle / Maven 工程没这个问题：POM 里声明了 `org.jetbrains.kotlin:kotlin-stdlib`，
+> Gradle 会自动解析。Unity 没有依赖解析，所以要手工放。）
 >
 > ✅ **iOS 侧不需要任何 `.swift` 源文件**——Swift Core 的 C ABI（`ro_core_*`）
 > 由 **预编译的 XCFramework** 直接导出。
@@ -298,6 +306,7 @@ ro-cli bypass-scan --path path/to/your/unity/project   # 0 findings
 
 > 第 8 项的阈值（冷启动 p95 增量 ≤8ms / 包体 ≤120KB / ≤150KB）是**预算**，
 > 不是承诺——实际数字以你自己设备上的测量报告为准。
+> （Android 包体增量的一个**实测口径**见 [`quickstart-5min.md`](quickstart-5min.md) §1.2。）
 
 ---
 
@@ -306,7 +315,8 @@ ro-cli bypass-scan --path path/to/your/unity/project   # 0 findings
 | 症状 | 多半是 | 怎么查 |
 |---|---|---|
 | 日志说「已降级为「全部手动初始化」」 | `plan.bin` 缺失、版本不匹配、或 `static_hash` 对不上 | 确认 `plan.bin` 在包里；确认 core 与 plan 版本同源；编辑器里用 `Tools ▸ RO ▸ 校验 plan.bin` |
-| 日志说「原生 Core 不可用」 | Android 缺 AAR；iOS 缺 XCFramework（现在 **不再** 与 Swift 薄壳有关） | 见 §1.2 |
+| 日志说「原生 Core 不可用」 | Android 缺 `ro-core-android.aar`（或缺 kotlin-stdlib 的 jar）；iOS 缺 XCFramework（现在 **不再** 与 Swift 薄壳有关） | 见 §1.2 |
+| Android 构建报 `Duplicate class kotlin.jvm.internal.Intrinsics` | kotlin-stdlib **放了两份**（手工放的那份与客户工程里那份） | AAR **故意不含** stdlib；按 §1.2 放**与 POM 同版本**的那一份，且**只放一份** |
 | ATT 弹窗出现时归因已经跑了 | **第 5 步没删干净** | `ro-cli bypass-scan` 看 findings |
 | 某个 SDK 一直不初始化 | 它的 `trigger` 没到，或 `requires` 的条件没满足 | 看遥测事件 `ro.sdk.init.skipped` 的原因码；`consent` 条件**永远不会**因超时而放行 |
 | 登录后才初始化的 SDK 不动 | 登录状态没喂进来 | 确认登出时也调用 `OnLoginChanged(RoAbi.LoginStateLoggedOut)` |

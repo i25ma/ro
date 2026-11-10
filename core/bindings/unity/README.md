@@ -90,13 +90,21 @@
 
 | 平台 | 要做的事 |
 |---|---|
-| Android | ① `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/`；② 把 `ro-core` 的 AAR 也放进 `Assets/Plugins/Android/` |
-| iOS | ① `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`；② `Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/`；③ 把 `ro-core-ios` 的 XCFramework 加进 Xcode 工程 |
+| Android | ① `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/`；② 把 `ro-core-android.aar`（✅ 随 tag 发布的 Release 附件）也放进 `Assets/Plugins/Android/`；③ **额外放一份 kotlin-stdlib 的 jar**（版本与 POM 一致） |
+| iOS | ① `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`；② `Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/`；③ 把 `RoCoreC.xcframework` 加进 Xcode 工程（❌ **至今没产出**） |
 
-> ⚠️ **AAR / XCFramework 今天都还没有产出**（本仓当前版本 `0.1.0`）：
-> Android 侧的端上 Core 是**纯 JVM 模块**，仓里连「产出 AAR」的构建任务都没有；
-> iOS 侧的 `ro-core-ios` XCFramework 只在 macOS CI 上产出，而那个作业**至今没跑过**。
-> 所以上表是 **v1 的目标形态**——少了这两个件，C# 侧会打日志「原生 Core 不可用」。
+> ⚠️ **Android 与 iOS 的状态不一样**（本仓当前版本 `0.1.0`）：
+>
+> - ✅ **Android 端上 Core 的 AAR 已经产出** —— 随 tag 的 GitHub Release 附件
+>   `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）。
+>   它**故意不含** kotlin-stdlib（**Unity 没有依赖解析**）→ Unity 侧要额外放
+>   **与 POM 同版本**的 stdlib jar。
+>   ⚠️ **只放一份**：客户工程自己带 Kotlin 时，多放的那份会与客户那份**重复定义**
+>   → AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
+> - ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** —— 那个作业需要 macOS runner，
+>   **一次都没跑过**。
+>
+> → 少了这两个件，C# 侧会打日志「原生 Core 不可用」。
 
 > ✅ **iOS 侧不再需要任何 `.swift` 源文件**——Swift Core 的 C ABI
 > （`ro_core_*`）由 `core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出，
@@ -275,7 +283,7 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 |---|---|---|---|
 | 1 | ~~**Swift Core 没有导出任何 C / ObjC ABI**~~ | ✅ **已修**：`core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出 `ro_core_*`（[`spec/c-abi.md`](../../../spec/c-abi.md)）。Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h` + 预编译 XCFramework，**不再有任何 `.swift`** | —— |
 | 2 | **`.NET` 无法安全地强杀托管线程** | init 超时只做 **记账**，线程会继续跑完（守护线程） | 与 Kotlin 侧的限制同源；需要真中断要由适配器自己保证 |
-| 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器，或用后续的适配器包 | 主计划 T3.3–T3.6 |
+| 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器 —— 适配器**源码**在仓里，但**还没发布成 AAR / XCFramework** | 主计划 T3.3–T3.6 |
 | 4 | **IL2CPP / PlayMode 后端在本环境跑不了** | 本机装了 Unity 6000.6.7f1，但**没装 IL2CPP 模块**（`PlaybackEngines` 只有 WebGL 与 windowsstandalonesupport） | 有 Unity licence 的 CI（`.github/workflows/unity-tests.yml`） |
 
 | 5 | **iOS 的 Unity 遥测未经真机验证** | **链路已接通**（2026-11-05：C ABI 追加 `ro_core_telemetry_*`，`RO_CORE_ABI_VERSION` 4 → 5）。**静态对账 + 变异自检 + 本机真编译**都有证据；但 **真机 / XCFramework 那条路** 仍缺 —— `ro-core-ios` XCFramework **至今没有任何流水线产出它**（见 `spec/c-abi.md` §10） | 要先有 XCFramework 打包链路（与 T8.1 同一条线）+ macOS runner 上的真机验证 |

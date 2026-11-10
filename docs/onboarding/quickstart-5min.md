@@ -10,12 +10,13 @@
 > ⚠️ **本文件写的是 v1 的对外门面，当前仓库还不是那个版本**
 > --------------------------------------------------------------
 > **今天能用**的是第 2、6、8 节里的**命令**
-> （`ro-cli validate` / `build` / `bypass-scan` 都是仓里真实存在的子命令）。
+> （`ro-cli validate` / `build` / `bypass-scan` 都是仓里真实存在的子命令），
+> **外加第 1 节的 Android 端上 Core**（随 tag 发布的 AAR + Maven 布局包，见 §1.2）。
 >
 > **今天照抄会失败**的有两处：
 >
-> 1. **第 1 节（加依赖）** —— v1 的坐标与产物**一个都还没发布**
->    （没有 Maven 坐标、没有 AAR、没有 XCFramework）。见 §1。
+> 1. **第 1 节的 iOS 与适配器部分** —— iOS 的 XCFramework 与「每个 SDK 一个适配器 artifact」
+>    **都还没发布**（**Android 端上 Core 已经有了**，见 §1.2）。见 §1。
 > 2. **第 3、4、5、7 节** —— 里面的 `RoOrchestrator.instance` /
 >    `ROOrchestrator.shared` / `install()` / `onConsent()` 是 **v1 对外门面**的形态，
 >    而**本仓库当前版本是 `0.1.0`——那一层门面还没提供**：
@@ -44,22 +45,22 @@
 
 只加 **core + 你实际用到的 adapter**——没引入的 adapter 根本不进包体。
 
-> ⚠️ **这一节今天照抄会失败。**
+> ⚠️ **这一节今天只有一部分照抄会失败。**
 >
-> 下面写的是 **v1 的目标形态**；**本仓库当前版本（`0.1.0`）还没产出任何对外发布件**：
-> 没有 Maven 坐标、没有 AAR、没有 XCFramework、没有 UPM 注册表。
+> **Android 端上 Core 已经有发布件了**（随 tag 发布，§1.2）；
+> **还没有**的是：iOS 的 XCFramework、每个 SDK 一个适配器 artifact、UPM 注册表。
 >
 > | 你需要的件 | v1 目标形态 | 今天的真实状态 |
 > |---|---|---|
-> | Android 端上 Core | Maven 上的 AAR | ❌ **未发布** |
-> | Android 适配器 | 每个 SDK 一个 Maven artifact | ❌ **未发布** |
-> | iOS 端上 Core | `ro-core-ios` XCFramework | ❌ **未发布**（至今没有任何流水线产出它） |
+> | Android 端上 Core | Maven 上的 AAR | ✅ **已产出（随 tag 发布）** —— Release 附件 `ro-core-android.aar` + `ro-core-android-maven.zip`；坐标 `com.ro.core:ro-core-android:0.1.0`（**本地 Maven 布局包**，不是公共 registry） |
+> | Android 适配器 | 每个 SDK 一个 Maven artifact | ❌ **未发布** —— 源码在仓里（§1.3），但**没有**发布成 AAR / XCFramework |
+> | iOS 端上 Core | `RoCoreC.xcframework` | ❌ **未发布** —— 流水线里**有**这个作业，但它要 macOS runner，**至今一次都没跑过** |
 > | iOS 适配器 | 每个 SDK 一个 XCFramework | ❌ **未发布** |
 >
-> **今天真正能装上的只有 `ro-cli`**（§1.1）。
-> 端上 Core 的源码坐标见 §1.2——坐标是真的，但**今天还没有可用的接法**。
+> **今天能装上的**：`ro-cli`（§1.1）**与 Android 端上 Core**（§1.2）。
+> 端上 Core 的**源码坐标**见 §1.3——坐标是真的，但那是**源码坐标**，没发布成 artifact。
 
-### 1.1 装 `ro-cli`（今天唯一能用的发布件）
+### 1.1 装 `ro-cli`（两个平台都要用它）
 
 `ro-cli` 是**单个静态二进制**（Linux / macOS / Windows 各一份），仓库根目录有两个在线安装器：
 
@@ -84,18 +85,88 @@ ro-cli --help        # 9 个子命令
 > 加 `--require-signature` 还会走 cosign 离线验签。
 > 细节见仓根 [`install.sh`](../../install.sh) 与 [`install.ps1`](../../install.ps1)。
 
-### 1.2 源码坐标对照表（给要读源码的人）
+### 1.2 装端上 Core（Android —— 今天**有**发布件）
 
-端上 Core 与适配器的**源码就在这个仓里**，坐标也是真的：
+> ✅ **Android 端上 Core 现在有发布件了**：随 tag 的 GitHub Release 一起发出去
+> （`https://github.com/i25ma/ro/releases` 上的**附件 + `SHA256SUMS` + cosign 签名**，
+> 与既有 `ro-cli` 同一套形状）。
+>
+> | 附件 | 是什么 | 谁用 |
+> |---|---|---|
+> | `ro-core-android.aar` | 端上 Core 的 AAR | Unity（丢进 `Assets/Plugins/Android/`）或当本地 AAR 依赖 |
+> | `ro-core-android-maven.zip` | **Maven 布局**的本地仓库（`com/ro/core/ro-core-android/0.1.0/…`） | Gradle / Maven 工程 |
 
-| 构件 | 坐标 / 包名 | 在仓里的位置 |
-|---|---|---|
-| 端上 Core（Kotlin / JVM） | `com.ro.core:ro-core:0.1.0` | `core/kotlin` |
-| 适配器 SPI | `com.ro.adapters:adapter-api:0.1.0` | `adapters/adapter-api` |
-| AppsFlyer 适配器（Android） | `com.ro.adapters:ro-adapter-appsflyer-android:0.1.0` | `adapters/adapters/ro-adapter-appsflyer-android` |
-| 端上 Core（Swift） | SwiftPM 包 `RuntimeOrchestrator` | `core/swift` |
+**为什么是 Release 附件，而不是一个公开的 Maven 仓库？**
 
-> ⚠️ **但今天没有可用的接法**，两件事要说清楚：
+- GitHub Packages 的 Maven 仓库**不支持匿名拉取**——公开包也要 PAT / `GITHUB_TOKEN`；
+- Maven Central 要 Sonatype 账号 + 域名验证——那是**商务动作**，本仓自己闭合不了。
+
+→ 所以**没有**「加一行坐标就能装上」的公共 Maven 仓库；客户拿到的是**附件**，
+下面两种接法都**不需要任何凭据**。
+
+#### A. Gradle / Maven 工程
+
+把 `ro-core-android-maven.zip` 解压到本地任意目录（解压出来是标准 Maven 布局）：
+
+```gradle
+repositories {
+    // 解压出来的那个目录
+    maven { url = uri("file:///path/to/ro-maven-repo") }
+}
+
+dependencies {
+    implementation("com.ro.core:ro-core-android:0.1.0")
+}
+```
+
+> **AAR 里放了什么**：端上 Core（`com.ro.core.**`）+ 适配器 SPI（`com.ro.adapter.**`）。
+> **不含**冻结向量的 runner（那是门禁工具，不是端上运行时），
+> **也不含** kotlin-stdlib（原因见本节末尾）。
+>
+> **kotlin-stdlib**：POM 里声明的依赖**只有** `org.jetbrains.kotlin:kotlin-stdlib`，
+> 版本由 Gradle 解析得出。Gradle 工程里它会被**自动**拉下来——**你不用管**。
+
+#### B. Unity
+
+`Assets/Plugins/Android/` 里放 `ro-core-android.aar`，再加上仓里已有的
+`core/bindings/unity/Plugins/Android/RoUnityBridge.java`（同样放进 `Assets/Plugins/Android/`）。
+
+> ⚠️ **Unity 侧还要额外放一份 kotlin-stdlib 的 jar** —— Unity 工程**不带 Kotlin**，
+> 而 AAR 里**故意没有**打包 stdlib：客户工程自己带 Kotlin 时，**手工放的那份**会与客户那份
+> **重复定义** → AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics`
+> → **客户构建直接失败**。
+> stdlib 的版本**必须与 POM 里声明的一致**（照 `ro-core-android-0.1.0.pom` 里
+> `kotlin-stdlib` 的那个版本走，**不要写死版本号**），而且**只放一份**。
+>
+> 细节见 [`unity.md`](unity.md) §1.2。
+
+#### 包体会变大多少（Android）
+
+> **包体预期**：端上 Core + 全部 adapter 胶水层合计 **≤300KB**（Android ≤120KB / iOS ≤150KB）。
+> SDK 本身的体积是你本来就要付的，不算 RO 的账。
+>
+> **Android 的实测口径**：用一个**合成探针 App**（AGP 8.7.3 + R8 开启，仓库里的
+> [`AarConsumeProbe`](../../core/bindings/android-ci/AarConsumeProbe/README.md)）实测，
+> 接入 AAR 后 release AAB 的增量 **≈ 50KB** —— 那是 **Unity Android 桥接真正用到的那一组
+> 可达 class**（R8 裁剪之后）；只算 Core 判定算法那一小撮约 **14KB**；
+> 一件不裁地保留整个 Core 约 **139KB**。
+> ⚠️ **这是合成 App，不是真游戏** —— 你工程的实际增量还要**加上你真正用到的那几个适配器**。
+> 上面那三个 **≤300KB / ≤120KB / ≤150KB** 是**预算**，不是承诺。
+
+### 1.3 源码坐标对照表（给要读源码的人）
+
+端上 Core 与适配器的**源码就在这个仓里**，坐标也是真的——
+但这一列全是**源码坐标**：模块在仓里，**没有**发布成任何 artifact。
+（**唯一**发布出去的坐标是 §1.2 的 `com.ro.core:ro-core-android:0.1.0`。）
+
+| 构件 | 坐标 / 包名 | 在仓里的位置 | 发布状态 |
+|---|---|---|---|
+| 端上 Core（Kotlin / JVM） | `com.ro.core:ro-core:0.1.0` | `core/kotlin` | **源码坐标** —— ❌ 未发布成 artifact |
+| 适配器 SPI | `com.ro.adapters:adapter-api:0.1.0` | `adapters/adapter-api` | **源码坐标** —— ❌ 未发布成 artifact（SPI 本体已**并进** §1.2 的 AAR） |
+| AppsFlyer 适配器（Android） | `com.ro.adapters:ro-adapter-appsflyer-android:0.1.0` | `adapters/adapters/ro-adapter-appsflyer-android` | **源码坐标** —— ❌ 未发布成 artifact |
+| 端上 Core（Swift） | SwiftPM 包 `RuntimeOrchestrator` | `core/swift` | **源码坐标** —— ❌ 未发布成 artifact |
+
+> ⚠️ **但这些源码坐标今天不能直接依赖**，两件事要说清楚：
 >
 > 1. **Gradle**：这些模块只存在于源码树，没发布到任何仓库；
 >    用 composite build 挂进来的接法**本机实测还有坑**——
@@ -125,10 +196,7 @@ ro-cli --help        # 9 个子命令
 >    （`RuntimeOrchestrator`）** —— 写错会报
 >    `unknown package 'RuntimeOrchestrator' in dependencies of target 'Game'`。
 >
-> → 正式接入请等发布件。
-
-> **包体预期**：端上 Core + 全部 adapter 胶水层合计 **≤300KB**（Android ≤120KB / iOS ≤150KB）。
-> SDK 本身的体积是你本来就要付的，不算 RO 的账。
+> → 正式接入请用 §1.2 的发布件（这一列是给要读源码 / 改源码的人看的）。
 
 ---
 
@@ -403,6 +471,7 @@ ro-cli bypass-scan --path path/to/your/project     # 0 findings
 | 登录后才初始化的 SDK 不动 | 登录状态没喂进来 | 确认登出时也调用了 `onLoginChanged(LOGGED_OUT)`；确认 `account_system` 不是 `own` 时已注入登录态 |
 | 第一次启动正常，第二次就重复初始化 | 状态没持久化 / 被清 | `executed_mask` 由宿主持有，不要在每次启动重建 |
 | 包体比预期大 | 引入了用不到的 adapter | 只保留实际用到的 adapter artifact |
+| Android 构建报 `Duplicate class kotlin.jvm.internal.Intrinsics` | kotlin-stdlib **重复定义**（手工放的那份与客户工程里那份） | AAR **故意不含** stdlib；按 §1.2 放**与 POM 同版本**的那一份，且**只放一份** |
 | 冷启动变慢了 | 某个 SDK 仍是 `trigger: firstFrame` 且耗时高 | 用 `ro-cli perf-gate` 的报告 + Instruments / Perfetto 归因（主计划 §6.1 的归因表） |
 
 ---
