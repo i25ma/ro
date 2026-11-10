@@ -51,6 +51,8 @@ MUTATIONS: list[tuple[str, str, str]] = [
     ("M11", "适配器 SPI 在 classpath 上出现了两份", "只有一份定义"),
     ("M12", "发布计划里没有 android 渠道的产物", "没有 android 渠道的产物"),
     ("M13", "消费探针把 kotlin-stdlib 版本写死了", "不是写死的"),
+    ("M14", "AAR 里混进一个清单外的包", "没有清单外的包"),
+    ("M15", "AAR 里少了 com/ro/json（运行时真依赖）", "含 com/ro/json"),
 ]
 
 
@@ -294,6 +296,32 @@ def apply_mutation(mid: str, tree: str, out: str) -> None:
         if broken == text:
             raise SystemExit("[FAIL] M13：探针里找不到要替换的依赖声明 —— 变异没注入进去")
         write_bytes(probe_path, broken.encode("utf-8"))
+
+    elif mid == "M14":
+        # 混进一个**清单外**的包 —— 只断言「该有的在」的话，门禁会漏过去，
+        # 而那个包会**跟着客户走**（客户既不知道它是什么，也删不掉）。
+        classes, _ = classes_of(aar)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(classes), "r") as src:
+            with zipfile.ZipFile(buf, "w") as dst:
+                for info in src.infolist():
+                    dst.writestr(info, src.read(info))
+                dst.writestr("com/ro/extra/Extra.class", b"\xca\xfe\xba\xbe")
+        write_bytes(aar_path, rewrite_zip(aar, {"classes.jar": buf.getvalue()}))
+
+    elif mid == "M15":
+        # 少了 `com/ro/json/**`（Core 的运行时真依赖）——
+        # 「含端上 Core 本体」「含适配器 SPI」这两条**照样绿**，
+        # 只有「清单穷尽」那条会红 → 一条缺陷红一条。
+        classes, _ = classes_of(aar)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(classes), "r") as src:
+            with zipfile.ZipFile(buf, "w") as dst:
+                for info in src.infolist():
+                    if info.filename.startswith("com/ro/json/"):
+                        continue
+                    dst.writestr(info, src.read(info))
+        write_bytes(aar_path, rewrite_zip(aar, {"classes.jar": buf.getvalue()}))
 
     else:
         raise SystemExit(f"[FAIL] 未知变异：{mid}")

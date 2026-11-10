@@ -64,6 +64,25 @@ EXPECTED_AAR_ENTRIES = {
 EXCLUDED_PREFIXES = ("com/ro/golden/",)
 KOTLIN_PREFIX = "kotlin/"
 
+# AAR 里 `classes.jar` 的**包集合**（清单要穷尽，不能只断言「该有的在」）。
+#
+#   · `com/ro/core/**`    —— 端上 Core 本体
+#   · `com/ro/adapter/**` —— 适配器 SPI（Core 的公开 API 直接暴露 SPI 类型）
+#   · `com/ro/json/**`    —— Core 在用的迷你 JSON 解析器（**运行时真依赖**，
+#                            `TelemetryEvent` / `CrashCircuitBreaker` /
+#                            `RemotePolicy` 都在用）
+#
+# ⚠️ **为什么必须穷尽**：只断言「该有的在、不该有的不在」的话，
+#    组装器将来**多塞**一个包（某个测试工具、某个第三方库），
+#    门禁照样绿 —— 而那个包会**跟着客户走**，客户那边既不知道它是什么，
+#    也没法删（它被 Core 引用着）。
+#    → 清单之外的包一律判红，要加就**改清单**（一次有意识的动作）。
+EXPECTED_AAR_PACKAGES = (
+    "com/ro/adapter",
+    "com/ro/core",
+    "com/ro/json",
+)
+
 
 class CheckError(RuntimeError):
     """核对失败 —— 一律致命。"""
@@ -201,6 +220,43 @@ def check_aar(report: Report, aar: bytes, android_package: str) -> dict[str, int
         not dupes,
         "适配器 SPI 在 classpath 上只有一份定义",
         f"重复的 class：{dupes[:5]}",
+    )
+    # ---- 清单 ①：不许有清单外的包 -------------------------------------------
+    #
+    # ⚠️ **为什么要有这条**：只断言「该有的在、不该有的不在」的话，
+    #    组装器将来**多塞**一个包（某个测试工具、某个第三方库），
+    #    门禁照样绿 —— 而那个包会**跟着客户走**，客户既不知道它是什么，
+    #    也删不掉（它被 Core 引用着）。
+    #    → 清单之外的包一律判红，要加就**改清单**（一次有意识的动作）。
+    #
+    # ⚠️ 为什么**先过滤** golden / kotlin：不然「混进 golden」会同时触发
+    #    「清单外」这条 → 一条缺陷红两条 → 判据不可用
+    #    （每条负向用例都必须断言只红一条）。
+    allowed = [
+        n
+        for n in class_names
+        if not n.startswith(EXCLUDED_PREFIXES) and not n.startswith(KOTLIN_PREFIX)
+    ]
+    # 只取**顶层包**（`com/ro/<x>`）—— Core 内部有子包（`com/ro/core/govern` 等），
+    # 那不是「多出来的包」。
+    top_packages = sorted({"/".join(n.split("/")[:3]) for n in allowed})
+    extra = [p for p in top_packages if p not in EXPECTED_AAR_PACKAGES]
+    report.check(
+        not extra,
+        "classes.jar 里没有清单外的包",
+        f"多出来的是 {extra} —— 清单外的包会**跟着客户走**"
+        f"（客户既不知道它是什么，也删不掉）",
+    )
+
+    # ---- 清单 ②：`com/ro/json` 必须在 ----------------------------------------
+    #
+    # 它是 Core 的**运行时真依赖**（`TelemetryEvent` / `CrashCircuitBreaker` /
+    # `RemotePolicy` 都在用），却**不在**上面那两条「含什么」的断言覆盖范围内 ——
+    # 少了它，构建期**看不出来**，客户那边是**运行时** NoClassDefFoundError。
+    report.check(
+        "com/ro/json" in top_packages,
+        "classes.jar 含 com/ro/json（Core 的运行时真依赖）",
+        "少了它 → 客户那边运行时 NoClassDefFoundError（构建期看不出来）",
     )
     return {"classes": len(class_names), "spi": len(spi)}
 
