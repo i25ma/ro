@@ -103,6 +103,10 @@ CMD_SEP_RE = re.compile(
 )
 TOKEN_RE = re.compile(r"(\"[^\"]*\"|'[^']*'|\S+)")
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# 变量引用（`$VAR` / `${VAR}`）—— 用于「**变量间接**执行 `.sh`」的判定
+VAR_REF_RE = re.compile(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$")
+# 赋值（用来记「哪个变量被赋成了 `.sh` 路径」）
+SH_ASSIGN_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 # 命令位置上的**前缀词** —— 它们自己不是命令，真正被跑的是后面的那个词。
 PREFIX_WORDS = (
     "then", "do", "else", "elif", "if", "while", "until", "!", "exec",
@@ -166,8 +170,11 @@ def _split_commands(line: str) -> list[str]:
     return parts
 
 
-def direct_exec_commands(line: str) -> list[str]:
-    """返回该行里「被直接执行」的 `.sh` 命令词。"""
+def direct_exec_commands(line: str, sh_vars: set[str] | None = None) -> list[str]:
+    """返回该行里「被直接执行」的 `.sh` 命令词。
+
+    `sh_vars` = 本文件里**被赋成 `.sh` 路径**的变量名集合。
+    """
     hits: list[str] = []
     for part in _split_commands(line):
         s = part.strip()
@@ -192,8 +199,24 @@ def direct_exec_commands(line: str) -> list[str]:
         if not wm:
             continue
         word = wm.group(1)
-        if word.strip("\"'").endswith(".sh"):
+        bare = word.strip("\"'")
+        if bare.endswith(".sh"):
             hits.append(word)
+            continue
+        # ---- 变量间接执行 `.sh` -------------------------------------------
+        # ⚠️ **这一段是 2026-11-10 实踩出来的**：
+        #    `GRADLE_WRAPPER="$ROOT/adapters/gradlew.sh"` + `"$GRADLE_WRAPPER" --project-dir ...`
+        #    —— 命令词是**变量**，字面量判据**看不见它** →
+        #    ubuntu runner 上直接 `Permission denied`（.sh 是 100644，没有可执行位），
+        #    而门禁**全绿**。
+        #    → 所以先把「被赋成 `.sh` 路径的变量」记下来，
+        #      再看命令位置上的词是不是它们。
+        if sh_vars:
+            vm = VAR_REF_RE.match(bare)
+            if vm and vm.group(1) in sh_vars:
+                # 把**指向哪个脚本**一起报出来 —— 否则读者只看到一个变量名，
+                # 还得自己去翻赋值才知道它是什么。
+                hits.append("%s → %s" % (word, sh_vars[vm.group(1)]))
     return hits
 
 
@@ -342,11 +365,40 @@ def collect(root: str) -> list[tuple[str, int, str, str]]:
     return hits
 
 
+def note_sh_assignment(line: str, sh_vars: dict[str, str]) -> None:
+    """记下「被赋成 `.sh` 路径」的变量名 → 它指向的那个路径。
+
+    为什么要记：命令词写成 `"$GRADLE_WRAPPER"` 时，字面量判据看不见 `.sh` ——
+    而它**确实**是在直接执行一个 100644 的脚本（Linux runner 上 = Permission denied）。
+    """
+    m = SH_ASSIGN_RE.match(line)
+    if not m:
+        return
+    value = m.group(2).strip()
+    value = value.rstrip("\\").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    if value.endswith(".sh"):
+        sh_vars[m.group(1)] = value
+
+
 def collect_direct_exec(root: str) -> list[tuple[str, int, str, str]]:
-    """「直接执行 `.sh`」的命中点。"""
+    """「直接执行 `.sh`」的命中点。
+
+    ⚠️ **变量间接也算**（2026-11-10 实踩）：只认字面量 `.sh` 时，
+       `GRADLE_WRAPPER="...gradlew.sh"` + `"$GRADLE_WRAPPER" ...` 能从门禁底下穿过去，
+       而它在 ubuntu runner 上就是 `Permission denied`。
+    """
     hits: list[tuple[str, int, str, str]] = []
+    sh_vars: dict[str, str] = {}
+    current_where: str | None = None
     for where, lineno, line in iter_code_lines(root):
-        for word in direct_exec_commands(line):
+        if where != current_where:
+            # 换文件了 → 变量作用域重置
+            current_where = where
+            sh_vars = {}
+        note_sh_assignment(line, sh_vars)
+        for word in direct_exec_commands(line, sh_vars):
             hits.append((where, lineno, word, line.strip()))
     return hits
 

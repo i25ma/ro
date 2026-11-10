@@ -133,12 +133,20 @@ ro_pass "结构对账通过"
 #
 # 走仓库自带的转发脚本（它负责挑 JDK 17 与 Gradle）——
 # **不要**在这里自己拼 gradle 命令行：那份「挑工具链」的逻辑只该有一处。
+#
+# ⚠️ **POSIX 上必须经 `sh` 调用，不能直接执行** ——
+#    仓里的 `.sh` 一律是 **100644**（**没有可执行位**：`git add` 不会补 +x），
+#    直接执行在 ubuntu / macOS runner 上就是一句 `Permission denied`（退出码 126）
+#    → 这一格必挂，而失败形态是「权限」，看着像「环境没配好」，真因是执行位。
+#    Windows 的 `.cmd` 不受执行位影响，照旧直接执行。
 case "$(uname -s 2>/dev/null || echo unknown)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     GRADLE_WRAPPER="$ADAPTERS_DIR/gradlew.cmd"
+    GRADLE_RUN=""
     ;;
   *)
     GRADLE_WRAPPER="$ADAPTERS_DIR/gradlew.sh"
+    GRADLE_RUN="sh"
     ;;
 esac
 if [ ! -f "$GRADLE_WRAPPER" ]; then
@@ -153,7 +161,7 @@ GRADLE_LOG="$TMP_DIR/gradle.log"
 ro_info "跑适配器层全量测试（gradle roTestAll：conformance 套件 + 全部适配器单测） ..."
 ro_note "wrapper: $(ro_rel "$GRADLE_WRAPPER")"
 set +e
-"$GRADLE_WRAPPER" --project-dir "$(to_native_path "$ADAPTERS_DIR")" \
+$GRADLE_RUN "$GRADLE_WRAPPER" --project-dir "$(to_native_path "$ADAPTERS_DIR")" \
   --no-daemon --console=plain roTestAll >"$GRADLE_LOG" 2>&1
 GRADLE_RC=$?
 set -e

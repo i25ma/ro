@@ -133,12 +133,20 @@ fi
 ro_info "Android SDK：$ANDROID_SDK"
 
 # Gradle 走仓里的转发脚本（它负责挑 JDK 17 与 Gradle、核对 Gradle 版本）。
+#
+# ⚠️ **POSIX 上必须经 `sh` 调用，不能直接执行** ——
+#    仓里的 `.sh` 一律是 **100644**（**没有可执行位**），
+#    直接执行在 ubuntu / macOS runner 上就是 `Permission denied`（退出码 126）
+#    → 探针这一格必挂，而失败形态是「权限」，看着像「环境没配好」。
+#    Windows 的 `.cmd` 不受执行位影响，照旧直接执行。
 case "$(uname -s 2>/dev/null || echo unknown)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     GRADLE_WRAPPER="$ROOT/adapters/gradlew.cmd"
+    GRADLE_RUN=""
     ;;
   *)
     GRADLE_WRAPPER="$ROOT/adapters/gradlew.sh"
+    GRADLE_RUN="sh"
     ;;
 esac
 if [ ! -f "$GRADLE_WRAPPER" ]; then
@@ -161,7 +169,7 @@ ro_info "④ 真编译 + 真 dex（探针工程：${PROBE_REL}）..."
 set +e
 PROBE_OUT="$WORK/probe.log"
 ANDROID_HOME="$ANDROID_SDK" ANDROID_SDK_ROOT="$ANDROID_SDK" \
-  "$GRADLE_WRAPPER" --project-dir "$PROBE_TMP" --no-daemon --console=plain \
+  $GRADLE_RUN "$GRADLE_WRAPPER" --project-dir "$PROBE_TMP" --no-daemon --console=plain \
   :app:assembleDebug >"$PROBE_OUT" 2>&1
 PROBE_RC=$?
 set -e

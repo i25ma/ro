@@ -74,14 +74,23 @@ ro_info "发布版本（真源：Cargo.toml）：${RO_VERSION}"
 #
 # 走仓库自带的转发脚本（它负责挑 JDK 17 与 Gradle、核对 Gradle 版本）——
 # **不要**在这里自己拼 gradle 命令行：那份「挑工具链」的逻辑只该有一处。
+#
+# ⚠️ **POSIX 上必须经 `sh` 调用，不能直接执行** ——
+#    仓里的 `.sh` 一律是 **100644**（**没有可执行位**：`git add` 不会补 +x），
+#    直接执行在 ubuntu / macOS runner 上就是一句 `Permission denied`（退出码 126）
+#    → **Android 发布件根本产不出来**，而失败形态是「权限」，
+#    看着像「环境没配好」，真因是执行位。
+#    Windows 的 `.cmd` 不受执行位影响，照旧直接执行。
 case "$(uname -s 2>/dev/null || echo unknown)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     CORE_GRADLE="$CORE_DIR/gradlew.bat"
     ADAPTERS_GRADLE="$ADAPTERS_DIR/gradlew.cmd"
+    GRADLE_RUN=""
     ;;
   *)
     CORE_GRADLE="$CORE_DIR/gradlew"
     ADAPTERS_GRADLE="$ADAPTERS_DIR/gradlew.sh"
+    GRADLE_RUN="sh"
     ;;
 esac
 for g in "$CORE_GRADLE" "$ADAPTERS_GRADLE"; do
@@ -99,7 +108,7 @@ done
 #    **解析后**的 runtimeClasspath —— 写死它 = 迟早漂移，
 #    而漂移之后的失败形态是客户那边运行时 `NoSuchMethodError`。
 ro_info "构建端上 Core（core/kotlin）..."
-if ! "$CORE_GRADLE" --project-dir "$CORE_DIR" --no-daemon --console=plain \
+if ! $GRADLE_RUN "$CORE_GRADLE" --project-dir "$CORE_DIR" --no-daemon --console=plain \
       :ro-core:build roPublishMetadata; then
   ro_fail "端上 Core 构建失败"
   exit 1
@@ -111,7 +120,7 @@ fi
 # （`HostExecutor` 的构造参数就是 `RoAdapterFactory`），
 # 而主渠道（Unity 丢进 `Assets/Plugins/Android/`）**没有任何依赖解析**。
 ro_info "构建适配器 SPI（adapters/adapter-api）..."
-if ! "$ADAPTERS_GRADLE" --project-dir "$ADAPTERS_DIR" --no-daemon --console=plain \
+if ! $GRADLE_RUN "$ADAPTERS_GRADLE" --project-dir "$ADAPTERS_DIR" --no-daemon --console=plain \
       :adapter-api:jar; then
   ro_fail "适配器 SPI 构建失败"
   exit 1

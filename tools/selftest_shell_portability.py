@@ -240,6 +240,26 @@ MUTATIONS = [
         False,
         [],
     ),
+    (
+        "M14 变量间接执行 `.sh`（2026-11-10 实踩：字面量判据从门禁底下穿过去）",
+        # ⚠️ 这就是本轮真踩的那一类：`GRADLE_WRAPPER="...gradlew.sh"` + `"$GRADLE_WRAPPER" ...`
+        #    —— 命令词是**变量**，只看字面量的门禁**看不见它** →
+        #    ubuntu runner 上直接 `Permission denied`（.sh 是 100644，没有可执行位），
+        #    而门禁**全绿**。
+        ("append", {"path": SHELL_TARGET,
+                    "block": 'PROBE_WRAPPER="$SCRIPT_DIR/assemble-static-lib.sh"\n'
+                             '"$PROBE_WRAPPER" --probe'}),
+        True,
+        [SHELL_TARGET.replace(os.sep, "/"), "assemble-static-lib.sh"],
+    ),
+    (
+        "M15 对照：变量间接但经 `sh` 调用必须放行",
+        ("append", {"path": SHELL_TARGET,
+                    "block": 'PROBE_WRAPPER="$SCRIPT_DIR/assemble-static-lib.sh"\n'
+                             'sh "$PROBE_WRAPPER" --probe'}),
+        False,
+        [],
+    ),
 ]
 
 
