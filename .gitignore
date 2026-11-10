@@ -40,6 +40,14 @@ __pycache__/
 plan.bin
 !golden/**/*.bin
 
+# 发布件的构建输出目录
+#   · CI 的 build 作业把 ro-cli 二进制放这里（`ci.yml` / `release.yml`）
+#   · `scripts/build-xcframework.sh` 把 XCFramework 放这里（macOS）
+#   · `scripts/build-android-artifacts.sh` 把 AAR 与 Maven 布局包放这里
+# 它是**产物目录**，不是源码 —— 不忽略的话，本地跑一次构建工作区就永远脏，
+# 而「工作区脏」会让人分不清「哪些改动是我要提交的」。
+/dist/
+
 # IDE
 .idea/
 .vscode/
