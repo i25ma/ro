@@ -734,6 +734,60 @@ jobs:
         run: bash scripts/check-onboarding-docs.sh
 
   # ---------------------------------------------------------------------------
+  # android-artifact —— Android 端上 Core 发布件（AAR + Maven 布局包）
+  #
+  # ⚠️ **它为什么必须独立成作业**，不能塞进 `kotlin` 那一格：
+  #    `kotlin` 那一格跑的是 `core/kotlin` 的**纯 JVM** 构建；
+  #    这一格还要**造一个 AGP 工程把 AAR 吃下去**（消费探针），
+  #    那需要 Android SDK + AGP。混在一起 → Android SDK 的问题会
+  #    **伪装成** Core 构建失败，排查时被引到错误的方向。
+  #
+  # ⚠️ `RO_REQUIRE_ANDROID_SDK=1`：CI runner 上没有 Android SDK 是 runner 的问题，
+  #    不是环境限制 → 按**失败**处理。
+  #    否则这一格会「假绿」——而「没跑」伪装成「跑过了」正是本仓反复吃亏的形状。
+  # ---------------------------------------------------------------------------
+  android-artifact:
+    name: android artifact
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Gradle 版本从**唯一真源**读（与 rust-toolchain.toml 同一套路）。
+      - name: 读取 Gradle 版本（唯一真源：adapters/gradle-version.txt）
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < adapters/gradle-version.txt)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::adapters/gradle-version.txt 的内容不是合法版本号：${version}"
+            exit 1
+          fi
+          echo "RO_GRADLE_VERSION=${version}" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: ${{ env.RO_GRADLE_VERSION }}
+      # ⚠️ runner 镜像里预装的 SDK **版本会漂** —— 消费探针要的是
+      #    compileSdk 35 + build-tools 35，缺了就补上。
+      - name: 准备 Android SDK（消费探针需要 platform 35 + build-tools 35）
+        run: |
+          set -euo pipefail
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          else
+            echo "::warning::PATH 上没有 sdkmanager —— 依赖 runner 镜像里预装的 SDK"
+          fi
+      - name: Android 发布件门禁（产出 / 回读核对 / 变异自检 / AGP 消费）
+        env:
+          RO_REQUIRE_ANDROID_SDK: '1'
+        run: bash scripts/check-android-artifact.sh
+
+  # ---------------------------------------------------------------------------
   # 5. 跨平台确定性：同一份 YAML → 三平台产出同一份 plan.bin
   # ---------------------------------------------------------------------------
   determinism-build:

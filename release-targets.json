@@ -50,11 +50,16 @@
       "desc": "Apple 渠道：macOS 与 iOS。Apple 专属工具链（Xcode / SwiftPM / ditto）**只允许**出现在本渠道的产物上 —— 它们是 Apple 渠道的特权，不得外溢到通用渠道。",
       "platforms": ["macos", "ios"],
       "exclusive_tools": ["xcode", "swiftpm", "ditto"]
+    },
+    "android": {
+      "desc": "Android 渠道：端上 Core（AAR）与它的 Maven 布局包。**不需要任何凭据** —— 走 GitHub Release 附件（匿名可拉），而不是 Maven registry：GitHub Packages 的 Maven 仓库不支持匿名拉取（公开包也要 PAT），Maven Central 需要 Sonatype 账号 + 域名验证（那是商务动作，不是本仓能自己闭合的）。",
+      "platforms": ["android"],
+      "exclusive_tools": []
     }
   },
   "group_note": "同一次 tag 发布只有一个 Release，因此产物之间存在「发布目标」上的先后顺序 —— 那是共享目的地，不是环境依赖。环境依赖只由 `requires` 决定。",
   "runner_capabilities": {
-    "ubuntu-latest": ["rust-toolchain:stable", "tar"],
+    "ubuntu-latest": ["rust-toolchain:stable", "tar", "jdk:17", "gradle"],
     "windows-latest": ["rust-toolchain:stable", "tar"],
     "macos-latest": ["rust-toolchain:stable", "tar", "xcode", "swiftpm", "ditto"]
   },
@@ -217,6 +222,47 @@
       "published_by": "collect",
       "verified_by": "verify",
       "note": "本机（Windows 开发机）**不构建**它 —— 它只在 macOS CI 上产出。本机的门禁 `check-xcframework.sh` 只做**不需要 Xcode** 的静态核对，产物字节由 macOS CI 闭合。`required: false` 表示它是**可缺席**产物：Xcode 出问题时 CLI 照发，它只是缺席而不是失败 —— 缺席时 verify job 跳过它，不算验签失败。"
+    },
+    {
+      "id": "ro-core-android-aar",
+      "kind": "aar",
+      "channel": "android",
+      "platform": "android",
+      "target": "android-jvm17",
+      "runner": "ubuntu-latest",
+      "requires": ["jdk:17", "gradle"],
+      "built_by": "android",
+      "artifact": "release-ro-core-android",
+      "archive": "ro-core-android.aar",
+      "archive_format": "aar",
+      "binary": "ro-core-android.aar",
+      "required": false,
+      "published_by": "collect",
+      "verified_by": "verify",
+      "android_package": "com.ro.core",
+      "maven": {
+        "group_id": "com.ro.core",
+        "artifact_id": "ro-core-android"
+      },
+      "note": "端上 Core 的 AAR（**自组装**：纯 JVM 的 Core 编译产物 + 适配器 SPI，用确定性 zip 拼成 AAR，不引入 Android SDK 作为构建前提）。**不含** kotlin-stdlib —— AAR 里的 jar 会被原样塞进客户 App 的 classpath，客户自己的 kotlin-stdlib 会与它重复定义 → AGP 报 `Duplicate class` 直接构建失败；所以 stdlib 走 Maven POM 的依赖声明。**不含**冻结向量的 runner（`com.ro.golden`，那是门禁工具，不是端上运行时）。`required: false` 与 XCFramework 同理：Android 产物建不成时 CLI 照发。"
+    },
+    {
+      "id": "ro-core-android-maven",
+      "kind": "maven-repo",
+      "channel": "android",
+      "platform": "android",
+      "target": "android-jvm17",
+      "runner": "ubuntu-latest",
+      "requires": ["jdk:17", "gradle"],
+      "built_by": "android",
+      "artifact": "release-ro-core-android-maven",
+      "archive": "ro-core-android-maven.zip",
+      "archive_format": "zip",
+      "binary": "ro-core-android-maven.zip",
+      "required": false,
+      "published_by": "collect",
+      "verified_by": "verify",
+      "note": "**Maven 布局**的本地仓库（标准 `groupId/artifactId/version/` 结构，内含 AAR 与 POM）。客户解压后 `maven { url = uri(\"file://...\") }` 即可用 —— **不需要任何凭据**。这是「GitHub Packages 不能匿名拉」与「Maven Central 要商务动作」之间唯一能由本仓自己闭合的接法。"
     }
   ],
   "toolchain_notes": {
@@ -224,6 +270,8 @@
     "tar": "归档用。Linux runner 是 GNU tar，Windows / macOS runner 是 bsdtar —— 两者都支持 `-czf`，所以归档命令在三个平台上**逐字相同**。这也是 Windows 端不再需要 `python` 打包的原因。",
     "xcode": "**只有** macOS runner 自带，且**只有** apple 渠道的产物可以声明它。",
     "swiftpm": "随 Xcode 提供。只有 apple 渠道的 iOS 产物需要。",
-    "ditto": "macOS 自带。XCFramework 打包用它 —— 它保留符号链接与目录结构，zip 会把 framework 压坏。"
+    "ditto": "macOS 自带。XCFramework 打包用它 —— 它保留符号链接与目录结构，zip 会把 framework 压坏。",
+    "jdk:17": "GitHub 的 ubuntu runner 预装 Temurin JDK 17；CI 另用 `actions/setup-java@v4` 钉死版本。端上 Core 与适配器层都要求 JDK 17+（`adapters/build.gradle.kts` 里那道闸门对 core/kotlin 同样生效）。",
+    "gradle": "**唯一真源**是 `adapters/gradle-version.txt`（CI 从它读版本号再装 Gradle）。本仓**不提供 gradle wrapper** —— wrapper jar 无法在离线环境可靠生成，所以是转发脚本（`gradlew` / `gradlew.sh` / `gradlew.cmd`）负责找本机的 Gradle。"
   }
 }

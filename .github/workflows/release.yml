@@ -391,6 +391,139 @@ jobs:
           retention-days: 30
 
   # ---------------------------------------------------------------------------
+  # 1b. Android 端上 Core（AAR + Maven 布局包）
+  #
+  #     **软依赖**：Android 产物建成时它进 Release、进 SHA256SUMS、进 provenance；
+  #     建不成时（gradle / JDK 出问题）**CLI 照发**。
+  #     与 XCFramework 同理 —— 理由见 `release-targets.json` 的渠道模型：
+  #     某一类产物的构建环境不得成为其它产物发布的前置条件。
+  #
+  #     产物：
+  #       · ro-core-android.aar         端上 Core 的 AAR（Unity 直接丢进
+  #                                    `Assets/Plugins/Android/`）
+  #       · ro-core-android-maven.zip   Maven 布局的本地仓库（`groupId/artifactId/version/`）
+  #
+  #     ⚠️ **为什么走 GitHub Release 附件而不是 Maven registry**：
+  #       · GitHub Packages 的 Maven 仓库**不支持匿名拉取**（公开包也要 PAT）——
+  #         「加一行坐标就能装上」这条路在它那里是**断的**；
+  #       · Maven Central 需要 Sonatype 账号 + 域名验证 —— 那是**商务动作**，
+  #         本仓自己闭合不了。
+  #     → 而 Release 附件是**匿名可拉**的（与既有 install.sh / ro-cli 同一套形状）。
+  #       Maven 布局包让客户解压后 `maven { url = uri("file://...") }` 就能用，
+  #       **不需要任何凭据**。
+  # ---------------------------------------------------------------------------
+  android:
+    name: 构建 Android 端上 Core
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # cosign keyless 签名需要 OIDC token
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Gradle 版本从**唯一真源**读（与 rust-toolchain.toml 同一套路）。
+      # 读不出来 / 格式不对 → **硬失败**：版本定不下来，后面每一格的结论都不可信。
+      - name: 读取 Gradle 版本（唯一真源：adapters/gradle-version.txt）
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < adapters/gradle-version.txt)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::adapters/gradle-version.txt 的内容不是合法版本号：${version}"
+            exit 1
+          fi
+          echo "RO_GRADLE_VERSION=${version}" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: ${{ env.RO_GRADLE_VERSION }}
+      # 产出脚本自带**产物自检**（结构 / 内容 / 坐标 / 版本 / 确定性）——
+      # 少一项就当场失败，而不是把坏产物发出去。
+      - name: 构建 Android 端上 Core 发布件
+        run: bash scripts/build-android-artifacts.sh
+      - name: 安装 cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          # ⚠️ **必须钉死 cosign 版本**（理由见 build 作业里的说明）。
+          cosign-release: 'v2.5.2'
+      - name: 准备私有期签名密钥（仅私有期）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$COSIGN_PRIVATE_KEY" > cosign.key
+      # ⚠️ 签名参数与通用渠道 / iOS 渠道**逐字一致** ——
+      #    差别只在 `--tlog-upload` 的值由可见性驱动（公开仓 true / 私有仓 false）。
+      #
+      # ⚠️ **不要写成 `for` 循环**：bundle 名与被签名的文件必须是**逐字对应**的
+      #    两个字面量（`--bundle X.sigstore.json` + `X`）——
+      #    写成 `"${f}.sigstore.json"` 配 `"$f"` 时，发布计划门禁**无法核对**
+      #    两者是不是同一个文件，于是**签名与验签对不上**这件事没人拦得住。
+      #    （那正是「验签侧在 Release 上找不到 bundle」的最短路径。）
+      - name: cosign 签名（公开仓：keyless + 透明日志）
+        if: env.REPO_IS_PUBLIC == 'true'
+        run: |
+          set -euo pipefail
+          cd dist/android
+          cosign sign-blob --yes \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            --bundle ro-core-android.aar.sigstore.json \
+            ro-core-android.aar
+          cosign sign-blob --yes \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            --bundle ro-core-android-maven.zip.sigstore.json \
+            ro-core-android-maven.zip
+      - name: cosign 签名（私有仓：仓库自有密钥 + 不写透明日志）
+        if: env.REPO_IS_PUBLIC != 'true'
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd dist/android
+          # ⚠️ 私钥在**工作区根**（准备密钥那一步写在那里），
+          #    而这里 `cd` 到了 `dist/android` → 相对路径要**上溯两级**。
+          #    写成 `../cosign.key` 会指向 `dist/cosign.key`（不存在）
+          #    → 私有期签名必然失败，而**失败形态是「找不到私钥」**，
+          #    看起来像「密钥没配好」，真因是路径层级算错了一级。
+          cosign sign-blob --yes \
+            --key ../../cosign.key \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            --bundle ro-core-android.aar.sigstore.json \
+            ro-core-android.aar
+          cosign sign-blob --yes \
+            --key ../../cosign.key \
+            --tlog-upload="$REPO_IS_PUBLIC" \
+            --bundle ro-core-android-maven.zip.sigstore.json \
+            ro-core-android-maven.zip
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          # 命名沿用 release-* 前缀：collect job 的 pattern 就是 release-*，
+          # 所以产物齐的时候它会自动进汇总 → provenance → GitHub Release 这条链。
+          #
+          # ⚠️ **签名 bundle 要一起传** —— verify job 是从 **Release 上**下载
+          #    产物再验签的（必须验的是发布出去的那一份），
+          #    bundle 不在 Release 里 → 验签作业必然失败。
+          name: release-ro-core-android
+          path: |
+            dist/android/ro-core-android.aar
+            dist/android/ro-core-android.aar.sigstore.json
+          retention-days: 30
+      - name: 上传 Maven 布局包
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ro-core-android-maven
+          path: |
+            dist/android/ro-core-android-maven.zip
+            dist/android/ro-core-android-maven.zip.sigstore.json
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
   # 2. 汇总产物 + 生成 SHA256SUMS + 准备 provenance 的 subjects
   #
   #     ⚠️ **`needs` 里有 xcframework，但它**不是**硬依赖。**
@@ -408,7 +541,7 @@ jobs:
   # ---------------------------------------------------------------------------
   collect:
     name: 汇总产物与校验和
-    needs: [build, xcframework]
+    needs: [build, xcframework, android]
     if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -451,7 +584,10 @@ jobs:
           # 处置：`nullglob` 让不匹配的 glob 变成**空**（而不是原样传下去），
           # 然后**只对真实存在的文件**算 —— 少一个可选产物只是少一条清单项。
           shopt -s nullglob
-          files=(*.tar.gz *.zip sbom.cdx.json)
+          # ⚠️ **`*.aar` 也要算进去** —— Android 的端上 AAR 是**发布产物**，
+          #    它必须和二进制一样被 SHA256SUMS 覆盖、被签名、被 provenance 覆盖。
+          #    漏了它 → 客户拿到的 AAR **没有任何完整性凭据**。
+          files=(*.tar.gz *.zip *.aar sbom.cdx.json)
 
           # 必发产物（`required: true`）一个都不能少。
           # 清单来自 **release-targets.json**（真源），**不在这里写死计数** ——
@@ -477,9 +613,18 @@ jobs:
           cat SHA256SUMS
 
           # 可选产物缺席时**明确说出来** —— 静默缺席会让人以为「清单里就是全部了」。
-          if ! printf '%s\n' "${files[@]}" | grep -q '\.zip$'; then
-            echo "::notice::iOS XCFramework 缺席（release-targets.json 声明 required: false）—— CLI 照发；整条流水线仍会因 xcframework 作业红而标红"
-          fi
+          #
+          # ⚠️ **按归档名逐个判，而不是按扩展名判**：
+          #    扩展名会撞车 —— `*.zip` 现在同时可能是 iOS 的 XCFramework 归档
+          #    与 Android 的 Maven 布局包。按扩展名判会在
+          #    「XCFramework 缺席、但 Maven 包在场」时**静默地不说**，
+          #    而那正是最该说话的时候（iOS 产物真的没打出来）。
+          optional_archives="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print("\n".join(a["archive"] for a in d["artifacts"] if not a.get("required")))' ../release-targets.json | tr -d '\r')"
+          for name in $optional_archives; do
+            if [ ! -f "$name" ]; then
+              echo "::notice::可选产物缺席：${name}（release-targets.json 声明 required: false）—— 其余产物照发；整条流水线仍会因对应作业红而标红"
+            fi
+          done
       - name: 生成 provenance subjects
         id: subjects
         run: |
@@ -662,6 +807,12 @@ jobs:
             required: true
           - asset: ro-core-ios-xcframework
             archive: RoCoreC.xcframework.zip
+            required: false
+          - asset: ro-core-android-aar
+            archive: ro-core-android.aar
+            required: false
+          - asset: ro-core-android-maven
+            archive: ro-core-android-maven.zip
             required: false
     defaults:
       run:

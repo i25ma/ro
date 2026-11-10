@@ -47,6 +47,7 @@
 #  33. check-adapters-conformance.sh      适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
 #  34. check-unity-platform-compile.sh     平台桥接真编译 硬门禁（iOS / Android 两个平台桥接真编译 + 变异自检）
 #  35. check-onboarding-docs.sh            接入文档对账    硬门禁（文档 ↔ 实现：ro-cli 语法 / SPM product / Gradle 坐标 / 仓库地址 / 符号 / 链接 / 占位符 + 变异自检）
+#  36. check-android-artifact.sh           Android 发布件  硬门禁（产出 / 回读核对 / 变异自检 / AGP 真消费）
 #
 # 退出码
 # ------
@@ -219,6 +220,14 @@ run_one "check-unity-platform-compile.sh" "Unity 平台桥接真编译（iOS / A
 # 2026-11-06 照着文档真跑，当场抓到 7 类缺陷（5 类「照抄必失败」）。
 # 这道门禁把其中可机械判定的那部分变成必然报红。
 run_one "check-onboarding-docs.sh" "客户接入文档 ↔ 实现对账"
+# Android 端上 Core 的发布件：产出 → 回读核对 → 变异自检 → **真的被 AGP 消费**。
+#
+# ⚠️ 为什么要单列成一项，而不只是「产出脚本跑通」：
+#    「AAR 的 zip 结构看起来对」**不等于**「AGP 能吃下它」——
+#    manifest 少 `package`、aar-metadata 写了 `minAgpVersion`、
+#    classes.jar 里混进 kotlin-stdlib，这三个都只有在**真被消费**时才现形，
+#    而三个的失败形态都长在**客户那边**（装不上 / 构建失败）。
+run_one "check-android-artifact.sh" "Android 发布件 ↔ 产出 / 核对 / 消费"
 # Shell 可移植性：变量引用紧跟非 ASCII 字符 → bash 把那个字符吃进变量名 →
 # `set -u` 报 unbound variable。**本机 Git Bash 抓不到**（四种 locale 都不炸），
 # 只有 macOS runner 会 → 只能静态扫。带守卫自检（注入缺陷必须被抓到）。

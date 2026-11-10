@@ -144,8 +144,10 @@ def extract_step_run(text: str, step_name: str) -> str:
 # -----------------------------------------------------------------------------
 # 搭暂存目录
 # -----------------------------------------------------------------------------
-def build_tree(repo: str, tmp: str, archives: list[str], with_zip: bool) -> None:
-    """搭一个「dist 里只有必发归档」的暂存目录。
+def build_tree(
+    repo: str, tmp: str, archives: list[str], optional: list[str] | None = None
+) -> None:
+    """搭一个暂存目录：`dist` 里放给定的归档（外加可选产物，若给了）。
 
     ⚠️ 归档**名字**来自 `release-targets.json`（真源）—— 不在测试里写死，
     否则改了产物名，这个自检就会「因为名字对不上而假绿/假红」。
@@ -164,11 +166,11 @@ def build_tree(repo: str, tmp: str, archives: list[str], with_zip: bool) -> None
             os.path.join(tmp, "dist", name), "w", encoding="utf-8", newline="\n"
         ) as fh:
             fh.write("placeholder\n")
-    if with_zip:
-        with io.open(
-            os.path.join(tmp, "dist", "RoCoreC.xcframework.zip"), "w",
-            encoding="utf-8", newline="\n"
-        ) as fh:
+    for name in optional or []:
+        path = os.path.join(tmp, "dist", name)
+        if os.path.isfile(path):
+            continue
+        with io.open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("placeholder\n")
 
 
@@ -231,7 +233,7 @@ def main(argv: list[str]) -> int:
     # --- 场景 1：可选产物缺席 → 必须仍然成功 ------------------------------
     tmp = tempfile.mkdtemp(prefix="ro-collect-")
     try:
-        build_tree(repo, tmp, required, with_zip=False)
+        build_tree(repo, tmp, required)
         code, out = run_script(script, tmp, tmp)
         if code != 0:
             failures.append(
@@ -258,16 +260,19 @@ def main(argv: list[str]) -> int:
     # --- 场景 2：可选产物在场（正对照）→ 必须成功且清单里有它 --------------
     tmp = tempfile.mkdtemp(prefix="ro-collect-")
     try:
-        build_tree(repo, tmp, required, with_zip=True)
+        build_tree(repo, tmp, required, optional=optional)
         code, out = run_script(script, tmp, tmp)
         manifest = read_manifest(tmp)
         if code != 0:
             failures.append("全部产物都在场时，生成 SHA256SUMS 的步骤却失败了")
             print("[FAIL] 场景 2（产物齐全）→ 步骤失败")
             print("      " + out[-1500:].replace("\n", "\n      "))
-        elif optional and not any(o in manifest for o in optional):
-            failures.append(f"产物齐全时清单里却没有可选归档：{optional}")
-            print("[FAIL] 场景 2 → 清单里没有可选归档")
+        elif optional and not all(o in manifest for o in optional):
+            # 每个可选归档都必须在清单里 —— 少一个就是
+            # 「产物发了出去，却没有任何完整性凭据」。
+            missing_optional = [o for o in optional if o not in manifest]
+            failures.append(f"产物齐全时清单里却没有可选归档：{missing_optional}")
+            print(f"[FAIL] 场景 2 → 清单里没有可选归档：{missing_optional}")
         else:
             print("[PASS] 场景 2（产物齐全）→ 步骤成功，清单含全部归档")
     finally:
@@ -284,7 +289,7 @@ def main(argv: list[str]) -> int:
         mutated = script.replace("shopt -s nullglob\n", "")
         tmp = tempfile.mkdtemp(prefix="ro-collect-")
         try:
-            build_tree(repo, tmp, required, with_zip=False)
+            build_tree(repo, tmp, required)
             code, out = run_script(mutated, tmp, tmp)
             if code == 0:
                 failures.append(
@@ -316,7 +321,7 @@ def main(argv: list[str]) -> int:
         )
         tmp = tempfile.mkdtemp(prefix="ro-collect-")
         try:
-            build_tree(repo, tmp, required, with_zip=False)
+            build_tree(repo, tmp, required)
             code, out = run_script(mutated, tmp, tmp)
             if code == 0:
                 failures.append(
