@@ -503,7 +503,7 @@ workflow 的 `run:` 块：命令位置上出现 `.sh` 路径 → 报红；`bash`
 （cmd.exe 按字节读 `.cmd`，LF-only 会被解析成乱码）→ **CRLF 才是正确状态**。
 → 所以例外清单**必须以 `.gitattributes` 为真源**，不能靠手抄一份例外表。
 
-新增第 24 项硬门禁 `scripts/check-byte-hygiene.sh`
+新增硬门禁 `scripts/check-byte-hygiene.sh`
 = `tools/check_byte_hygiene.py` + `tools/selftest_byte_hygiene.py`（**12 条用例**）。
 三条设计要点：
 
