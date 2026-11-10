@@ -12,10 +12,19 @@
 #
 # 脚本清单与「硬门禁」标记
 # ----------------------
+#   ⚠️ **下面的顺序就是实际执行顺序**（条件项单列在末尾）。
+#      `tools/check_gate_manifest.py` 把这份清单与脚本里的 `run_one` 调用
+#      **逐条对账** —— 清单与实际一旦漂移（新增门禁忘了登记 / 顺序对不上 /
+#      脚本根本不存在），门禁当场报红。
+#      → 所以**这份清单是机器校验的**：改它必须同时改 `run_one`，反之亦然。
+#      → 清单里的**序号是给人看的**，它必须等于该项所在的位置；
+#        新增一道门禁就把后面全部 +1 —— 所以别手抄序号，让机器算。
+#
+# ==== GATE-MANIFEST:BEGIN ====
 #   1. assert-no-cloud-reference.sh     断言 ③  硬门禁
 #   2. assert-no-dex-symbols.sh         断言 ①  硬门禁
 #   3. assert-no-hardcoded-decisions.sh 断言 ②  硬门禁
-#   4. 「私有仓复扫」脚本                断言 ④  硬门禁（无产物时 SKIP）
+#   4. assert-private-rescan.sh         断言 ④  硬门禁（无产物时 SKIP）
 #   5. check-spec-consistency.sh        规范一致性  硬门禁
 #   6. check-swift-static.sh             Swift 侧静态自洽  硬门禁
 #   7. check-telemetry-wire.sh           遥测线格式三方对账  硬门禁
@@ -24,30 +33,35 @@
 #  10. check-cocos-binding.sh           @ro/cocos 绑定包   硬门禁（跨端对账 + 常量四方对账 + 包契约 + 类型检查 + 变异自检）
 #  11. check-plan-vectors.sh            plan 解码向量     硬门禁（各端 ↔ 冻结契约 + 端际互比；缺工具链的端显式 SKIP）
 #  12. check-web-adapters.sh            Web 端适配器       硬门禁（三方对账 + 红线扫描 + 编排端到端 + 类型检查 + 变异自检）
-#  13. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
-#  14. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
-#  15. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
-#  16. check-c-abi.sh                   C ABI 四方对账      硬门禁（Swift ↔ C 头 ↔ Unity 头 ↔ .mm）
-#  17. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
-#  18. check-sbom.sh                    SBOM 一致性      硬门禁（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
-#  19. check-xcframework.sh             XCFramework 打包  硬门禁（契约 ↔ Package.swift ↔ CI 接线）
-#  20. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
-#  21. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
-#  22. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
-#  23. check-perf-gate-selftest.sh        性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
-#  24. check-unity-conformance.sh         Unity 静态一致性 硬门禁（检查项编号范围**不写死**，由脚本从检查器的 SUMMARY 行取）+ 检查器自检
-#  25. check-kotlin-coverage.sh           Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
-#  26. check-unity-telemetry.sh          Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
-#  27. check-shell-portability.sh         Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
-#  28. check-byte-hygiene.sh              字节卫生        硬门禁（编码 / 行尾 / 末尾换行 / 索引漂移 + 守卫自检）
-#  29. check-swift-build.sh               Swift 编译+测试 硬门禁（整包编译 + **全量**测试 + 空转判定 + 判定器自检）
-#  30. check-task-matrix.sh               任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
-#  31. check-naming.sh                    命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
-#  32. check-workflow-yaml.sh             workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
-#  33. check-adapters-conformance.sh      适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
-#  34. check-unity-platform-compile.sh     平台桥接真编译 硬门禁（iOS / Android 两个平台桥接真编译 + 变异自检）
-#  35. check-onboarding-docs.sh            接入文档对账    硬门禁（文档 ↔ 实现：ro-cli 语法 / SPM product / Gradle 坐标 / 仓库地址 / 符号 / 链接 / 占位符 + 变异自检）
-#  36. check-android-artifact.sh           Android 发布件  硬门禁（产出 / 回读核对 / 变异自检 / AGP 真消费）
+#  13. check-event-id.sh                event_id 跨端一致性  硬门禁（规范 ↔ 向量 ↔ Kotlin ↔ Swift）
+#  14. check-c-abi.sh                   C ABI 四方对账      硬门禁（Swift ↔ C 头 ↔ Unity 头 ↔ .mm）
+#  15. check-crash-native.sh            native 崩溃库对账   硬门禁（Java ↔ JNI ↔ 摘要向量 ↔ 单测）
+#  16. check-sbom.sh                    SBOM 一致性      硬门禁（SBOM ↔ Cargo.lock 覆盖度 ↔ 许可证）
+#  17. check-xcframework.sh             XCFramework 打包  硬门禁（契约 ↔ Package.swift ↔ CI 接线）
+#  18. check-release-plan.sh             发布计划        硬门禁（渠道模型 ↔ 处理逻辑一致 ↔ 环境需求声明）
+#  19. check-install-script.sh           在线安装器      硬门禁（两份入口 ↔ 声明 ↔ 端到端安装链）
+#  20. check-upload-protocol.sh          上传协议        硬门禁（公开规范 ↔ 客户端 payload 逐字段）
+#  21. perf-gate.sh                     性能闸门  硬门禁（无真机报告时 SKIP）
+#  22. check-perf-gate-selftest.sh      性能闸门自检    硬门禁（**闸门的失败路径**必须被执行过）
+#  23. check-unity-conformance.sh       Unity 静态一致性 硬门禁（检查项编号范围**不写死**，由脚本从检查器的 SUMMARY 行取）+ 检查器自检
+#  24. check-kotlin-coverage.sh         Kotlin 覆盖率     硬门禁（语句覆盖率棘轮；无 JaCoCo 时 SKIP）
+#  25. check-unity-telemetry.sh         Unity 遥测链路   硬门禁（四层对账 + 检查器自检）
+#  26. check-unity-platform-compile.sh  平台桥接真编译  硬门禁（iOS / Android 两个平台桥接真编译 + 变异自检）
+#  27. check-onboarding-docs.sh         接入文档对账    硬门禁（文档 ↔ 实现：ro-cli 语法 / SPM product / Gradle 坐标 / 仓库地址 / 符号 / 链接 / 占位符 + 变异自检）
+#  28. check-android-artifact.sh        Android 发布件  硬门禁（产出 / 回读核对 / 变异自检 / AGP 真消费）
+#  29. check-shell-portability.sh       Shell 可移植性   硬门禁（$VAR 不许紧跟多字节字符 + 守卫自检）
+#  30. check-byte-hygiene.sh            字节卫生        硬门禁（编码 / 行尾 / 末尾换行 / 索引漂移 + 守卫自检）
+#  31. check-swift-build.sh             Swift 编译+测试 硬门禁（整包编译 + **全量**测试 + 空转判定 + 判定器自检）
+#  32. check-task-matrix.sh             任务矩阵结构    硬门禁（47 行 / 分布行逐行一致 / 无表格断裂 / 无未转义竖线 + 检查器自检）
+#  33. check-naming.sh                  命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
+#  34. check-workflow-yaml.sh           workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
+#  35. check-adapters-conformance.sh    适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
+#  36. check-gate-manifest.sh           门禁清单对账    硬门禁（清单 ↔ 实际执行顺序 / 序号 / 登记 / 文档不写死编号 + 检查器自检）
+# ==== GATE-MANIFEST:END ====
+#
+# ==== GATE-MANIFEST-CONDITIONAL:BEGIN ====
+#  37. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
+# ==== GATE-MANIFEST-CONDITIONAL:END ====
 #
 # 退出码
 # ------
@@ -280,6 +294,13 @@ run_one "check-workflow-yaml.sh" "workflow 可解析（每个 workflow 都能被
 # ⚠️ **这道门禁之前不存在**：此前 32 项里**一项也没有**指向 `ro/adapters/` →
 #    第 5 个适配器建出来之后，它在 CI 里**完全没有任何保护**。
 run_one "check-adapters-conformance.sh" "适配器层 conformance（结构对账 + 套件真跑 + 空转判定 + 变异自检）"
+# 门禁清单 ↔ 实际执行顺序 对账（**总线自己的接线**）。
+#
+# ⚠️ 为什么排在最后：它对账的不是任何业务事实，而是**总线自己** ——
+#    头部那份清单必须与这里的 `run_one` 调用逐条对得上。
+#    它一旦报红，说明有人改了总线却没同步清单 —— 而那份清单是
+#    「人怎么知道会跑什么」的唯一入口。
+run_one "check-gate-manifest.sh" "门禁清单 ↔ 实际执行顺序对账"
 
 if [ -n "${RO_DETERMINISM_DIR:-}" ]; then
   run_one "check-determinism.sh" "跨平台确定性"

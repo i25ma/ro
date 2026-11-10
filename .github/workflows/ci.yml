@@ -485,6 +485,14 @@ jobs:
       #    ③ 单元格里出现未转义的 `|` → 状态列被挤到第二列。
       - name: 任务矩阵结构（分布行逐行一致 / 无表格断裂）+ 检查器自检
         run: bash scripts/check-task-matrix.sh
+      # 门禁总线自己的接线对账：头部那份「脚本清单」必须与 `run_one`
+      # 的实际调用逐条对得上（顺序 / 数量 / 条件项 / 脚本存在性 / 登记完整性），
+      # 而且**文档里不许把门禁编号写死** —— 编号必然漂，文档只能按脚本名指认。
+      #
+      # ⚠️ 2026-11-10 实测：头部清单当时已与实际执行顺序脱节，
+      #    台账里还有 10 处写死的编号（大半是错的），而**没有任何检查**发现过。
+      - name: 门禁清单 ↔ 实际执行顺序对账 + 检查器自检
+        run: bash scripts/check-gate-manifest.sh
       - name: 规范一致性（错误码 / 枚举表 / golden vectors）
         run: bash scripts/check-spec-consistency.sh
       - name: Swift 侧静态自洽（模块依赖 / 分隔符 / 跨端组件对等）
