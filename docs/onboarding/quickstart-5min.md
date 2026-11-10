@@ -119,7 +119,8 @@ dependencies {
 }
 ```
 
-> **AAR 里放了什么**：端上 Core（`com.ro.core.**`）+ 适配器 SPI（`com.ro.adapter.**`）。
+> **AAR 里放了什么**（**三个包，不多不少**）：端上 Core（`com.ro.core.**`）+
+> 适配器 SPI（`com.ro.adapter.**`）+ Core 在用的迷你 JSON 解析器（`com.ro.json.**`）。
 > **不含**冻结向量的 runner（那是门禁工具，不是端上运行时），
 > **也不含** kotlin-stdlib（原因见本节末尾）。
 >
@@ -135,23 +136,41 @@ dependencies {
 > 而 AAR 里**故意没有**打包 stdlib：客户工程自己带 Kotlin 时，**手工放的那份**会与客户那份
 > **重复定义** → AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics`
 > → **客户构建直接失败**。
-> stdlib 的版本**必须与 POM 里声明的一致**（照 `ro-core-android-0.1.0.pom` 里
-> `kotlin-stdlib` 的那个版本走，**不要写死版本号**），而且**只放一份**。
+> stdlib 的版本**必须与 POM 里声明的一致**，而且**只放一份**。
+>
+> **POM 在哪**：POM **不在 AAR 里**（AAR 只有 4 个条目）——它在 **Maven 布局包**
+> `ro-core-android-maven.zip` 里面：
+> `com/ro/core/ro-core-android/<版本>/ro-core-android-<版本>.pom`。
+> → **Unity 这条路也要下载那个 zip**，从那份 POM 里读出 `kotlin-stdlib` 的版本。
+> （**不要写死版本号** —— Kotlin 一升级，写死的那个就会与 POM 对不上。）
 >
 > 细节见 [`unity.md`](unity.md) §1.2。
 
 #### 包体会变大多少（Android）
 
-> **包体预期**：端上 Core + 全部 adapter 胶水层合计 **≤300KB**（Android ≤120KB / iOS ≤150KB）。
+> **预算**（是预算，不是承诺）：端上 Core + 全部 adapter 胶水层合计 **≤300KB**
+> （Android **release AAB 增量 ≤120KB** / iOS 二进制增量 ≤150KB）。
+> ⚠️ **先看口径**：Android 那 120KB 指「**release AAB 的增量**」，
+> **不是 AAR 文件本身的大小** —— AAR 是未压缩的 jar + 资源，
+> 装进你的 App 之后经 R8 裁剪，**留下来的**才是你的包体增量。
+> （拿 AAR 文件大小去比 120KB 会得出「超了」的错结论。）
 > SDK 本身的体积是你本来就要付的，不算 RO 的账。
 >
-> **Android 的实测口径**：用一个**合成探针 App**（AGP 8.7.3 + R8 开启，仓库里的
-> [`AarConsumeProbe`](../../core/bindings/android-ci/AarConsumeProbe/README.md)）实测，
-> 接入 AAR 后 release AAB 的增量 **≈ 50KB** —— 那是 **Unity Android 桥接真正用到的那一组
-> 可达 class**（R8 裁剪之后）；只算 Core 判定算法那一小撮约 **14KB**；
-> 一件不裁地保留整个 Core 约 **139KB**。
-> ⚠️ **这是合成 App，不是真游戏** —— 你工程的实际增量还要**加上你真正用到的那几个适配器**。
-> 上面那三个 **≤300KB / ≤120KB / ≤150KB** 是**预算**，不是承诺。
+> **我们在什么口径上量过**：用 AGP 8.7.3 + R8 的**合成探针 App**量过一次，
+> release AAB 的增量 **≈ 50KB** —— 那是 **Unity Android 桥接真正用到的那一组
+> 可达 class**（R8 裁剪之后）。两个别的口径差很多，别混：
+>
+> · 只算 Core 判定算法那一小撮：约 **14KB**
+> · **一件不裁**地保留整个 Core：约 **139KB** —— 这是**上界，不是你的增量**；
+>   R8 会把用不到的裁掉。**只有你关掉裁剪**（`minifyEnabled = false`）才会真的按这个数走，
+>   而那也会**超出 120KB 的预算**。
+>
+> ⚠️ **那是一次性测量**：具体数字随 **R8 / AGP 版本**浮动，
+> 你的工程还要**加上你真正用到的那几个适配器**。
+> 仓里的 [`AarConsumeProbe`](../../core/bindings/android-ci/AarConsumeProbe/README.md)
+> 是**消费**探针（证明「AAR 真能被 AGP 吃下」），**它不测体积**。
+> 预算本身由 `ro-cli perf-gate` 在**真机报告**上把关
+> （阈值真源 = 仓里的 `harness/android/thresholds.yaml`）。
 
 ### 1.3 源码坐标对照表（给要读源码的人）
 
@@ -454,8 +473,9 @@ ro-cli bypass-scan --path path/to/your/project     # 0 findings
 | 5 | **崩溃隔离** | 注入一个必崩的假 SDK → 游戏不崩、该 SDK 被熔断 | 真机 |
 | 6 | **冷启动没有变慢** | `ro-cli perf-gate --report <报告> --thresholds harness/android/thresholds.yaml` | 真机 + 设备农场 |
 
-> **第 6 项的阈值**（冷启动 p95 增量 ≤8ms / AAR ≤120KB / 二进制 ≤150KB）是**预算**，
+> **第 6 项的阈值**（冷启动 p95 增量 ≤8ms / **release AAB 增量** ≤120KB / iOS 二进制增量 ≤150KB）是**预算**，
 > 不是承诺——实际数字以你自己设备上的测量报告为准。
+> 阈值真源 = 仓里的 `harness/android/thresholds.yaml`（`ro-cli perf-gate` 读的就是它）。
 > 测量方法与 JSON 格式见 [`harness/PERF-REPORT-SCHEMA.md`](../../harness/PERF-REPORT-SCHEMA.md)。
 
 ---

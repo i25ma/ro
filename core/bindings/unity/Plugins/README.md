@@ -17,7 +17,7 @@
 | `iOS/ro_core.h` | iOS | C ABI 声明（与 `core/swift/include/ro_core.h` **逐字节相同**） |
 
 > **Android 的端上 Core（AAR）不在这个目录里** —— 它是随 tag 发布的 GitHub Release 附件
-> `ro-core-android.aar`（见 §2）。
+> `ro-core-android.aar`（外加 Maven 布局包 `ro-core-android-maven.zip`；见 §2）。
 
 > ✅ **iOS 侧不再有任何 `.swift` 源文件。**
 > Swift Core 的 C ABI 由 `core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出
@@ -31,6 +31,8 @@
 > ⚠️ **Android 与 iOS 的状态不一样**（本仓当前版本 `0.1.0`）：
 > ✅ **Android 端上 Core 的 AAR 已经产出** —— 随 tag 的 GitHub Release 附件
 > `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）；
+> **同一次 Release 里还有 `ro-core-android-maven.zip`**（Maven 布局包 —— Unity 侧要靠它的
+> POM 才知道该放哪个版本的 kotlin-stdlib，见下面第 2 / 3 步）；
 > ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** —— 那个作业需要 macOS runner，
 > **一次都没跑过**。
 
@@ -38,8 +40,13 @@
 
 1. 把 `Android/RoUnityBridge.java` 复制到 `Assets/Plugins/Android/`；
 2. 把 `ro-core-android.aar`（Release 附件）也放进 `Assets/Plugins/Android/`；
+   **同一次 Release 还有 `ro-core-android-maven.zip`** —— 一并下载下来（**不用**放进工程），
+   第 3 步要从它的 POM 里读 stdlib 的版本；
 3. **额外放一份 kotlin-stdlib 的 jar** 到 `Assets/Plugins/Android/` ——
-   版本**必须与 `ro-core-android-0.1.0.pom` 里声明的一致**（照 POM 走，**别写死版本号**）。
+   版本**必须与 POM 里声明的一致**：那份 POM **只存在于 Maven 布局包**
+   `ro-core-android-maven.zip` 里（**AAR 里没有 POM**），解压后的路径是
+   `com/ro/core/ro-core-android/0.1.0/ro-core-android-0.1.0.pom`
+   —— 读里面 `kotlin-stdlib` 的那个版本，**别写死版本号**（Kotlin 一升级就会过期）。
 
 > **目录结构不用匹配包名。** `RoUnityBridge.java` 里的 `package com.ro.unity;`
 > 与它所在的目录无关——Unity 只是把这些 `.java` 收进 `unityLibrary/src/main/java/`，
@@ -55,6 +62,7 @@
 > `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
 > Gradle 工程没这个问题：POM 里声明了 `org.jetbrains.kotlin:kotlin-stdlib`，
 > Gradle 会自动解析；**Unity 没有依赖解析**，所以要手工放，**且只放一份**。
+> （那份 POM 在 `ro-core-android-maven.zip` 里 —— 见第 3 步。）
 
 ### iOS
 

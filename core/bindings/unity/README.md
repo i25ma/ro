@@ -90,7 +90,7 @@
 
 | 平台 | 要做的事 |
 |---|---|
-| Android | ① `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/`；② 把 `ro-core-android.aar`（✅ 随 tag 发布的 Release 附件）也放进 `Assets/Plugins/Android/`；③ **额外放一份 kotlin-stdlib 的 jar**（版本与 POM 一致） |
+| Android | ① `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/`；② 把 `ro-core-android.aar`（✅ 随 tag 发布的 Release 附件）也放进 `Assets/Plugins/Android/`；③ **额外放一份 kotlin-stdlib 的 jar**（版本**照 POM 走** —— POM 在 `ro-core-android-maven.zip` 里，见下方说明）；④ 把同一次 Release 的 `ro-core-android-maven.zip` 也下载下来（③ 的版本要从它的 POM 里读，**不用**放进工程） |
 | iOS | ① `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`；② `Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/`；③ 把 `RoCoreC.xcframework` 加进 Xcode 工程（❌ **至今没产出**） |
 
 > ⚠️ **Android 与 iOS 的状态不一样**（本仓当前版本 `0.1.0`）：
@@ -99,6 +99,10 @@
 >   `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）。
 >   它**故意不含** kotlin-stdlib（**Unity 没有依赖解析**）→ Unity 侧要额外放
 >   **与 POM 同版本**的 stdlib jar。
+>   **POM 在哪**：那份 POM **只存在于 Maven 布局包** `ro-core-android-maven.zip` 里
+>   （**同一次 Release 的另一个附件**；**AAR 里没有 POM**）——
+>   解压后的路径是 `com/ro/core/ro-core-android/0.1.0/ro-core-android-0.1.0.pom`
+>   → 读里面 `kotlin-stdlib` 的那个版本，**别写死版本号**（Kotlin 一升级就会过期）。
 >   ⚠️ **只放一份**：客户工程自己带 Kotlin 时，多放的那份会与客户那份**重复定义**
 >   → AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
 > - ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** —— 那个作业需要 macOS runner，
@@ -283,7 +287,7 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 |---|---|---|---|
 | 1 | ~~**Swift Core 没有导出任何 C / ObjC ABI**~~ | ✅ **已修**：`core/swift` 的 `RoCoreC` target 用 `@_cdecl` 导出 `ro_core_*`（[`spec/c-abi.md`](../../../spec/c-abi.md)）。Unity 工程只需 `RoUnityBridge.mm` + `ro_core.h` + 预编译 XCFramework，**不再有任何 `.swift`** | —— |
 | 2 | **`.NET` 无法安全地强杀托管线程** | init 超时只做 **记账**，线程会继续跑完（守护线程） | 与 Kotlin 侧的限制同源；需要真中断要由适配器自己保证 |
-| 3 | **本包不含四个第三方 SDK 的适配器** | 客户要自己写适配器 —— 适配器**源码**在仓里，但**还没发布成 AAR / XCFramework** | 主计划 T3.3–T3.6 |
+| 3 | **本包不含任何第三方 SDK 的适配器** | 客户要自己写适配器 —— 仓里**有**适配器模块（4 个 SDK × 2 个平台 + Crashlytics-Android；**清单与数量以** [`adapters/README.md`](../../../adapters/README.md) **为准**），但**没发布成 AAR / XCFramework**，本包也不带它们 | 主计划 T3.3–T3.6 |
 | 4 | **IL2CPP / PlayMode 后端在本环境跑不了** | 本机装了 Unity 6000.6.7f1，但**没装 IL2CPP 模块**（`PlaybackEngines` 只有 WebGL 与 windowsstandalonesupport） | 有 Unity licence 的 CI（`.github/workflows/unity-tests.yml`） |
 
 | 5 | **iOS 的 Unity 遥测未经真机验证** | **链路已接通**（2026-11-05：C ABI 追加 `ro_core_telemetry_*`，`RO_CORE_ABI_VERSION` 4 → 5）。**静态对账 + 变异自检 + 本机真编译**都有证据；但 **真机 / XCFramework 那条路** 仍缺 —— `ro-core-ios` XCFramework **至今没有任何流水线产出它**（见 `spec/c-abi.md` §10） | 要先有 XCFramework 打包链路（与 T8.1 同一条线）+ macOS runner 上的真机验证 |
@@ -308,7 +312,7 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 | 5 | **Android JNI 通路真的通** | 出包安装，看 `[RO] RO 已装配: plan_id=...` |
 | 6 | **iOS P/Invoke 通路真的通** | 同上（macOS + Xcode） |
 | 7 | **空闲线程在真机上不崩** | 静置 60 秒，观察日志 |
-| 8 | **Kotlin / Swift Core 的 API 名字与胶水一致** | Android 侧仍需人工核对（见 `Plugins/Android/RoUnityBridge.java` 顶部注释里引用的具体源文件位置）；**iOS 侧已机器化**：`scripts/check-c-abi.sh` 把 Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发 **四方对账** |
+| 8 | **Kotlin / Swift Core 的 API 名字与胶水一致** | **Android 侧**：**名字与参数个数**已机器化（`tools/check_unity_conformance.py` 把 C# 名字表 ↔ Java 方法逐条比，`tools/check_unity_telemetry.py` 再把遥测那四层对一遍）；**仍需人工核对的是「Java 桥 → Kotlin Core API」的调用形状**（方法签名与参数语义）—— C# 名字表在 `Runtime/Interop/RoNativeNames.Android.cs`，Java 桥在 `Plugins/Android/RoUnityBridge.java`，Kotlin 源码在 `core/kotlin/src/main/kotlin/com/ro/core/`（宿主层 `com/ro/core/host/`，Java 桥 `import` 的 `com.ro.core.*` 就在那儿）；**iOS 侧已机器化**：`scripts/check-c-abi.sh` 把 Swift 导出 ↔ C 头 ↔ Unity 头 ↔ `.mm` 转发 **四方对账** |
 | 9 | **`.mm` 与 `ro_core.h` 能被 Xcode 编译** | macOS + Xcode 出包；本机没有 Xcode |
 | 10 | **遥测链路在 Unity 侧真的跑通** | 出包安装，看日志（`[RO] 遥测已装上` 一类）；**C# 侧已编译、已单测**，但真机链路仍未验 |
 | 11 | **JNI 那 11 个 `telemetry*` 方法真的对得上** | 已 **机器化**：`scripts/check-unity-telemetry.sh` 做 **四层逐方法对账**（C# ↔ Java ↔ Kotlin ↔ Swift）；但 **Java 本身也没在本机编译过** |
@@ -318,15 +322,18 @@ C# RoOrchestrator ─▶ IRoTelemetryForwarder ─▶ RoUnityBridge.java (JNI)
 
 ```bash
 cd core/bindings/unity
-python tools/check_unity_conformance.py --verbose   # 16 项检查，273 条断言
-python tools/selftest_conformance.py                # 17 个用例全部被抓住
-python tools/check_unity_telemetry.py --verbose     # 4 项检查，88 条断言（四层对账）
-python tools/selftest_telemetry.py                  # 4 个用例全部被抓住
+python tools/check_unity_conformance.py --verbose   # 26 项检查，402 条断言
+python tools/selftest_conformance.py                # 42 个用例全部被抓住
+python tools/check_unity_telemetry.py --verbose     # 5 项检查，126 条断言（四层对账）
+python tools/selftest_telemetry.py                  # 11 个用例全部被抓住
 
 cd ../../..
-bash scripts/check-unity-telemetry.sh               # 四层对账 + 检查器自检（run-all.sh 第 22 项）
+bash scripts/check-unity-telemetry.sh               # 四层对账 + 检查器自检（run-all.sh 里的 check-unity-telemetry.sh 那一项）
 bash scripts/check-c-abi.sh                         # C ABI 四方对账（Swift ↔ 头 ↔ 头 ↔ .mm）
 ```
+
+> ⚠️ **为什么只写脚本名、不写「第几项」**：门禁清单每加一项，后面全部**平移** ——
+> 写死的序号必然漂，**脚本名不会漂**。
 
 ---
 

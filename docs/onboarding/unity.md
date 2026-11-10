@@ -42,13 +42,15 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 
 | 平台 | 复制什么 | 还要做什么 |
 |---|---|---|
-| **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core-android.aar` 也放进 `Assets/Plugins/Android/`（✅ 随 tag 发布），**外加**一份 kotlin-stdlib 的 jar |
+| **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core-android.aar` 也放进 `Assets/Plugins/Android/`（✅ 随 tag 发布），**外加**一份 kotlin-stdlib 的 jar（版本**照 POM 走** —— 见下），并把同一次 Release 的 `ro-core-android-maven.zip` 下载下来（**POM 在它里面**） |
 | **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/` | 把 `RoCoreC.xcframework` 加进 Xcode 工程（❌ **至今没产出**） |
 
 > ⚠️ **Android 与 iOS 的状态不一样** —— 本仓库当前版本（`0.1.0`）：
 >
 > - ✅ **Android 端上 Core 的 AAR 已经产出**：随 tag 的 GitHub Release 附件
 >   `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）。
+>   **同一次 Release 里还有 `ro-core-android-maven.zip`**（Maven 布局包 —— Unity 侧要靠它的
+>   POM 才知道该放哪个版本的 kotlin-stdlib，见下）。
 > - ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** ——
 >   那个作业需要 macOS runner，**一次都没跑过**。
 >
@@ -59,8 +61,13 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 > Unity 工程**不带 Kotlin**，而 AAR 里**故意没有**打包 stdlib：
 > 客户工程自己带 Kotlin 时，**手工放的那份**会与客户那份**重复定义** →
 > AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
-> 版本**必须与 POM 里声明的一致**（`ro-core-android-0.1.0.pom` 里 `kotlin-stdlib`
-> 的那个版本）—— **不要写死版本号**，照 POM 走；而且**只放一份**。
+> 版本**必须与 POM 里声明的一致** —— **不要写死版本号**，照 POM 走；而且**只放一份**。
+>
+> **POM 在哪**（Unity 侧唯一的麻烦就在这儿）：那份 POM **只存在于 Maven 布局包**
+> `ro-core-android-maven.zip` 里 —— 它是**同一次 Release 的另一个附件**，
+> **AAR 里没有** POM。解压后的路径是
+> `com/ro/core/ro-core-android/0.1.0/ro-core-android-0.1.0.pom`
+> → 打开它，读 `kotlin-stdlib` 那个依赖的版本号，**照那个版本**去放 stdlib jar。
 >
 > （Gradle / Maven 工程没这个问题：POM 里声明了 `org.jetbrains.kotlin:kotlin-stdlib`，
 > Gradle 会自动解析。Unity 没有依赖解析，所以要手工放。）
@@ -306,7 +313,7 @@ ro-cli bypass-scan --path path/to/your/unity/project   # 0 findings
 
 > 第 8 项的阈值（冷启动 p95 增量 ≤8ms / 包体 ≤120KB / ≤150KB）是**预算**，
 > 不是承诺——实际数字以你自己设备上的测量报告为准。
-> （Android 包体增量的一个**实测口径**见 [`quickstart-5min.md`](quickstart-5min.md) §1.2。）
+> （Android 包体增量的一个**实测口径**见 [`quickstart-5min.md`](quickstart-5min.md) §1.2 —— **口径以 §1.2 为准**：那是**合成探针 App**（R8 裁剪后）的数字，不是真游戏的增量。）
 
 ---
 
