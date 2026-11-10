@@ -3,22 +3,43 @@
 #  RO 端上 Core（Kotlin）gradle 转发脚本（POSIX）
 #
 #  本仓 **不提供 gradle wrapper**（wrapper jar 无法在离线环境可靠生成），
-#  因此这里用一个转发脚本代替：找到本机的 Gradle 8.14.3 并转发全部参数。
+#  因此这里用一个转发脚本代替：找到本机的 Gradle 并转发全部参数。
 #
-#  查找顺序：
+#  Gradle 查找顺序：
 #    1. $RO_GRADLE_HOME
 #    2. $GRADLE_HOME
-#    3. 若干常见安装位置（见下方 RO_DEFAULT_CANDIDATES）
+#    3. 若干常见安装位置（本机默认位置，含 MSYS 形态的路径）
+#    4. PATH 上的 `gradle`          ← **CI 走这一条**
 #
-#  JAVA_HOME 查找顺序：
+#  ⚠️ **第 4 条是 CI 能不能跑起来的前提**：
+#    GitHub 的 runner 上没有 RO_GRADLE_HOME / GRADLE_HOME，
+#    而本仓**不提供 wrapper** —— 于是没有这条回退，
+#    `./gradlew` 在 CI 上必然报「找不到 Gradle」→
+#    **kotlin 作业每次都红，而且红得很有理由的样子**
+#    （看起来像「构建坏了」，真因是「脚本找不到 Gradle」）。
+#    适配器层的转发脚本早就补上了这一条（`adapters/gradlew.sh`），这里跟上。
+#
+#  Gradle **版本**必须与 `adapters/gradle-version.txt` 一致 —— 那是仓内**唯一真源**
+#  （CI 从它读版本号再装 Gradle）。端上 Core 与适配器层必须用同一个 Gradle：
+#  两者通过 composite build 共用同一套适配器构建，版本漂了 → 产物行为可能悄悄变，
+#  而「本机跑得过、CI 跑不过」是最难查的一种。
+#
+#  为什么版本文件在 `adapters/` 下面：`core/kotlin` 本来就把 `adapters`
+#  作为 composite build 引进来（`settings.gradle.kts` 里的 `includeBuild`），
+#  两者**本来就是一套构建**，共用一个版本声明才是事实。
+#  文件不在时**跳过版本核对**（只复制 `core/kotlin` 出去用的场景），但会明确说出来。
+#
+#  JDK 选择顺序：
 #    1. 已有的 $JAVA_HOME
-#    2. 若干常见安装位置（见下方 RO_JAVA_CANDIDATES）
+#    2. 若干常见安装位置
 #
 #  用法：
 #    ./gradlew --offline test
 #    ./gradlew --quiet --console=plain goldenRun --args="--vectors <VECTORS> --out <OUT>"
 # ===========================================================================
 set -e
+
+RO_SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 RO_DEFAULT_CANDIDATES="/d/workspace/learn/ai/.toolchain/gradle-8.14.3
 /workspace/learn/ai/.toolchain/gradle-8.14.3
@@ -28,27 +49,62 @@ RO_JAVA_CANDIDATES="/d/workspace/learn/ai/.toolchain/jdk-17.0.20.1+1
 /workspace/learn/ai/.toolchain/jdk-17.0.20.1+1
 /mnt/d/workspace/learn/ai/.toolchain/jdk-17.0.20.1+1"
 
-RO_GRADLE_DIST="${RO_GRADLE_HOME:-${GRADLE_HOME:-}}"
+RO_VERSION_FILE="$RO_SCRIPT_DIR/../../adapters/gradle-version.txt"
 
-if [ -z "$RO_GRADLE_DIST" ] || [ ! -x "$RO_GRADLE_DIST/bin/gradle" ]; then
+# ---- Gradle ----
+RO_GRADLE_BIN=""
+for RO_CANDIDATE in "${RO_GRADLE_HOME:-}" "${GRADLE_HOME:-}"; do
+    if [ -n "$RO_CANDIDATE" ] && [ -x "$RO_CANDIDATE/bin/gradle" ]; then
+        RO_GRADLE_BIN="$RO_CANDIDATE/bin/gradle"
+        break
+    fi
+done
+if [ -z "$RO_GRADLE_BIN" ]; then
     for candidate in $RO_DEFAULT_CANDIDATES; do
         if [ -x "$candidate/bin/gradle" ]; then
-            RO_GRADLE_DIST="$candidate"
+            RO_GRADLE_BIN="$candidate/bin/gradle"
             break
         fi
     done
 fi
-
-if [ -z "$RO_GRADLE_DIST" ] || [ ! -x "$RO_GRADLE_DIST/bin/gradle" ]; then
-    echo "[ERROR] 找不到本地 Gradle 8.14.3。" >&2
+if [ -z "$RO_GRADLE_BIN" ]; then
+    # PATH 回退 —— CI 上没有 RO_GRADLE_HOME / GRADLE_HOME，
+    # 但 runner 上有 gradle（预装的，或 setup-gradle 按版本文件装好的）。
+    if command -v gradle >/dev/null 2>&1; then
+        RO_GRADLE_BIN="$(command -v gradle)"
+    fi
+fi
+if [ -z "$RO_GRADLE_BIN" ]; then
+    # ⚠️ 这行标记是 **ASCII**，且是**唯一**的「环境缺 Gradle」信号 ——
+    #    门禁脚本靠它区分「本机没装 gradle」（跳过）与「构建真的坏了」（失败）。
+    #    必须保持 ASCII：Windows 上这段输出走本地代码页，中文会变成乱码。
+    echo "[RO-GRADLE-MISSING] no usable Gradle (RO_GRADLE_HOME / GRADLE_HOME / default path / PATH)" >&2
+    echo "[ERROR] 找不到 Gradle。" >&2
     echo "" >&2
     echo "  请设置 RO_GRADLE_HOME 指向 Gradle 安装目录，例如：" >&2
-    echo "    export RO_GRADLE_HOME=/d/workspace/learn/ai/.toolchain/gradle-8.14.3" >&2
+    echo "    export RO_GRADLE_HOME=/workspace/learn/ai/.toolchain/gradle-8.14.3" >&2
+    echo "  或把 gradle 装进 PATH。" >&2
     echo "  期望的默认位置（任选其一）：" >&2
     echo "$RO_DEFAULT_CANDIDATES" | sed 's/^/    /' >&2
     exit 1
 fi
 
+# ---- 版本必须与唯一真源一致 ----
+if [ -f "$RO_VERSION_FILE" ]; then
+    RO_WANT_VERSION="$(tr -d ' \t\r\n' < "$RO_VERSION_FILE")"
+    RO_HAVE_VERSION="$("$RO_GRADLE_BIN" --version 2>/dev/null | sed -n 's/^Gradle \(.*\)$/\1/p' | head -1)"
+    if [ -n "$RO_WANT_VERSION" ] && [ -n "$RO_HAVE_VERSION" ] && [ "$RO_WANT_VERSION" != "$RO_HAVE_VERSION" ]; then
+        echo "[ERROR] Gradle 版本不符。" >&2
+        echo "       期望 ${RO_WANT_VERSION}（唯一真源：adapters/gradle-version.txt）" >&2
+        echo "       实际 ${RO_HAVE_VERSION}（${RO_GRADLE_BIN}）" >&2
+        echo "  请把 RO_GRADLE_HOME 指向 ${RO_WANT_VERSION} 的安装目录。" >&2
+        exit 1
+    fi
+else
+    echo "[NOTE] 找不到 $RO_VERSION_FILE —— 跳过 Gradle 版本核对（端上 Core 被单独复制出去用的场景）" >&2
+fi
+
+# ---- JDK ----
 if [ -z "${JAVA_HOME:-}" ]; then
     for candidate in $RO_JAVA_CANDIDATES; do
         if [ -x "$candidate/bin/java" ]; then
@@ -59,4 +115,4 @@ if [ -z "${JAVA_HOME:-}" ]; then
     done
 fi
 
-exec "$RO_GRADLE_DIST/bin/gradle" "$@"
+exec "$RO_GRADLE_BIN" "$@"

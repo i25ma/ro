@@ -184,3 +184,52 @@ tasks.register<JavaExec>("planRun") {
 tasks.named("check") {
     dependsOn("roTest")
 }
+
+// ---------------------------------------------------------------------------
+// 发布件元数据（T5.3 起的 Android 发布链用）
+//
+// 为什么需要它
+// ------------
+// 端上 AAR 的 Maven POM 必须声明 `org.jetbrains.kotlin:kotlin-stdlib` 的**准确版本**。
+// 而那个版本是 **Gradle 解析出来的** —— 写死在脚本里 = 迟早漂移，
+// 而漂移之后的失败形态是**静默**的：客户那边 Gradle 解析不到那个版本，
+// 或者解析到一个与 AAR 里的字节不匹配的版本 → 运行时 `NoSuchMethodError`。
+//
+// ⚠️ **不许从 Kotlin 插件版本反推**：插件版本与 stdlib 版本**不是**一回事
+//    （插件可以带自己的 stdlib 依赖图），反推 = 假设。
+//    这里读的是**解析后**的 `runtimeClasspath`，也就是「真正会被带进产物的那个版本」。
+//
+// 输出：`build/ro-publish-metadata.properties`（`key=value` 每行一条）。
+//    读它的人：`tools/build_android_artifacts.py`。
+// ---------------------------------------------------------------------------
+tasks.register("roPublishMetadata") {
+    group = "publishing"
+    description = "产出发布件元数据（版本号 + 解析出的 kotlin-stdlib 版本）"
+    val outFile = layout.buildDirectory.file("ro-publish-metadata.properties")
+    val projectVersion = project.version.toString()
+    outputs.file(outFile)
+    doLast {
+        val cfg = configurations.getByName("runtimeClasspath")
+        val stdlibVersion = cfg.incoming.resolutionResult.allComponents
+            .mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            .firstOrNull { it.group == "org.jetbrains.kotlin" && it.module == "kotlin-stdlib" }
+            ?.version
+        if (stdlibVersion.isNullOrBlank()) {
+            throw GradleException(
+                "解析不到 org.jetbrains.kotlin:kotlin-stdlib 的版本 —— " +
+                "端上 POM 必须声明它（Kotlin 字节码依赖 stdlib），" +
+                "拿不到版本就不能产出可发布的 AAR"
+            )
+        }
+        val target = outFile.get().asFile
+        target.parentFile.mkdirs()
+        target.writeText(
+            buildString {
+                append("version=").append(projectVersion).append("\n")
+                append("kotlinStdlibVersion=").append(stdlibVersion).append("\n")
+            },
+            Charsets.UTF_8,
+        )
+        logger.lifecycle("发布件元数据：${target.absolutePath}（stdlib=${stdlibVersion}）")
+    }
+}
