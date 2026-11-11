@@ -52,7 +52,8 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 >   **同一次 Release 里还有 `ro-core-android-maven.zip`**（Maven 布局包 —— Unity 侧要靠它的
 >   POM 才知道该放哪个版本的 kotlin-stdlib，见下）。
 > - ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** ——
->   那个作业需要 macOS runner，**一次都没跑过**。
+>   那个作业需要 macOS runner，**跑过、但一次都没产出**
+>   （2026-10-31 那批真跑全红；修好之后尚未在真 macOS runner 上验证过）。
 >
 > → 所以**今天 Unity 的 Android 原生层装得上**，**iOS 那一层还装不上**：
 > 少了它，C# 侧会打日志「原生 Core 不可用」，编排器不会真正调度。

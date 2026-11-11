@@ -22,7 +22,7 @@
 文档里的坐标、product 名、命令行，**没有一个字进入编译期或运行期**——
 所以「文档看起来对」与「文档真的对」在结果上长得一模一样。
 
-这个检查器把那 5 类（外加 2 类）变成**可机械判定**的断言：
+这个检查器把那 5 类（外加 3 类）变成**可机械判定**的断言：
 
 * **C1 `ro-cli` 调用语法** —— 真源 = `crates/ro-cli/src/*.rs` 的 clap 声明
   （子命令 / 位置参数 / flag 全部**从源码推导**，不写死清单）；
@@ -31,7 +31,8 @@
 * **C4 仓库地址** —— 真源 = `release-targets.json` 的 `install.repo`；
 * **C5 C# 符号** —— 真源 = `core/bindings/unity/Runtime/**/*.cs`；
 * **C6 相对链接** —— 真源 = 仓内文件系统；
-* **C7 URL 占位符** —— `<org>` 这类没替换的占位符不许出现在 URL 里。
+* **C7 URL 占位符** —— `<org>` 这类没替换的占位符不许出现在 URL 里；
+* **C8 iOS 发布件的状态陈述** —— 真源 = `release/README.md` 的**发布史**。
 
 **每一个「真源」都是从实现里现读的**，没有一处写死清单 ——
 写死的清单在改名 / 改版本时会自己过期，而过期自检给出的「全绿」恰恰最不可信。
@@ -806,6 +807,97 @@ def check_url_placeholders(report, root, docs):
 
 
 # ---------------------------------------------------------------------------
+# C8 iOS 发布件的状态陈述 ↔ 发布史
+# ---------------------------------------------------------------------------
+
+# 「那条作业**从没跑过**」这类措辞。
+# ⚠️ 词表是**否定形态的枚举**，不是「哪些词算」的猜测 ——
+#    宁可漏掉一个新写法（那时它只是没被守住），也不要把正常句子误伤。
+NEVER_RAN_CLAIM = re.compile(
+    r"(一次都没跑过|一次也没跑过|至今没跑过|至今一次都没跑过|"
+    r"从来没跑过|从未跑过|从没跑过|一次都没跑起来)"
+)
+
+# 「这句话说的是不是 iOS 发布件」——
+# 只有这些词在场时，「没跑过」才是在说**发布件作业**；
+# 否则它说的是别的（例如「Unity CI 的那份 workflow 之前没被 GitHub 跑过」——
+# 那是另一件事、也是真的，不许被这条检查误伤）。
+IOS_ARTIFACT_SUBJECT = re.compile(r"(xcframework|RoCoreC|iOS 端上 Core)")
+
+# 发布史里「第 N 次真跑」的小节 —— 数量**现算**，不写死。
+# ⚠️ 「第三次真跑**续**」是那一次的诊断与复盘，**不是又跑了一次** →
+#    所以用 `(?!续)` 把它排除掉，否则计数会多算一次。
+# ⚠️ 序号是**中文数字**（「第一次真跑」），不是阿拉伯数字 ——
+#    写错的话这条检查会「查不到依据」而报红（空集合判红），
+#    那种报错形态与「真的没有发布史」一模一样，容易被误读。
+# ⚠️ **按「不同的序数」计数**，不是按小节条数 ——
+#    「第二次真跑」在发布史里有**两条**小节（一次讲 `collect`，一次讲 iOS 缺席），
+#    按小节数数会把 6 次真跑数成 7 次 —— 而这个数字是要写进报错消息里的，
+#    消息里的数字必须是真的。
+RUN_SECTION = re.compile(r"### .*第([一二三四五六七八九十]+)次真跑(?!续)")
+
+
+def check_ios_artifact_status(report, root, docs):
+    """C8 —— 文档里关于「iOS 发布件」的陈述必须与发布史一致。
+
+    **为什么要有这条**（2026-11-12）：4 份面向客户的文档都写着
+    「那个作业需要 macOS runner，**一次都没跑过**」——
+    而 `release/README.md` 记着 2026-10-31 那批真跑
+    （第六次那条错误路径 `/Users/runner/work/ro/ro/...` 就是真 macOS runner 的实锤）。
+    → **作业跑过，只是从未产出产物**。
+
+    两句话会导向完全不同的下一步：
+    「没跑过」= 没人试过；「跑过但没产出」= 试过多遍、首因已逐条定位、
+    **修好之后还没在真 macOS runner 上验证过**。
+    前者会让人以为「等 CI 跑一次就能好」。
+
+    **真源** = `release/README.md`（发布史的权威记录）。
+    那里记着真跑 → 文档就**不许**说它没跑过。
+
+    ⚠️ **依据缺失必须判红**：发布史里查不到真跑记录时，
+    这条检查没有依据 —— 那时报红，而不是「没有可查的就放过」。
+    """
+    history_path = os.path.join(root, "release", "README.md")
+    if not os.path.isfile(history_path):
+        raise CheckError("找不到发布史文档：release/README.md")
+    history = read_text(history_path)
+    ordinals = set()
+    for line in history.split("\n"):
+        match = RUN_SECTION.match(line)
+        if match:
+            ordinals.add(match.group(1))
+    if not ordinals:
+        report.fail("发布史里查不到任何「第 N 次真跑」小节 —— 这条检查没有依据（空集合必须判红）")
+        return
+
+    subjects = 0
+    claims = 0
+    for rel, _kind, text in docs:
+        lines = text.split("\n")
+        for index, line in enumerate(lines):
+            if IOS_ARTIFACT_SUBJECT.search(line):
+                subjects += 1
+            for match in NEVER_RAN_CLAIM.finditer(line):
+                # 这句话常被折成两行（「……那个作业需要 macOS runner，」/
+                # 「**一次都没跑过**。」）→ 看上下文窗口，而不是只看它自己那一行。
+                window = "\n".join(lines[max(0, index - 2): index + 2])
+                if not IOS_ARTIFACT_SUBJECT.search(window):
+                    continue
+                claims += 1
+                report.fail(
+                    "%s: 文档说这个 iOS 发布件作业「%s」，与发布史矛盾 —— "
+                    "release/README.md 记着 %d 次真跑"
+                    "（那条作业在真 macOS runner 上跑过，只是**从未产出产物**）"
+                    % (rel, match.group(1), len(ordinals)))
+    if subjects == 0:
+        report.fail("文档里一句关于 iOS 发布件的状态都没有 —— 这条检查没有对象（空集合必须判红）")
+        return
+    if claims == 0:
+        report.ok("文档里关于 iOS 发布件的 %d 处陈述与发布史一致"
+                  "（作业跑过、只是从未产出）" % subjects)
+
+
+# ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
 
@@ -839,6 +931,7 @@ def main() -> int:
         check_cs_symbols(report, root, docs)
         check_links(report, root, docs)
         check_url_placeholders(report, root, docs)
+        check_ios_artifact_status(report, root, docs)
     except CheckError as error:
         print("[FAIL] 解析失败：%s" % error)
         print("SUMMARY\tchecks_passed=%d\tviolations=1" % report.passes)

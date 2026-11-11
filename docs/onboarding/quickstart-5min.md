@@ -54,7 +54,7 @@
 > |---|---|---|
 > | Android 端上 Core | Maven 上的 AAR | ✅ **已产出（随 tag 发布）** —— Release 附件 `ro-core-android.aar` + `ro-core-android-maven.zip`；坐标 `com.ro.core:ro-core-android:0.1.1`（**本地 Maven 布局包**，不是公共 registry） |
 > | Android 适配器 | 每个 SDK 一个 Maven artifact | ❌ **未发布** —— 源码在仓里（§1.3），但**没有**发布成 AAR / XCFramework |
-> | iOS 端上 Core | `RoCoreC.xcframework` | ❌ **未发布** —— 流水线里**有**这个作业，但它要 macOS runner，**至今一次都没跑过** |
+> | iOS 端上 Core | `RoCoreC.xcframework` | ❌ **未发布** —— 流水线里**有**这个作业，但它要 macOS runner，**跑过、但一次都没产出**（2026-10-31 那批真跑全红） |
 > | iOS 适配器 | 每个 SDK 一个 XCFramework | ❌ **未发布** |
 >
 > **今天能装上的**：`ro-cli`（§1.1）**与 Android 端上 Core**（§1.2）。

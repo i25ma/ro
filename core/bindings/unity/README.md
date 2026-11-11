@@ -106,7 +106,7 @@
 >   ⚠️ **只放一份**：客户工程自己带 Kotlin 时，多放的那份会与客户那份**重复定义**
 >   → AGP 报 `Duplicate class kotlin.jvm.internal.Intrinsics` → **客户构建直接失败**。
 > - ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** —— 那个作业需要 macOS runner，
->   **一次都没跑过**。
+>   **跑过、但一次都没产出**（2026-10-31 那批真跑全红；修好之后尚未在真 macOS runner 上验证过）。
 >
 > → 少了这两个件，C# 侧会打日志「原生 Core 不可用」。
 

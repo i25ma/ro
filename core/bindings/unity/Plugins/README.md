@@ -34,7 +34,7 @@
 > **同一次 Release 里还有 `ro-core-android-maven.zip`**（Maven 布局包 —— Unity 侧要靠它的
 > POM 才知道该放哪个版本的 kotlin-stdlib，见下面第 2 / 3 步）；
 > ❌ **iOS 的 `RoCoreC.xcframework` 至今没有任何流水线产出它** —— 那个作业需要 macOS runner，
-> **一次都没跑过**。
+> **跑过、但一次都没产出**（2026-10-31 那批真跑全红；修好之后尚未在真 macOS runner 上验证过）。
 
 ### Android
 

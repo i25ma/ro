@@ -170,6 +170,18 @@ def mut_drop_all_products(root: str) -> None:
                  "")
 
 
+def mut_ios_artifact_never_ran(root: str) -> None:
+    """把 iOS 发布件的状态写回「那个作业一次都没跑过」。
+
+    ⚠️ 这句话**曾经真的在 4 份文档里**（2026-11-12 修掉）——
+    而它是假的：发布史记着 2026-10-31 那批真跑，那条作业在真 macOS runner 上跑过，
+    只是**从未产出产物**。
+    """
+    replace_once(root, "core/bindings/unity/Plugins/README.md",
+                 "> **跑过、但一次都没产出**（2026-10-31 那批真跑全红；修好之后尚未在真 macOS runner 上验证过）。",
+                 "> **一次都没跑过**。")
+
+
 # ---------------------------------------------------------------------------
 # 用例
 # ---------------------------------------------------------------------------
@@ -284,6 +296,15 @@ def build_cases():
         "mutate": mut_drop_all_products,
         "rc": 1,
         "must": ["[FAIL]", "空集合必须判红"],
+        "must_not": [],
+        "fail_lines": 1,
+    },
+    {
+        "id": "M13",
+        "name": "把 iOS 发布件写回「那个作业一次都没跑过」→ 必须红并点名「与发布史矛盾」",
+        "mutate": mut_ios_artifact_never_ran,
+        "rc": 1,
+        "must": ["[FAIL]", "与发布史矛盾", "一次都没跑过"],
         "must_not": [],
         "fail_lines": 1,
     },
