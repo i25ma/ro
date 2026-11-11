@@ -134,6 +134,23 @@ def build_temp_tree(repo: str, out_dir: str, tmp: str) -> str:
         else:
             shutil.copy2(src, dst)
     shutil.copytree(out_dir, os.path.join(tmp, "out"), dirs_exist_ok=True)
+    # ---- 故意放一个**旧版本**的 jar（见下面的说明）-------------------------
+    #
+    # 真实的 Gradle build 目录里就是这样：版本一提升，旧版本号的 jar 不会被
+    # 清掉（`ro-core-0.1.0.jar` 与 `ro-core-0.1.1.jar` 并存）。
+    # → 夹具必须**复现**它，否则这条路径从来没被测过；
+    # → 而**基线必须保持绿**：绿 = 核对器没有被旧 jar 带偏
+    #    （它挑的仍然是版本对的那个）。这是一条**负向用例**：
+    #    它证明的是「不会误伤」。
+    stale_dir = os.path.join(tree, "core", "kotlin", "build", "libs")
+    if os.path.isdir(stale_dir):
+        for name in sorted(os.listdir(stale_dir)):
+            if name.startswith("ro-core-") and name.endswith(".jar"):
+                shutil.copy2(
+                    os.path.join(stale_dir, name),
+                    os.path.join(stale_dir, "ro-core-0.0.9.jar"),
+                )
+                break
     return tree
 
 
@@ -230,10 +247,23 @@ def apply_mutation(mid: str, tree: str, out: str) -> None:
             aar_name = [n for n in zf.namelist() if n.endswith(".aar")][0]
             pom = zf.read(pom_name)
             inner = zf.read(aar_name)
+        # ⚠️ 版本**从发布元数据里读**，不写死。
+        #    写死的版本号必然漂：版本一提升，夹具的名字就与产物对不上 ——
+        #    而看的人会以为那个版本号有用（M7 测的是**布局**，版本号纯属附带）。
+        meta_path = os.path.join(
+            tree, "core", "kotlin", "build", "ro-publish-metadata.properties"
+        )
+        ver = ""
+        for line in read_bytes(meta_path).decode("utf-8").splitlines():
+            if line.startswith("version="):
+                ver = line.split("=", 1)[1].strip()
+                break
+        if not ver:
+            raise ValueError("读不到发布版本（ro-publish-metadata.properties）")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as dst:
-            dst.writestr("wrong-layout/ro-core-android-0.1.0.pom", pom)
-            dst.writestr("wrong-layout/ro-core-android-0.1.0.aar", inner)
+            dst.writestr("wrong-layout/ro-core-android-%s.pom" % ver, pom)
+            dst.writestr("wrong-layout/ro-core-android-%s.aar" % ver, inner)
         write_bytes(maven_path, buf.getvalue())
 
     elif mid == "M8":

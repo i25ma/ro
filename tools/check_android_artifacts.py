@@ -322,15 +322,30 @@ def check_maven(
         )
 
 
-def find_jar(root: str, rel_dir: str, prefix: str) -> str:
-    """在某个目录里找出**唯一**那个 jar（按前缀，不按版本号拼名字）。
+def find_jar(root: str, rel_dir: str, prefix: str, version: str | None = None) -> str:
+    """在某个目录里找出那个 jar。
 
-    为什么按前缀找而不是拼出 `前缀+版本.jar`：
+    为什么默认按前缀找而不是拼出 `前缀+版本.jar`：
     版本漂了的时候（那正是要抓的缺陷），拼出来的名字**指向一个不存在的文件** →
     报出来的是「找不到文件」，而不是「版本漂了」—— **理由被替换掉了**，
     而「因为别的原因红」不算数。
 
     找到多于一个 → 当场失败（歧义必须显式，不许「随便挑一个」）。
+
+    ⚠️ **给了 `version` 就优先按版本精确挑**（2026-11-12 加）：
+       构建脚本 `scripts/build-android-artifacts.sh` 是按 `ro-core-${RO_VERSION}.jar`
+       **精确**查找产物的 → 核对器必须挑**同一个** jar，否则验的就不是发布出去
+       那一份。
+
+       为什么会有「多于一个」：Gradle 的 build 目录**不会**自动清掉旧版本号的
+       jar（`ro-core-0.1.0.jar` 会和新的 `ro-core-0.1.1.jar` 并存）→
+       一次版本提升之后，本机就永远「有多个」→ 只按前缀挑会一直报歧义，
+       而 CI 是干净的检出（只有新 jar）→ 那边不撞。
+       → 差异不能靠「CI 绿了」掩盖：**本机也得能跑**。
+
+       ⚠️ 精确挑不到时**仍然回退到前缀** —— 那样报出来的还是
+       「版本漂了」（由 A11 那条断言点名），而不是「找不到文件」。
+       「找不到文件」会把**理由换掉**，那不算数。
     """
     directory = os.path.join(root, rel_dir)
     if not os.path.isdir(directory):
@@ -342,12 +357,22 @@ def find_jar(root: str, rel_dir: str, prefix: str) -> str:
     )
     if not hits:
         raise CheckError(f"{rel_dir} 里没有 {prefix}*.jar")
+    if version:
+        exact = f"{prefix}{version}.jar"
+        if exact in hits:
+            return os.path.join(directory, exact)
     if len(hits) > 1:
         raise CheckError(f"{rel_dir} 里有多个 {prefix}*.jar：{hits}")
     return os.path.join(directory, hits[0])
 
 
-def check_determinism(report: Report, root: str, out_dir: str, meta_version: str) -> None:
+def check_determinism(
+    report: Report,
+    root: str,
+    out_dir: str,
+    meta_version: str,
+    release_version: str,
+) -> None:
     """同样输入**组装两次** → 两次的字节必须逐字相同。
 
     为什么重要：校验和与 SLSA provenance 都是**对字节**的承诺。
@@ -358,9 +383,12 @@ def check_determinism(report: Report, root: str, out_dir: str, meta_version: str
     后者会把「磁盘上那个被人动过」与「组装器不确定」两件事混在一起，
     报错时说不清是哪一件。而「磁盘上的产物被人动过」由上面那些内容断言管。
     """
+    # ⚠️ 挑 jar 用**发布版本**（构建脚本用的就是它），不用元数据里的版本 ——
+    #    元数据版本正是「版本漂了」时会被改坏的那一个，用它挑就等于
+    #    在漂移场景下挑一个不存在的 jar → 把理由换成「找不到文件」。
     base = [
-        "--core-jar", find_jar(root, os.path.join("core", "kotlin", "build", "libs"), "ro-core-"),
-        "--spi-jar", find_jar(root, os.path.join("adapters", "adapter-api", "build", "libs"), "adapter-api-"),
+        "--core-jar", find_jar(root, os.path.join("core", "kotlin", "build", "libs"), "ro-core-", release_version),
+        "--spi-jar", find_jar(root, os.path.join("adapters", "adapter-api", "build", "libs"), "adapter-api-", release_version),
         "--metadata", os.path.join(root, "core", "kotlin", "build", "ro-publish-metadata.properties"),
         "--plan", os.path.join(root, "release-targets.json"),
     ]
@@ -476,7 +504,9 @@ def main(argv: list[str]) -> int:
 
     # ---- A13 确定性 ----------------------------------------------------------
     try:
-        check_determinism(report, root, out_dir, meta.get("version", version))
+        check_determinism(
+            report, root, out_dir, meta.get("version", version), version
+        )
     except OSError as exc:
         report.fail(f"确定性核对无法进行：{exc}")
 
