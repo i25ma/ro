@@ -167,17 +167,28 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          # ⚠️ 必须 fetch **全部 tag**：下面的版本闸要拿**历史 tag** 比单调性。
+          #    浅克隆（默认 depth=1）只有当前这个 tag → 比不出来 →
+          #    守卫**静默失效**（红不了）。
+          fetch-depth: 0
       # -----------------------------------------------------------------------
       # 版本闸：tag 必须与仓库声明的版本**逐字一致**
       #
       # 版本真源 = `Cargo.toml` 的 `[workspace.package] version`（唯一真源）。
-      # 约定（2026-10-31 定）：**首个 tag = v0.1.0，之后只递增小版本，
-      # 补丁号恒为 0**（由 `scripts/check-release-plan.sh` 的断言 15 机械守住）。
+      # 版本格式 = 三段式 `x.y.z`（由 `scripts/check-release-plan.sh` 的断言 15
+      # 机械守住）。
+      #
+      # ⚠️ **约定变更（2026-11-12）**：「首个 tag = v0.1.0、之后只递增小版本、
+      #    补丁号恒为 0」这条约定**已退役** —— v0.1.0 已经公开发布过，
+      #    之后要发补丁版（v0.1.1），留着那条正则会把**合法的**发布判红。
+      #    代替它的是**单调性**（下面那一段）：版本必须严格大于已发布的
+      #    最高版本 —— 「版本不能倒退」才是那条约定真正想防的东西。
       #
       # 为什么要有这道闸：**tag 是对外的名字，版本是仓里的事实**，两者可能
       # 悄悄错开（改了版本忘了改 tag / tag 手滑写错）。
-      # 错开的失败形态是**静默**的 —— 产物照发，名字是 v0.1.0，内容却不是
-      # 0.1.0，而流水线一路全绿。所以校验必须发生在**流水线里**，
+      # 错开的失败形态是**静默**的 —— 产物照发，名字是 v0.1.1，内容却不是
+      # 0.1.1，而流水线一路全绿。所以校验必须发生在**流水线里**，
       # 而不是靠人记得改。
       #
       # 位置：build 作业 checkout 之后的第一件事 ——
@@ -202,6 +213,31 @@ jobs:
           if [ "$tag" != "v$declared" ]; then
             echo "::error::tag [$tag] 与仓库声明的版本 [v$declared] 不一致 —— 先改 Cargo.toml 的 [workspace.package] version 再打 tag"
             exit 1
+          fi
+          # ---- 单调性：这次发布的版本必须**大于**已发布的每一个版本 ----------
+          # ⚠️ 为什么要有这一段（2026-11-12 加）：「补丁号恒为 0」退役之后，
+          #    「版本不能倒退」这条约定就没有机械守卫了 ——
+          #    而**版本倒退的失败形态同样是静默的**：产物照发，名字合法，
+          #    只是它比历史上已有的那个还旧。
+          #    → 守在**发布的那一刻**最合适：仓里的历史 tag 都在这儿。
+          #    依赖：checkout 必须是 `fetch-depth: 0`（否则只有当前 tag）。
+          #    ⚠️ 版本比较**不用** `sort -V`：那是 GNU coreutils 的扩展，
+          #    而 build job 的矩阵里有 macOS（BSD sort 不认 `-V`）
+          #    → 改用 git 自己的版本排序（三平台一致）+ POSIX 的
+          #       `sort -t. -k1,1n`（BSD / GNU 都支持）。
+          prev="$(git tag --list 'v*' --sort=-v:refname \
+            | grep -vxF "$tag" | head -1 || true)"
+          prev="${prev#v}"
+          if [ -n "$prev" ]; then
+            lowest="$(printf '%s\n%s\n' "$prev" "$declared" \
+              | sort -t. -k1,1n -k2,2n -k3,3n | head -1)"
+            if [ "$lowest" != "$prev" ]; then
+              echo "::error::版本 [$declared] 不大于已发布的最高版本 [$prev] —— 不能发一个比历史更旧的版本"
+              exit 1
+            fi
+            echo "单调性: [$declared] > 已发布的最高版本 [$prev] ✓"
+          else
+            echo "单调性: 仓里没有其它 v* tag（首个发布）—— 跳过"
           fi
       - uses: dtolnay/rust-toolchain@stable
         with:

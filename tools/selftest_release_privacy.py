@@ -54,6 +54,11 @@ PLAN_REL = "release-targets.json"
 CARGO_REL = "Cargo.toml"
 PLAN_FORMAT_REL = os.path.join("crates", "ro-plan-format", "Cargo.toml")
 SBOM_SCRIPT_REL = os.path.join("scripts", "check-sbom.sh")
+# Gradle 模块版本 —— 断言 17 的第三块要读它们。
+# ⚠️ 自检的暂存目录**必须**带上：少了 → 基线不绿 → 每个变异都「被抓住」
+#    → 自检看起来全绿，但它什么也没验证过。
+CORE_KTS_REL = os.path.join("core", "kotlin", "build.gradle.kts")
+ADAPTERS_KTS_REL = os.path.join("adapters", "build.gradle.kts")
 # 信任锚（私有期验签用）。它原本定义在文件后部 —— 而 M13 的变异表要引用它，
 # 所以必须提前；否则模块加载时就是 NameError。
 PUBKEY_REL = os.path.join("release", "cosign.pub")
@@ -71,13 +76,66 @@ PUBKEY_REL = os.path.join("release", "cosign.pub")
 # —— 名字错了、理由对了 = 保护没被验证过，而自检照样全绿。
 # 所以改成统一的操作表：每个变异都明确写出它动的是哪个文件。
 #
-# 暂存文件上的操作有三种：
+# 暂存文件上的操作有四种：
 #   ("replace",  相对路径, 旧片段, 新片段) —— 替换；片段不在就当场失败
 #   ("drop",     相对路径)                   —— 删掉那个文件
 #   ("delete_step", 相对路径, 步骤名)         —— 删掉 workflow 里那个具名步骤
+#   ("set_version", 相对路径, 新版本号)       —— 把那个文件里**顶格**的
+#                                                 `version = "..."` 改成新值
+#
+# ⚠️ **为什么版本相关的变异要用 `set_version` 而不是 `replace`**：
+#    `replace` 要把「当前版本号」写死在变异里，而版本**必然会变** ——
+#    每发布一次版本，那几个变异就当场失效（找不到待替换的片段）→
+#    自检红，而红的是「变异没生效」，**不是被测的那条保护**。
+#    → 「写死的版本号 → 必然漂」：这里连自检自己都被漂到了。
+#    → `set_version` 只关心「把版本改成某个别的值」，不关心它现在是多少。
 #
 # 步骤按**名字**删而不是按手抄的片段替换：手抄的片段迟早与源文件对不上，
 # 而对不上时变异会**静默不生效** —— 那正是本项目吃过亏的地方。
+# ---- release.yml 里那两段的**逐字副本**（变异要拆的就是它们）----------
+#
+# ⚠️ 这两份副本必须与 `.github/workflows/release.yml` 里**逐字相同** ——
+#    抄歪了 = 变异**静默不生效**（自检却会显示「通过」），
+#    那是比「没有这条变异」更坏的结果：它会让一条**没被验证过**的保护
+#    看起来「验过了」。
+#    → 改动 release.yml 的那两段时，**必须同步改这里**；
+#    → 主循环在锚点找不到时会当场报「变异没生效」，不会假装通过。
+MONOTONIC_BLOCK = r"""          # ---- 单调性：这次发布的版本必须**大于**已发布的每一个版本 ----------
+          # ⚠️ 为什么要有这一段（2026-11-12 加）：「补丁号恒为 0」退役之后，
+          #    「版本不能倒退」这条约定就没有机械守卫了 ——
+          #    而**版本倒退的失败形态同样是静默的**：产物照发，名字合法，
+          #    只是它比历史上已有的那个还旧。
+          #    → 守在**发布的那一刻**最合适：仓里的历史 tag 都在这儿。
+          #    依赖：checkout 必须是 `fetch-depth: 0`（否则只有当前 tag）。
+          #    ⚠️ 版本比较**不用** `sort -V`：那是 GNU coreutils 的扩展，
+          #    而 build job 的矩阵里有 macOS（BSD sort 不认 `-V`）
+          #    → 改用 git 自己的版本排序（三平台一致）+ POSIX 的
+          #       `sort -t. -k1,1n`（BSD / GNU 都支持）。
+          prev="$(git tag --list 'v*' --sort=-v:refname \
+            | grep -vxF "$tag" | head -1 || true)"
+          prev="${prev#v}"
+          if [ -n "$prev" ]; then
+            lowest="$(printf '%s\n%s\n' "$prev" "$declared" \
+              | sort -t. -k1,1n -k2,2n -k3,3n | head -1)"
+            if [ "$lowest" != "$prev" ]; then
+              echo "::error::版本 [$declared] 不大于已发布的最高版本 [$prev] —— 不能发一个比历史更旧的版本"
+              exit 1
+            fi
+            echo "单调性: [$declared] > 已发布的最高版本 [$prev] ✓"
+          else
+            echo "单调性: 仓里没有其它 v* tag（首个发布）—— 跳过"
+          fi
+"""
+
+CHECKOUT_BLOCK = r"""      - uses: actions/checkout@v4
+        with:
+          # ⚠️ 必须 fetch **全部 tag**：下面的版本闸要拿**历史 tag** 比单调性。
+          #    浅克隆（默认 depth=1）只有当前这个 tag → 比不出来 →
+          #    守卫**静默失效**（红不了）。
+          fetch-depth: 0
+"""
+
+
 MUTATIONS: list[tuple[str, tuple[tuple[str, str], ...], str, tuple]] = [
     (
         "M1 删掉 provenance 的可见性守卫",
@@ -243,10 +301,15 @@ MUTATIONS.append(
 MUTATIONS.extend(
     [
         (
-            "M14 发布版本被改成带补丁号（违反「补丁号恒为 0」）",
+            # ⚠️ 这条用例原先守的是「补丁号恒为 0」——
+            #    那条约定已于 2026-11-12 退役（v0.1.0 已公开发布，
+            #    之后要发补丁版 v0.1.1）→ 留着它会把**合法**的发布判红，
+            #    而守卫一旦判错就会被人「调宽」到形同虚设。
+            #    现在它守的是**格式**：版本号必须是三段式。
+            "M14 发布版本写成非法格式（两段式）",
             (),
-            "补丁号恒为 0",
-            (("replace", CARGO_REL, 'version = "0.1.0"', 'version = "0.1.1"'),),
+            "三段式",
+            (("set_version", CARGO_REL, "0.1"),),
         ),
         (
             "M15 build job 删掉「校验 tag 与版本一致」步骤",
@@ -258,14 +321,7 @@ MUTATIONS.extend(
             "M16 跨仓契约 crate 的版本与版本真源漂移",
             (),
             "跨仓契约 crate",
-            (
-                (
-                    "replace",
-                    PLAN_FORMAT_REL,
-                    'version = "0.1.0"',
-                    'version = "0.9.9"',
-                ),
-            ),
+            (("set_version", PLAN_FORMAT_REL, "0.9.9"),),
         ),
         (
             "M17 SBOM 门禁把发布版本写死（版本一改就悄悄过期）",
@@ -327,6 +383,46 @@ MUTATIONS.extend(
         "gh **不会**自动使用 github.token",
         (),
     ),
+    # M20 拆掉**单调性检查**本身。
+    #
+    # ⚠️ 这条用例的存在理由：「补丁号恒为 0」退役之后，「版本不能倒退」
+    #    这条约定**只**剩这一道机械守卫了 —— 它要是能被无声地拆掉，
+    #    那次退役就等于把约定整个让出去。
+    #    → 变异 = 把 release.yml 里那一整段删掉；
+    #    → 期望门禁点名「单调性」（而不是碰巧因为别的断言红了）。
+    (
+        "M20 版本闸里的单调性检查被删掉（版本可以倒退而没人拦）",
+        ((MONOTONIC_BLOCK, ""),),
+        "单调性",
+        (),
+    ),
+    # M21 拆掉单调性检查的**前提**：checkout 不再取全部历史 tag。
+    #
+    # ⚠️ 这条比 M20 更阴：**表面上**单调性检查还在，代码也一个字没少 ——
+    #    但浅克隆里只有当前这个 tag → 版本闸比不出历史 →
+    #    它会走「仓里没有其它 tag」那条分支 → 打印「跳过」→ **放行**。
+    #    → 守卫还在，但它**永远不会被触发**（红不了）。
+    #    → 这正是「守卫静默失效」的典型形态：**比守卫缺失更难发现**，
+    #       因为肉眼看代码「它还在啊」。
+    (
+        "M21 checkout 不再取全部历史 tag（单调性检查静默失效）",
+        ((CHECKOUT_BLOCK, "      - uses: actions/checkout@v4\n"),),
+        "fetch-depth",
+        (),
+    ),
+    # M22 端上 Core 的 Gradle 模块版本与真源漂移。
+    #
+    # ⚠️ 这条耦合是 2026-11-09 的 Android 发布链**建立**的（构建脚本按
+    #    `ro-core-${RO_VERSION}.jar` 精确查找产物），但一直没有断言盯着
+    #    → 2026-11-12 的版本提升把它顶了出来，而且是在**全量门禁跑完之后**
+    #    才暴露（等于把一次版本提升的成本变成一整轮跑批）。
+    #    → 这条用例把「构建时才发现」变成「改版本时就看见」。
+    (
+        "M22 端上 Core 的 Gradle 模块版本与发布版本真源漂移",
+        (),
+        "Gradle",
+        (("set_version", CORE_KTS_REL, "0.9.9"),),
+    ),
     ]
 )
 
@@ -353,7 +449,7 @@ def _stage(repo: str, tmp: str, workflow_text: str) -> None:
     )
     # 版本真源与它的「其它声明点」—— 断言 15 / 17 要读它们，
     # 少带一个基线就不绿。
-    for rel in (CARGO_REL, PLAN_FORMAT_REL, SBOM_SCRIPT_REL):
+    for rel in (CARGO_REL, PLAN_FORMAT_REL, SBOM_SCRIPT_REL, CORE_KTS_REL, ADAPTERS_KTS_REL):
         dst = os.path.join(tmp, rel)
         # 目标可能带子目录（crates/…/Cargo.toml、scripts/…）—— 必须先建出来，
         # 否则 copy2 直接抛 FileNotFoundError，而那会把「基线不绿」伪装成
@@ -430,6 +526,26 @@ def _apply_stage_op(tmp: str, op: tuple) -> None:
             raise ValueError(f"{rel} 里找不到待替换的片段：{old!r}")
         with io.open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(text.replace(old, new, 1))
+        return
+    if kind == "set_version":
+        _, rel, new_value = op
+        path = os.path.join(tmp, rel)
+        with io.open(path, "r", encoding="utf-8", newline="") as fh:
+            text = fh.read()
+        # 只改**第一处顶格**的 `version = "..."`（Cargo.toml 的
+        # `[workspace.package]` / crate 清单的 `[package]` / .kts 的模块版本）。
+        # 缩进在表内的依赖版本（`serde = { version = "1" }`）不在行首 → 不受影响。
+        new_text, n = re.subn(
+            r'^version\s*=\s*"[^"]*"',
+            lambda _m: 'version = "%s"' % new_value,
+            text,
+            count=1,
+            flags=re.M,
+        )
+        if n == 0:
+            raise ValueError(f"{rel} 里找不到顶格的 `version = \"...\"`")
+        with io.open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(new_text)
         return
     if kind == "delete_step":
         _, rel, step_name = op

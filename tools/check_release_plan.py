@@ -74,18 +74,29 @@
 #
 # ## 发布版本：唯一真源 + tag 必须与它一致
 # ---------------------------------------------
-# 约定（2026-10-31 定）：**首个 tag = v0.1.0，之后只递增小版本，
-# 补丁号恒为 0**。版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
+# 版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
 #
 # 「tag 是对外的名字，版本是仓里的事实」—— 两者可能悄悄错开，
 # 而错开的失败形态是**静默**的：产物照发，名字是 v0.1.0，内容却不是。
 # 所以它落成三组断言：
 #
-#   · 断言 15：版本格式 —— 补丁号恒为 0（「只递增小版本」唯一可机械判定的部分）；
+#   · 断言 15：版本**格式**合法（三段式 `x.y.z`，且不是 `0.0.0`）；
 #   · 断言 16：release.yml 的 build 作业必须在 checkout 之后**当场**校验
-#     tag 与真源一致，不一致就 `exit 1`；
+#     tag 与真源一致**并且**校验「版本大于已发布的最高版本」，
+#     不一致就 `exit 1`；
 #   · 断言 17：仓里**其它声明同一个版本**的地方必须与真源一致
 #     （跨仓契约 crate 的清单、SBOM 门禁的 `--subject-version`）。
+#
+# ⚠️ **约定变更（2026-11-12）**：原先的约定是「首个 tag = v0.1.0，之后
+# **只递增小版本、补丁号恒为 0**」，由断言 15 用正则 `^\d+\.\d+\.0$` 守着。
+# 那条约定**已退役** —— v0.1.0 已经是公开发布过的版本，之后要发**补丁版**
+# （v0.1.1），留着它会把合法的发布判红。
+#
+# 退役是有代价的：「只递增小版本」从此**没有机械保证**。补上的守卫是
+# **单调性** —— 版本必须严格大于仓里已发布的最高版本（守在 release.yml 的
+# 版本闸里，也就是**发布的那一刻**）。「版本不能倒退」原本也不在断言 15 的
+# 射程内（它只看格式），但它才是那条约定真正想防的东西：**补上它比保留
+# 「补丁号恒为 0」更强** —— 补丁号恒为 0 挡不住「把 0.2.0 退回 0.1.0」。
 #
 # 退出码：0 = 全部通过；1 = 有断言失败。
 # =============================================================================
@@ -248,6 +259,8 @@ class Step:
         # 步骤级 `env:` 的键与值（断言 19 要用）。
         self.env_keys: set[str] = set()
         self.env_values: dict[str, str] = {}
+        # 步骤级 `with:` 的键与值（断言 16 要用：`fetch-depth`）。
+        self.with_values: dict[str, str] = {}
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Step {self.name!r} if={self.if_expr!r}>"
@@ -301,6 +314,38 @@ def parse_steps(lines: list[str]) -> list["Step"]:
                     body.append(body_line)
                     j += 1
                 cur.run_text = "\n".join(body)
+                i = j - 1
+            elif key == "with":
+                # 步骤级 with：键在 10 空格缩进。
+                #
+                # ⚠️ 这里只取**标量**键（`fetch-depth: 0` 这类）。嵌套的
+                #    映射会在遇到更深缩进时停下 —— 本门禁只需要标量，
+                #    而「解析得像 YAML」不是这道门禁的职责（它刻意不用
+                #    PyYAML，好让判定不随环境变）。
+                #
+                # ⚠️ **块内的注释行要跳过，不能当成「块结束」** ——
+                #    第一版就在这里栽了：`with:` 下面先写三行注释再写
+                #    `fetch-depth: 0`，而注释行不匹配键的正则 → 循环 break
+                #    → with_values 是空的 → 断言说「没设 fetch-depth」，
+                #    而**文件里明明设了**。
+                #    → 那不是门禁的判断，是解析器的 bug；
+                #    → 症状长得跟真缺陷一模一样（都是「断言红了」），
+                #       所以必须**分清是哪一种**再动手。
+                j = i + 1
+                while j < n:
+                    wline = lines[j]
+                    stripped = wline.strip()
+                    if not stripped or stripped.startswith("#"):
+                        # 空行 / 注释行：留在块内，跳过（但仍记进 raw）。
+                        cur.raw.append(wline)
+                        j += 1
+                        continue
+                    wm = re.match(r"^          ([A-Za-z0-9_.-]+):\s*(.*)$", wline)
+                    if not wm:
+                        break
+                    cur.raw.append(wline)
+                    cur.with_values[wm.group(1)] = wm.group(2).strip()
+                    j += 1
                 i = j - 1
             elif key == "env":
                 # 步骤级 env：键在 10 空格缩进。
@@ -477,11 +522,18 @@ def hard_reachable(jobs: dict[str, Job], start: str) -> set[str]:
 # -----------------------------------------------------------------------------
 # 发布版本的唯一真源
 # -----------------------------------------------------------------------------
-# 约定（2026-10-31 定）：**首个 tag = v0.1.0，之后只递增小版本，补丁号恒为 0**。
 # 版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
+# 版本格式 = 三段式 `x.y.z`（断言 15）；「只递增小版本 / 补丁号恒为 0」
+# 那条约定已于 2026-11-12 退役 —— 代替它的是**单调性**（断言 16）。
 #
 # 下面这两个读法与 `release.yml`、`scripts/check-sbom.sh` 里那段 shell
 # **必须保持一致** —— 三处各写一份解析，早晚会长歪。
+# 版本闸里「单调性」那段的标记 —— 断言 16 靠它确认版本闸**确实**在做
+# 单调性检查（结构判定：步骤的 run 体里必须有这句）。
+# ⚠️ 标记取自**报错文案**：改了文案 → 这条断言变红 → 可见（而不是静默失效）。
+MONOTONIC_MARKER = "不大于已发布的最高版本"
+
+
 def read_section_version(cargo_text: str, section: str) -> str | None:
     """取 Cargo.toml 里某个段的 version（`workspace.package` / `package`）。
 
@@ -1376,20 +1428,23 @@ def main(argv: list[str]) -> int:
             )
 
     # =====================================================================
-    # 断言 15：发布版本的**格式** —— 只递增小版本，补丁号恒为 0
+    # 断言 15：发布版本的**格式** —— 合法的三段式版本号
     # =====================================================================
     #
-    # 约定（2026-10-31 定）：首个 tag = v0.1.0，之后**只递增小版本**
-    # （v0.2.0 → v0.3.0 …），**补丁号恒为 0**。
+    # ⚠️ 这里原先守的是「补丁号恒为 0」（正则 `^\d+\.\d+\.0$`）——
+    #    那条约定已于 2026-11-12 **退役**（v0.1.0 已公开发布，之后要发补丁版）。
+    #    退役的代价与补上的守卫见文件头的说明。
     #
-    # 「补丁号恒为 0」是这条约定**唯一可机械判定**的部分 —— 它把
-    # 「只递增小版本」从一句口头约定变成一个正则。
-    # （「小版本每次 +1」是跨版本的性质，单看一个快照判不出来。）
+    # 现在这条断言只管**格式**：版本号必须是三段式 `x.y.z`，且不是 `0.0.0`。
+    # 「版本必须大于已发布的最高版本」由断言 16 的单调性检查守
+    # （守在发布的那一刻 —— 那里才有历史 tag 可比）。
     #
     # 版本真源 = `Cargo.toml` 的 `[workspace.package] version`。
     # =====================================================================
     cargo_path = os.path.join(root, "Cargo.toml")
     declared_version: str | None = None
+    # 断言 15 的判定结果 —— 断言 17 要用它做**前置守卫**（见那里的说明）。
+    version_format_ok = False
     if check(
         os.path.isfile(cargo_path),
         "仓库里有 Cargo.toml（发布版本的唯一真源所在处）",
@@ -1404,11 +1459,15 @@ def main(argv: list[str]) -> int:
             "读不到 [workspace.package] 段里的 version —— 版本真源坏了",
         )
         if declared_version is not None:
+            version_format_ok = (
+                re.fullmatch(r"\d+\.\d+\.\d+", declared_version) is not None
+                and declared_version != "0.0.0"
+            )
             check(
-                re.fullmatch(r"\d+\.\d+\.0", declared_version) is not None,
-                "发布版本只递增小版本（补丁号恒为 0）",
+                version_format_ok,
+                "发布版本是合法的三段式版本号",
                 f"Cargo.toml 的 [workspace.package] version 是 {declared_version} —— "
-                "补丁号必须恒为 0（约定：首个 tag v0.1.0，之后只递增小版本）",
+                "必须形如 x.y.z（三段），且不是 0.0.0",
             )
 
     # =====================================================================
@@ -1431,6 +1490,18 @@ def main(argv: list[str]) -> int:
             "build job 的第一个步骤是 checkout",
             "版本校验要读仓里的 Cargo.toml —— checkout 之前没有文件可读",
         )
+        # ---- 单调性检查的**前提**：checkout 必须取到全部历史 tag ------------
+        # ⚠️ 少了这一句，单调性检查会**静默失效**：浅克隆里只有当前这个 tag
+        #    → 版本闸拿不到历史版本可比 → 它会走「仓里没有其它 tag」那条分支
+        #    → 打印「跳过」→ 放行 → 守卫成了摆设，而门禁**照样全绿**。
+        #    → 所以「fetch-depth: 0」本身必须被断言盯着。
+        if build_steps and "actions/checkout" in build_steps[0].uses:
+            check(
+                build_steps[0].with_values.get("fetch-depth", "").strip() == "0",
+                "build job 的 checkout 取全部历史 tag（`fetch-depth: 0`）",
+                "浅克隆里只有当前这个 tag → 版本闸拿不到历史版本可比 → "
+                "单调性守卫**静默失效**（红不了）",
+            )
         version_steps = [
             s
             for s in build_steps
@@ -1450,6 +1521,12 @@ def main(argv: list[str]) -> int:
                 "校验必须发生在任何构建 / 签名 / 上传之前",
             )
             step = version_steps[0]
+            check(
+                MONOTONIC_MARKER in step.run_text,
+                "版本校验步骤同时校验了**单调性**（版本必须大于已发布的最高版本）",
+                "版本闸只比对了 tag 与版本 —— 「版本不能倒退」就没有机械守卫了"
+                "（补丁号恒为 0 退役后，这一条是它的替代品）",
+            )
             check(
                 "exit 1" in step.run_text,
                 f"版本校验步骤「{step.name}」在不一致时让流水线失败",
@@ -1492,13 +1569,28 @@ def main(argv: list[str]) -> int:
                 "跨仓契约 crate ro-plan-format 声明了 version",
                 "读不到 [package] 段里的 version",
             )
-            check(
-                pf_version == declared_version,
-                "跨仓契约 crate ro-plan-format 的版本与发布版本真源一致",
-                f"ro-plan-format 声明 {pf_version}，真源是 {declared_version} —— "
-                "它不继承 workspace（要能被另一个仓单独引用），所以自己声明了一份；"
-                "两份必须一致，否则闭源仓 pin 到的版本与实际构建的版本会错开",
-            )
+            # ⚠️ **前置守卫**：版本格式本身非法时，**跳过**这一条比对。
+            #
+            # 为什么要有这个条件：版本写成 `0.1` 时，这一条**必然**跟着红 ——
+            # 而那是**级联**（同一个缺陷的第二个回声），不是第二个独立信号。
+            # 「一条缺陷红两三条检查 → 判据就不可用了」→ 所以给它加条件：
+            # 前置不可信（格式就不合法）就跳过，让红只有**一个理由**。
+            #
+            # ⚠️ 不是**删掉**它：契约 crate 与真源漂移（M16）这条保护本身
+            #    依然有效 —— 它只是不在「格式已经错了」这个前提下重复报警。
+            if version_format_ok:
+                check(
+                    pf_version == declared_version,
+                    "跨仓契约 crate ro-plan-format 的版本与发布版本真源一致",
+                    f"ro-plan-format 声明 {pf_version}，真源是 {declared_version} —— "
+                    "它不继承 workspace（要能被另一个仓单独引用），所以自己声明了一份；"
+                    "两份必须一致，否则闭源仓 pin 到的版本与实际构建的版本会错开",
+                )
+            else:
+                print(
+                    "[INFO] 版本格式不合法 —— 跳过「契约 crate 的版本与真源一致」"
+                    "这条比对（否则同一个缺陷会红两条，判据就不可用了）"
+                )
 
         sbom_rel = os.path.join("scripts", "check-sbom.sh")
         sbom_path = os.path.join(root, sbom_rel)
@@ -1527,6 +1619,80 @@ def main(argv: list[str]) -> int:
                 "SBOM 门禁从 Cargo.toml 推导发布版本",
                 "脚本里没有 Cargo.toml —— 它没有版本真源",
             )
+
+        # ---- ③ Gradle 模块版本（2026-11-12 加）------------------------------
+        #
+        # 为什么它也在「声明同一个版本」的射程内：
+        # `scripts/build-android-artifacts.sh` 按 `ro-core-${RO_VERSION}.jar` /
+        # `adapter-api-${RO_VERSION}.jar` **精确**查找产物（不是「随便哪个 jar」），
+        # 而 RO_VERSION 来自 Cargo.toml → **Gradle 模块版本事实上就是发布版本**。
+        #
+        # 而「事实上」不等于「被守着」：这次的版本提升就顶出过一处 ——
+        # 全量门禁里 `check-android-artifact.sh` 报「找不到端上 Core 的 jar：
+        # core/kotlin/build/libs/ro-core-0.1.1.jar」。
+        # → 那个报错是**构建时**才发现的（而且它出现在 37 项门禁的最后几项，
+        #   等于把一次版本提升的成本变成了一整轮全量跑批）。
+        # → 所以在这儿**提前**钉住：版本一改就能立刻看见，而不是等构建炸。
+        for kts_rel, kts_label in (
+            ("core/kotlin/build.gradle.kts", "端上 Core 模块"),
+            ("adapters/build.gradle.kts", "适配器 SPI 模块"),
+        ):
+            kts_path = os.path.join(root, kts_rel.replace("/", os.sep))
+            if check(
+                os.path.isfile(kts_path),
+                f"{kts_label}的 Gradle 构建文件在仓里",
+                f"文件不存在：{kts_path}",
+            ):
+                with open(kts_path, "r", encoding="utf-8") as fh:
+                    kts_text = fh.read()
+                found = re.findall(r'^\s*version\s*=\s*"([^"]+)"', kts_text, re.M)
+                if check(
+                    len(found) == 1,
+                    f"{kts_label}的 Gradle 版本号读得出且唯一",
+                    f"找到 {len(found)} 处 `version = ...`（期望 1 处）—— "
+                    "读不准就别猜：解析器有歧义时判红，比判出一个错的版本强",
+                ):
+                    # ⚠️ **前置守卫**：版本格式本身非法时跳过这条比对。
+                    #    格式错 → 这一条**必然**跟着红 —— 那是级联，不是第二个
+                    #    独立信号 → 跳过，让红只有**一个理由**。
+                    if version_format_ok:
+                        check(
+                            found[0] == declared_version,
+                            f"{kts_label}的 Gradle 版本与发布版本真源一致",
+                            f"{kts_rel} 声明 {found[0]}，真源是 {declared_version} —— "
+                            "构建脚本按 `*-${RO_VERSION}.jar` 精确查找产物，"
+                            "两边不一致就「找不到端上 Core 的 jar」",
+                        )
+                    else:
+                        print(
+                            "[INFO] 版本格式不合法 —— 跳过「Gradle 模块版本与真源一致」"
+                            "这条比对（否则同一个缺陷会红两条，判据就不可用了）"
+                        )
+
+        # core/kotlin 依赖的适配器 SPI 坐标 —— 它带的是**模块版本**，
+        # 所以也必须跟着真源走（否则 Gradle 解析的是另一个版本的模块）。
+        core_kts_path = os.path.join(root, "core", "kotlin", "build.gradle.kts")
+        if os.path.isfile(core_kts_path):
+            with open(core_kts_path, "r", encoding="utf-8") as fh:
+                core_kts = fh.read()
+            depm = re.search(r'com\.ro\.adapters:adapter-api:([^"\s)]+)', core_kts)
+            if check(
+                depm is not None,
+                "core/kotlin 依赖的适配器 SPI 坐标读得出",
+                "build.gradle.kts 里找不到 `com.ro.adapters:adapter-api:<版本>` 依赖",
+            ):
+                if version_format_ok:
+                    check(
+                        depm.group(1) == declared_version,
+                        "core/kotlin 依赖的适配器 SPI 坐标版本与发布版本真源一致",
+                        f"依赖的是 adapter-api:{depm.group(1)}，真源是 {declared_version} —— "
+                        "它带的是**模块版本**，与 Gradle 模块版本同源，必须一起走",
+                    )
+                else:
+                    print(
+                        "[INFO] 版本格式不合法 —— 跳过「适配器 SPI 坐标版本与真源一致」"
+                        "这条比对（否则同一个缺陷会红两条，判据就不可用了）"
+                    )
 
     # =====================================================================
     # 断言 18：cosign 签名命令的**形态**（不是「有没有某个 flag」）
