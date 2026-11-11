@@ -517,7 +517,7 @@ def derive_gradle_coordinates(root: str):
     # （AAR 是自组装的，见 `tools/build_android_artifacts.py`）。
     #
     # 不把它加进「真实坐标」集合的话，文档里写
-    # `com.ro.core:ro-core-android:0.1.0` 会被判成**假坐标** ——
+    # `com.ro.core:ro-core-android:0.1.1` 会被判成**假坐标** ——
     # 而那恰恰是**唯一**能让客户一行坐标装上的那个坐标。
     plan_path = os.path.join(root, "release-targets.json")
     if os.path.isfile(plan_path):

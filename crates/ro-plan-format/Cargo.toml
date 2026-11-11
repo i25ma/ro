@@ -11,7 +11,7 @@ description = "The byte format of plan.bin. Single source of truth for encoding 
 # 一个「要带着母仓一起走才能编译」的 crate，就不是一个可以被独立引用的 crate。
 # 这里的四个值与工作区的 `[workspace.package]` 保持一致；改这里的时候
 # 也要改那里（CI 会比对两处）。
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.80"
 license = "Apache-2.0"

@@ -28,7 +28,7 @@
 
 ## 2. 怎么装
 
-> ⚠️ **Android 与 iOS 的状态不一样**（本仓当前版本 `0.1.0`）：
+> ⚠️ **Android 与 iOS 的状态不一样**（本仓当前版本 `0.1.1`）：
 > ✅ **Android 端上 Core 的 AAR 已经产出** —— 随 tag 的 GitHub Release 附件
 > `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）；
 > **同一次 Release 里还有 `ro-core-android-maven.zip`**（Maven 布局包 —— Unity 侧要靠它的
@@ -45,7 +45,7 @@
 3. **额外放一份 kotlin-stdlib 的 jar** 到 `Assets/Plugins/Android/` ——
    版本**必须与 POM 里声明的一致**：那份 POM **只存在于 Maven 布局包**
    `ro-core-android-maven.zip` 里（**AAR 里没有 POM**），解压后的路径是
-   `com/ro/core/ro-core-android/0.1.0/ro-core-android-0.1.0.pom`
+   `com/ro/core/ro-core-android/0.1.1/ro-core-android-0.1.1.pom`
    —— 读里面 `kotlin-stdlib` 的那个版本，**别写死版本号**（Kotlin 一升级就会过期）。
 
 > **目录结构不用匹配包名。** `RoUnityBridge.java` 里的 `package com.ro.unity;`

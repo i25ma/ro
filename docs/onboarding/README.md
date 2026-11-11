@@ -15,7 +15,7 @@
 | 装 `ro-cli`（§1.1） | ✅ **可用** —— 仓根有在线安装器，Linux / macOS / Windows 各一份 |
 | 写 `orchestrator.yaml` → 编译 `plan.bin`（§2） | ✅ **可用** —— `ro-cli validate` / `build` 都是真实子命令 |
 | 扫掉手写 init 调用（§6 / §8） | ✅ **可用** —— `ro-cli bypass-scan` 是真实子命令 |
-| **把端上 Core 装进 App**（§1） | ⚠️ **一半** —— **Android ✅ 已产出**（随 tag 发布的 AAR + Maven 布局包，坐标 `com.ro.core:ro-core-android:0.1.0`）；**iOS ❌ 未产出**（XCFramework 至今没有任何流水线产出它） |
+| **把端上 Core 装进 App**（§1） | ⚠️ **一半** —— **Android ✅ 已产出**（随 tag 发布的 AAR + Maven 布局包，坐标 `com.ro.core:ro-core-android:0.1.1`）；**iOS ❌ 未产出**（XCFramework 至今没有任何流水线产出它） |
 | **把适配器装进 App**（§1） | ❌ **还不行** —— 适配器**源码**在仓里，但**没有**发布成 AAR / XCFramework |
 | 装一次编排器、喂同意与登录态（§3 / §4 / §5） | ❌ **还不行** —— 那层 **v1 对外门面**（单例 + `install()`）当前版本还没提供 |
 

@@ -8,7 +8,11 @@ plugins {
 }
 
 group = "com.ro.core"
-version = "0.1.0"
+// ⚠️ 这个版本**必须**与 `Cargo.toml` 的 `[workspace.package] version` 一致 ——
+//    `scripts/build-android-artifacts.sh` 按 `ro-core-${RO_VERSION}.jar` **精确**
+//    查找产物，版本对不上就是「找不到端上 Core 的 jar」。
+//    → 由门禁断言 17 机械核对（别靠人记得两处一起改）。
+version = "0.1.1"
 
 repositories {
     mavenCentral()
@@ -18,7 +22,7 @@ dependencies {
     // 适配器 SPI（`com.ro.adapter.*`）的**唯一真源**在 `ro/adapters/adapter-api`。
     // 这里是**依赖**那个 artifact，不是复制源码——理由见 settings.gradle.kts 的说明。
     // `com.ro.adapter` 包全仓只允许存在一份定义。
-    implementation("com.ro.adapters:adapter-api:0.1.0")
+    implementation("com.ro.adapters:adapter-api:0.1.1")
 }
 
 // ⚠️ 必须先把 SourceSetContainer 取出来存成局部变量：

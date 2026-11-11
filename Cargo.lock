@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "ro-build"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jsonschema",
  "ro-plan-format",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "ro-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "ro-plan-format"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sha2",
  "uuid",
@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "ro-scan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ro-build",
  "serde",

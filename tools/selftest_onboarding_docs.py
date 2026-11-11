@@ -130,7 +130,7 @@ def mut_spm_wrong_package_label(root: str) -> None:
 def mut_gradle_fake_coordinate(root: str) -> None:
     """把坐标写回没发布过的 `com.ro:ro-core-android:1.0.0`（2026-11-06 实测抓到的那一类）。"""
     replace_once(root, "docs/onboarding/quickstart-5min.md",
-                 "`com.ro.core:ro-core:0.1.0`",
+                 "`com.ro.core:ro-core:0.1.1`",
                  "`com.ro:ro-core-android:1.0.0`")
 
 

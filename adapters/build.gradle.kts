@@ -9,7 +9,11 @@ plugins {
 
 allprojects {
     group = "com.ro.adapters"
-    version = "0.1.0"
+    // ⚠️ 这个版本**必须**与 `Cargo.toml` 的 `[workspace.package] version` 一致 ——
+    //    适配器 SPI 的 jar（`adapter-api-${RO_VERSION}.jar`）是端上 AAR 的
+    //    组装输入，构建脚本按那个名字**精确**查找。
+    //    → 由门禁断言 17 机械核对。
+    version = "0.1.1"
 }
 
 // ---------------------------------------------------------------------------

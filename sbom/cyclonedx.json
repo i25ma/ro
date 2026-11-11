@@ -15,9 +15,9 @@
     },
     "component": {
       "type": "application",
-      "bom-ref": "pkg:generic/ro-cli@0.1.0",
+      "bom-ref": "pkg:generic/ro-cli@0.1.1",
       "name": "ro-cli",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "licenses": [
         {
           "license": {
@@ -3811,11 +3811,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/ro-build@0.1.0",
+      "bom-ref": "pkg:cargo/ro-build@0.1.1",
       "type": "library",
       "name": "ro-build",
-      "version": "0.1.0",
-      "purl": "pkg:cargo/ro-build@0.1.0",
+      "version": "0.1.1",
+      "purl": "pkg:cargo/ro-build@0.1.1",
       "licenses": [
         {
           "license": {
@@ -3831,11 +3831,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/ro-cli@0.1.0",
+      "bom-ref": "pkg:cargo/ro-cli@0.1.1",
       "type": "library",
       "name": "ro-cli",
-      "version": "0.1.0",
-      "purl": "pkg:cargo/ro-cli@0.1.0",
+      "version": "0.1.1",
+      "purl": "pkg:cargo/ro-cli@0.1.1",
       "licenses": [
         {
           "license": {
@@ -3851,11 +3851,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/ro-plan-format@0.1.0",
+      "bom-ref": "pkg:cargo/ro-plan-format@0.1.1",
       "type": "library",
       "name": "ro-plan-format",
-      "version": "0.1.0",
-      "purl": "pkg:cargo/ro-plan-format@0.1.0",
+      "version": "0.1.1",
+      "purl": "pkg:cargo/ro-plan-format@0.1.1",
       "externalReferences": [
         {
           "type": "vcs",
@@ -3877,11 +3877,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/ro-scan@0.1.0",
+      "bom-ref": "pkg:cargo/ro-scan@0.1.1",
       "type": "library",
       "name": "ro-scan",
-      "version": "0.1.0",
-      "purl": "pkg:cargo/ro-scan@0.1.0",
+      "version": "0.1.1",
+      "purl": "pkg:cargo/ro-scan@0.1.1",
       "licenses": [
         {
           "license": {
@@ -7395,10 +7395,10 @@
       ]
     },
     {
-      "ref": "pkg:cargo/ro-build@0.1.0",
+      "ref": "pkg:cargo/ro-build@0.1.1",
       "dependsOn": [
         "pkg:cargo/jsonschema@0.29.1",
-        "pkg:cargo/ro-plan-format@0.1.0",
+        "pkg:cargo/ro-plan-format@0.1.1",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154",
         "pkg:cargo/serde_yaml_ng@0.10.0",
@@ -7409,12 +7409,12 @@
       ]
     },
     {
-      "ref": "pkg:cargo/ro-cli@0.1.0",
+      "ref": "pkg:cargo/ro-cli@0.1.1",
       "dependsOn": [
         "pkg:cargo/anyhow@1.0.104",
         "pkg:cargo/clap@4.6.7",
-        "pkg:cargo/ro-build@0.1.0",
-        "pkg:cargo/ro-scan@0.1.0",
+        "pkg:cargo/ro-build@0.1.1",
+        "pkg:cargo/ro-scan@0.1.1",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154",
         "pkg:cargo/serde_yaml_ng@0.10.0",
@@ -7423,16 +7423,16 @@
       ]
     },
     {
-      "ref": "pkg:cargo/ro-plan-format@0.1.0",
+      "ref": "pkg:cargo/ro-plan-format@0.1.1",
       "dependsOn": [
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.0"
       ]
     },
     {
-      "ref": "pkg:cargo/ro-scan@0.1.0",
+      "ref": "pkg:cargo/ro-scan@0.1.1",
       "dependsOn": [
-        "pkg:cargo/ro-build@0.1.0",
+        "pkg:cargo/ro-build@0.1.1",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154",
         "pkg:cargo/tempfile@3.27.0"
@@ -7901,5 +7901,5 @@
       "dependsOn": []
     }
   ],
-  "serialNumber": "urn:uuid:80303c6b-be77-5f31-841a-5a049f91ef6d"
+  "serialNumber": "urn:uuid:c1730690-fffa-5eed-aedd-47aa63395bc7"
 }

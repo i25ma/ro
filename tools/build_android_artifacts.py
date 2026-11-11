@@ -60,8 +60,8 @@ SHA256 稳定 → 校验和与 provenance 有意义。
 用法
 ----
     python tools/build_android_artifacts.py \
-        --core-jar  core/kotlin/build/libs/ro-core-0.1.0.jar \
-        --spi-jar   adapters/adapter-api/build/libs/adapter-api-0.1.0.jar \
+        --core-jar  core/kotlin/build/libs/ro-core-0.1.1.jar \
+        --spi-jar   adapters/adapter-api/build/libs/adapter-api-0.1.1.jar \
         --metadata  core/kotlin/build/ro-publish-metadata.properties \
         --out-dir   dist/android
 """

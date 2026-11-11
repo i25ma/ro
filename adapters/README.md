@@ -227,15 +227,15 @@ scripts/check-adapters-conformance.sh
 # 1. 打出四个普通 jar（SPI / 注册表 / 一个适配器 / 第三方 SDK 的编译期替身）
 gradle -p ro/adapters :adapter-api:jar :adapters:registry:jar \
        :adapters:ro-adapter-appsflyer-android:jar :stubs:jar
-# 产物落在 <module>/build/libs/<artifact>-0.1.0.jar
+# 产物落在 <module>/build/libs/<artifact>-0.1.1.jar
 
 # 2. 新建一个最小纯 Android 应用工程
 #    （AGP 8.7.3 / compileSdk 35 / minSdk 24 / Gradle 8.14.3 / JDK 17）
 #    把四个 jar 放进 app/libs/，当**普通依赖**引进来：
-#      implementation    libs('adapter-api-0.1.0.jar')
-#      implementation    libs('ro-adapter-registry-0.1.0.jar')
-#      implementation    libs('ro-adapter-appsflyer-android-0.1.0.jar')
-#      testImplementation libs('stubs-0.1.0.jar')
+#      implementation    libs('adapter-api-0.1.1.jar')
+#      implementation    libs('ro-adapter-registry-0.1.1.jar')
+#      implementation    libs('ro-adapter-appsflyer-android-0.1.1.jar')
+#      testImplementation libs('stubs-0.1.1.jar')
 #    —— 不需要任何 RO 专有的 Gradle 插件，也不需要 includeBuild
 
 # 3. 接入方的**全部**适配器代码是一行：

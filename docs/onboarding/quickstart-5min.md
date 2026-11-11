@@ -3,7 +3,7 @@
 > **本文件是 RO 的客户接入指南**，覆盖 Android 与 iOS 的完整链路。
 > 目标：**读完这一页就能接完**。接入耗时目标 ≤1 小时（主计划 T5.3 的验收标准）。
 
-- **适用版本**：本文写的是 **RO v1 的目标形态**；本仓库当前版本是 **`0.1.0`**（见下方横幅）
+- **适用版本**：本文写的是 **RO v1 的目标形态**；本仓库当前版本是 **`0.1.1`**（见下方横幅）
 - **前置条件**：能构建出 release 包的 Android / iOS 工程；已接入至少一个第三方 SDK
 - **耗时**：约 30–60 分钟（其中**真机验证**另需一台设备）
 
@@ -19,7 +19,7 @@
 >    **都还没发布**（**Android 端上 Core 已经有了**，见 §1.2）。见 §1。
 > 2. **第 3、4、5、7 节** —— 里面的 `RoOrchestrator.instance` /
 >    `ROOrchestrator.shared` / `install()` / `onConsent()` 是 **v1 对外门面**的形态，
->    而**本仓库当前版本是 `0.1.0`——那一层门面还没提供**：
+>    而**本仓库当前版本是 `0.1.1`——那一层门面还没提供**：
 >    仓里现在只有**内部宿主 API**（Kotlin `com.ro.core.host.RoOrchestrator` /
 >    Swift `RoCoreHost.RoOrchestrator`，**构造 + 事件回调**，没有单例、没有 `install()`）。
 >
@@ -52,7 +52,7 @@
 >
 > | 你需要的件 | v1 目标形态 | 今天的真实状态 |
 > |---|---|---|
-> | Android 端上 Core | Maven 上的 AAR | ✅ **已产出（随 tag 发布）** —— Release 附件 `ro-core-android.aar` + `ro-core-android-maven.zip`；坐标 `com.ro.core:ro-core-android:0.1.0`（**本地 Maven 布局包**，不是公共 registry） |
+> | Android 端上 Core | Maven 上的 AAR | ✅ **已产出（随 tag 发布）** —— Release 附件 `ro-core-android.aar` + `ro-core-android-maven.zip`；坐标 `com.ro.core:ro-core-android:0.1.1`（**本地 Maven 布局包**，不是公共 registry） |
 > | Android 适配器 | 每个 SDK 一个 Maven artifact | ❌ **未发布** —— 源码在仓里（§1.3），但**没有**发布成 AAR / XCFramework |
 > | iOS 端上 Core | `RoCoreC.xcframework` | ❌ **未发布** —— 流水线里**有**这个作业，但它要 macOS runner，**至今一次都没跑过** |
 > | iOS 适配器 | 每个 SDK 一个 XCFramework | ❌ **未发布** |
@@ -66,18 +66,18 @@
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/i25ma/ro/v0.1.1/install.sh | sh
 ```
 
 ```powershell
 # Windows（PowerShell）
-irm https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/i25ma/ro/v0.1.1/install.ps1 | iex
 ```
 
 装完验证：
 
 ```bash
-ro-cli --version     # 0.1.0
+ro-cli --version     # 0.1.1
 ro-cli --help        # 9 个子命令
 ```
 
@@ -94,7 +94,7 @@ ro-cli --help        # 9 个子命令
 > | 附件 | 是什么 | 谁用 |
 > |---|---|---|
 > | `ro-core-android.aar` | 端上 Core 的 AAR | Unity（丢进 `Assets/Plugins/Android/`）或当本地 AAR 依赖 |
-> | `ro-core-android-maven.zip` | **Maven 布局**的本地仓库（`com/ro/core/ro-core-android/0.1.0/…`） | Gradle / Maven 工程 |
+> | `ro-core-android-maven.zip` | **Maven 布局**的本地仓库（`com/ro/core/ro-core-android/0.1.1/…`） | Gradle / Maven 工程 |
 
 **为什么是 Release 附件，而不是一个公开的 Maven 仓库？**
 
@@ -115,7 +115,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.ro.core:ro-core-android:0.1.0")
+    implementation("com.ro.core:ro-core-android:0.1.1")
 }
 ```
 
@@ -176,13 +176,13 @@ dependencies {
 
 端上 Core 与适配器的**源码就在这个仓里**，坐标也是真的——
 但这一列全是**源码坐标**：模块在仓里，**没有**发布成任何 artifact。
-（**唯一**发布出去的坐标是 §1.2 的 `com.ro.core:ro-core-android:0.1.0`。）
+（**唯一**发布出去的坐标是 §1.2 的 `com.ro.core:ro-core-android:0.1.1`。）
 
 | 构件 | 坐标 / 包名 | 在仓里的位置 | 发布状态 |
 |---|---|---|---|
-| 端上 Core（Kotlin / JVM） | `com.ro.core:ro-core:0.1.0` | `core/kotlin` | **源码坐标** —— ❌ 未发布成 artifact |
-| 适配器 SPI | `com.ro.adapters:adapter-api:0.1.0` | `adapters/adapter-api` | **源码坐标** —— ❌ 未发布成 artifact（SPI 本体已**并进** §1.2 的 AAR） |
-| AppsFlyer 适配器（Android） | `com.ro.adapters:ro-adapter-appsflyer-android:0.1.0` | `adapters/adapters/ro-adapter-appsflyer-android` | **源码坐标** —— ❌ 未发布成 artifact |
+| 端上 Core（Kotlin / JVM） | `com.ro.core:ro-core:0.1.1` | `core/kotlin` | **源码坐标** —— ❌ 未发布成 artifact |
+| 适配器 SPI | `com.ro.adapters:adapter-api:0.1.1` | `adapters/adapter-api` | **源码坐标** —— ❌ 未发布成 artifact（SPI 本体已**并进** §1.2 的 AAR） |
+| AppsFlyer 适配器（Android） | `com.ro.adapters:ro-adapter-appsflyer-android:0.1.1` | `adapters/adapters/ro-adapter-appsflyer-android` | **源码坐标** —— ❌ 未发布成 artifact |
 | 端上 Core（Swift） | SwiftPM 包 `RuntimeOrchestrator` | `core/swift` | **源码坐标** —— ❌ 未发布成 artifact |
 
 > ⚠️ **但这些源码坐标今天不能直接依赖**，两件事要说清楚：

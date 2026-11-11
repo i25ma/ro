@@ -3,7 +3,7 @@
 > **本文件是 RO 的 Unity 客户接入指南。**
 > 目标：**读完这一页就能接完**。接入耗时目标 ≤1 小时。
 >
-> - 适用版本：本文写的是 **RO v1 的目标形态**；本仓库当前版本是 **`0.1.0`**（见 §1.2）
+> - 适用版本：本文写的是 **RO v1 的目标形态**；本仓库当前版本是 **`0.1.1`**（见 §1.2）
 > - 前置条件：能构建出 Android / iOS 包的 Unity 工程；已接入至少一个第三方 SDK
 > - 耗时：约 30–60 分钟（其中**真机验证**另需一台设备）
 
@@ -45,7 +45,7 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 | **Android** | `Plugins/Android/RoUnityBridge.java` → `Assets/Plugins/Android/` | 把 `ro-core-android.aar` 也放进 `Assets/Plugins/Android/`（✅ 随 tag 发布），**外加**一份 kotlin-stdlib 的 jar（版本**照 POM 走** —— 见下），并把同一次 Release 的 `ro-core-android-maven.zip` 下载下来（**POM 在它里面**） |
 | **iOS** | `Plugins/iOS/RoUnityBridge.mm` → `Assets/Plugins/iOS/`<br>`Plugins/iOS/ro_core.h` → `Assets/Plugins/iOS/` | 把 `RoCoreC.xcframework` 加进 Xcode 工程（❌ **至今没产出**） |
 
-> ⚠️ **Android 与 iOS 的状态不一样** —— 本仓库当前版本（`0.1.0`）：
+> ⚠️ **Android 与 iOS 的状态不一样** —— 本仓库当前版本（`0.1.1`）：
 >
 > - ✅ **Android 端上 Core 的 AAR 已经产出**：随 tag 的 GitHub Release 附件
 >   `ro-core-android.aar`（**匿名可拉**，与 `ro-cli` 同一套形状：附件 + `SHA256SUMS` + 签名）。
@@ -66,7 +66,7 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 > **POM 在哪**（Unity 侧唯一的麻烦就在这儿）：那份 POM **只存在于 Maven 布局包**
 > `ro-core-android-maven.zip` 里 —— 它是**同一次 Release 的另一个附件**，
 > **AAR 里没有** POM。解压后的路径是
-> `com/ro/core/ro-core-android/0.1.0/ro-core-android-0.1.0.pom`
+> `com/ro/core/ro-core-android/0.1.1/ro-core-android-0.1.1.pom`
 > → 打开它，读 `kotlin-stdlib` 那个依赖的版本号，**照那个版本**去放 stdlib jar。
 >
 > （Gradle / Maven 工程没这个问题：POM 里声明了 `org.jetbrains.kotlin:kotlin-stdlib`，
@@ -84,18 +84,18 @@ Unity 的原生插件目录必须是 `Assets/Plugins/`，所以要从包里复�
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/i25ma/ro/v0.1.1/install.sh | sh
 ```
 
 ```powershell
 # Windows（PowerShell）
-irm https://raw.githubusercontent.com/i25ma/ro/v0.1.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/i25ma/ro/v0.1.1/install.ps1 | iex
 ```
 
 装完验证：
 
 ```bash
-ro-cli --version     # 0.1.0
+ro-cli --version     # 0.1.1
 ro-cli --help        # 9 个子命令
 ```
 
