@@ -247,6 +247,7 @@ client.start()   // 立即拉一次，然后每 60s 一次
 | **≤60s 生效** | 轮询间隔默认 60s，**上限就是 60s**（超过自动夹到 60s） | `Govern :: 远程策略：轮询间隔默认 60s，且 **上限就是 60s**` |
 | **离线回退本地缓存** | 拉不到 → 读缓存 → 重新校验 → 应用；连缓存都没有 → 沿用编译期计划 | `Govern :: 远程策略：离线 → 回退到 **本地缓存策略**` |
 | kill-switch | `kill_switch = true` → `SdkDisableRegistry` 全局拦下所有 SDK | `Govern :: 远程 kill-switch 生效 → 全部 SDK 都不初始化（游戏本体照常）` |
+| **线程安全** | `apply` 的状态（`current` / `disabledByPolicy`）与闸门落点（`enable` / `disable` / `setKillSwitch`）在**同一临界区**；`onApplied` 在**锁外**（并发 `apply` 时回调先后不保证与进入顺序一致，宿主应从 `currentPolicy()` / `overlay()` 读当前状态） | `Govern :: 策略应用器：并发 apply 与读策略 → 无异常、闸门与最终策略一致（线程安全回归）`；`Govern :: 策略应用器：onApplied 在锁外 → 回调阻塞期间其他线程仍能读策略（锁边界回归）` |
 
 ### 模拟 vs 真实
 

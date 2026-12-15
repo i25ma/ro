@@ -158,7 +158,7 @@ irm https://raw.githubusercontent.com/i25ma/ro/<tag>/install.ps1 | iex
 
 > 这几条不变量由 `scripts/check-release-plan.sh` 机械守着 ——
 > 它读的是**文本**，所以在 Windows 开发机上也能跑（**检查**不需要 Xcode，**构建**才需要）。
-> 门禁共 **192** 项断言，其中 **19 组关键保护**都做过**变异验证**：
+> 门禁共 **250** 项断言，其中 **22 组关键保护**都做过**变异验证**：
 > 把每个缺陷重新注入一次，门禁必须当场报红并指名道姓。
 >
 > 另有**一条行为级**的守护（`tools/selftest_collect_shasums.py`）：
@@ -207,7 +207,7 @@ tag `v0.1.0` 的第一次运行红了 5 个作业（4 个 CLI + xcframework）�
 | 事故 | 根因 | 现在谁在盯着 |
 |---|---|---|
 | 4 个 CLI 作业红 | `cosign sign-blob --yes --bundle --key …` —— `--bundle` 是**要吃一个值**的 flag，而 pflag 取值时**不看下一个 token 是不是另一个 flag** → 它把 `--key` 吃成了自己的值 | 断言 18（判**参数结构**，不是「有没有某个 flag」）+ 变异 M18 |
-| xcframework 作业红 | `echo "…（product=$PRODUCT，类型=…）"` —— `$PRODUCT` 后面紧跟一个**全角逗号**，bash 把那个字符**吃进变量名** → `set -u` 报 `unbound variable` | `scripts/check-shell-portability.sh`（静态扫描）+ 13 条自检 |
+| xcframework 作业红 | `echo "…（product=$PRODUCT，类型=…）"` —— `$PRODUCT` 后面紧跟一个**全角逗号**，bash 把那个字符**吃进变量名** → `set -u` 报 `unbound variable` | `scripts/check-shell-portability.sh`（静态扫描）+ 15 条自检 |
 
 第二处**本机抓不到**：本机是 Git Bash（bash 5.x + MSYS2），那里**不会**把多字节字符
 吃进变量名 —— 同一行代码本机**全绿**（实测 C / POSIX / en_US.UTF-8 / C.UTF-8 四种
@@ -504,7 +504,7 @@ workflow 的 `run:` 块：命令位置上出现 `.sh` 路径 → 报红；`bash`
 → 所以例外清单**必须以 `.gitattributes` 为真源**，不能靠手抄一份例外表。
 
 新增硬门禁 `scripts/check-byte-hygiene.sh`
-= `tools/check_byte_hygiene.py` + `tools/selftest_byte_hygiene.py`（**12 条用例**）。
+= `tools/check_byte_hygiene.py` + `tools/selftest_byte_hygiene.py`（**14 条用例**）。
 三条设计要点：
 
 1. **真源是 `.gitattributes`** —— 「哪些文件是文本、它们的行尾该是什么」

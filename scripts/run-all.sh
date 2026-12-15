@@ -23,7 +23,7 @@
 # ==== GATE-MANIFEST:BEGIN ====
 #   1. assert-no-cloud-reference.sh     断言 ③  硬门禁
 #   2. assert-no-dex-symbols.sh         断言 ①  硬门禁
-#   3. assert-no-hardcoded-decisions.sh 断言 ②  硬门禁
+#   3. assert-no-hardcoded-decisions.sh 断言 ②  硬门禁（无硬编码判断 + 变异自检）
 #   4. assert-private-rescan.sh         断言 ④  硬门禁（无产物时 SKIP）
 #   5. check-spec-consistency.sh        规范一致性  硬门禁
 #   6. check-swift-static.sh             Swift 侧静态自洽  硬门禁

@@ -27,6 +27,11 @@ import com.ro.core.telemetry.SessionContext
 import com.ro.core.telemetry.TelemetryClient
 import com.ro.testkit.Check
 import com.ro.testkit.TestRegistry
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * **崩溃熔断**（主计划 T4.4）与 **远程降级 / 开关**（主计划 T4.5）的测试。
@@ -343,6 +348,165 @@ fun governSuite(r: TestRegistry) {
             // 原计划不受影响（**不改入参**）。
             Check.assertEquals(RoTrigger.FIRST_FRAME, plan.entries[0].trigger, "原计划不许被改")
             Check.assertEquals(10, plan.entries[0].priority, "原计划不许被改")
+        }
+
+        test("策略应用器：并发 apply 与读策略 → 无异常、闸门与最终策略一致（线程安全回归）") {
+            val gate = SdkDisableRegistry(intArrayOf(0, 1, 2, 3))
+            val applier = RemotePolicyApplier(gate)
+            val plan = RoPlan(
+                entries = arrayOf(
+                    RoSdkEntry(sdkId = 0, trigger = RoTrigger.FIRST_FRAME, priority = 10),
+                    RoSdkEntry(sdkId = 1, trigger = RoTrigger.IDLE, priority = 20),
+                ),
+            )
+            val policyA = RemotePolicy(
+                planId = LOCAL_PLAN_ID,
+                staticHash = LOCAL_STATIC_HASH,
+                overrides = listOf(RemoteOverride(sdkId = 1, enabled = false, priority = 11)),
+                killSwitch = false,
+            )
+            val policyB = RemotePolicy(
+                planId = LOCAL_PLAN_ID,
+                staticHash = LOCAL_STATIC_HASH,
+                overrides = listOf(
+                    RemoteOverride(sdkId = 2, enabled = false, priority = 22),
+                    RemoteOverride(sdkId = 3, priority = 33),
+                ),
+                killSwitch = true,
+            )
+            val errors = ConcurrentLinkedQueue<Throwable>()
+            val start = CountDownLatch(1)
+            val stop = AtomicBoolean(false)
+
+            val writers = (0 until 2).map { writerId ->
+                Thread {
+                    try {
+                        start.await()
+                        repeat(1_500) { i ->
+                            applier.apply(if ((i + writerId) % 2 == 0) policyA else policyB)
+                        }
+                    } catch (t: Throwable) {
+                        errors.add(t)
+                    }
+                }.apply {
+                    isDaemon = true
+                    name = "ro-test-policy-writer-$writerId"
+                }
+            }
+            val readers = (0 until 2).map { readerId ->
+                Thread {
+                    try {
+                        start.await()
+                        while (!stop.get()) {
+                            val policy = applier.currentPolicy()
+                            if (policy != null) {
+                                Check.assertTrue(
+                                    policy === policyA || policy === policyB,
+                                    "读策略不许读到半更新对象：$policy",
+                                )
+                            }
+                            val overrides = applier.currentOverrides()
+                            Check.assertTrue(
+                                overrides == policyA.overrides || overrides == policyB.overrides,
+                                "覆盖表快照必须是某一整份策略：$overrides",
+                            )
+                            applier.overlay(plan)
+                        }
+                    } catch (t: Throwable) {
+                        errors.add(t)
+                    }
+                }.apply {
+                    isDaemon = true
+                    name = "ro-test-policy-reader-$readerId"
+                }
+            }
+
+            writers.forEach { it.start() }
+            readers.forEach { it.start() }
+            start.countDown()
+            for (t in writers) {
+                t.join(10_000)
+                Check.assertFalse(t.isAlive, "并发 apply 线程 ${t.name} 未在 10s 内结束")
+            }
+            stop.set(true)
+            for (t in readers) {
+                t.join(10_000)
+                Check.assertFalse(t.isAlive, "并发读线程 ${t.name} 未在 10s 内结束")
+            }
+            Check.assertTrue(
+                errors.isEmpty(),
+                "并发访问策略应用器不得抛异常，实际：${errors.toList()}",
+            )
+
+            // 收敛到最后一份确定性策略：闸门必须与最终策略逐项一致（不许有陈旧禁用残留）。
+            val finalPolicy = RemotePolicy(
+                planId = LOCAL_PLAN_ID,
+                staticHash = LOCAL_STATIC_HASH,
+                overrides = listOf(RemoteOverride(sdkId = 1, enabled = false)),
+                killSwitch = false,
+            )
+            applier.apply(finalPolicy)
+            Check.assertEquals(
+                listOf(1),
+                gate.snapshot().keys.toList(),
+                "闸门只应保留最终策略禁用的 SDK",
+            )
+            Check.assertFalse(gate.killSwitch, "最终策略 kill_switch=false 必须落闸")
+            Check.assertEquals(finalPolicy, applier.currentPolicy(), "当前策略必须是最后应用的那一份")
+            Check.assertEquals(finalPolicy.overrides, applier.currentOverrides(), "当前覆盖表必须是最后一份")
+        }
+
+        test("策略应用器：onApplied 在锁外 → 回调阻塞期间其他线程仍能读策略（锁边界回归）") {
+            val gate = SdkDisableRegistry()
+            val callbackEntered = CountDownLatch(1)
+            val releaseCallback = CountDownLatch(1)
+            val applier = RemotePolicyApplier(gate, onApplied = {
+                callbackEntered.countDown()
+                releaseCallback.await(5, TimeUnit.SECONDS)
+            })
+            val policy = RemotePolicy(
+                planId = LOCAL_PLAN_ID,
+                staticHash = LOCAL_STATIC_HASH,
+                overrides = listOf(RemoteOverride(sdkId = 1, enabled = false)),
+            )
+            val applyThread = Thread {
+                applier.apply(policy)
+            }.apply {
+                isDaemon = true
+                name = "ro-test-policy-apply"
+            }
+            var readOk = false
+            var observed: RemotePolicy? = null
+            try {
+                applyThread.start()
+                Check.assertTrue(
+                    callbackEntered.await(5, TimeUnit.SECONDS),
+                    "onApplied 应当被调用",
+                )
+                // 回调还阻塞着：如果 onApplied 持锁调用，下面的读策略线程会卡住。
+                val readDone = CountDownLatch(1)
+                val ref = AtomicReference<RemotePolicy?>()
+                Thread {
+                    try {
+                        ref.set(applier.currentPolicy())
+                    } finally {
+                        readDone.countDown()
+                    }
+                }.apply {
+                    isDaemon = true
+                    name = "ro-test-policy-reader-during-callback"
+                }.start()
+                readOk = readDone.await(2, TimeUnit.SECONDS)
+                observed = ref.get()
+            } finally {
+                releaseCallback.countDown()
+                applyThread.join(5_000)
+            }
+            Check.assertTrue(
+                readOk,
+                "onApplied 回调阻塞期间 currentPolicy() 必须仍可读（回调必须在锁外）",
+            )
+            Check.assertEquals(policy, observed, "读到的应当是刚应用的那份策略")
         }
     }
 }

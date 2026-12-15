@@ -91,43 +91,63 @@ class RemotePolicyApplier(
     private val onApplied: (RemotePolicy) -> Unit = {},
 ) {
 
+    /**
+     * 串行化 `apply` 与状态读取（见 [apply] 的线程安全说明）。
+     *
+     * ⚠️ 锁的边界是**设计决定**：
+     * - `current` / `disabledByPolicy` 与闸门落点（`enable` / `disable` /
+     *   `setKillSwitch`）必须在**同一个临界区**里 —— 否则两个并发 `apply`
+     *   会交错，出现「状态是新策略、闸门还是旧策略」，或解锁之后才
+     *   `setKillSwitch` 的窗口（Swift 端仍有这个窗口，不在本次 Android
+     *   局部修复范围内）；
+     * - `onApplied` 在**锁外**调用 —— 它是宿主代码（可能重装计划 / 通知游戏），
+     *   放锁内会把宿主的耗时变成其他线程读写策略的等待，宿主跨线程等待时
+     *   还会死锁。代价是：并发 `apply` 时回调的**先后不保证与进入顺序一致**
+     *   → 宿主应当从 [currentPolicy] / [overlay] 读**当前**状态，
+     *   不要把回调参数当作「最新」默默覆盖本地状态。
+     */
+    private val lock = Any()
+
     private var current: RemotePolicy? = null
 
     /** 本策略禁用了哪些 SDK（用于「策略更新后精确回收」）。 */
     private val disabledByPolicy = LinkedHashSet<Int>()
 
-    /** 应用一份策略。 */
+    /** 应用一份策略（线程安全：状态与闸门在同一个临界区内更新）。 */
     fun apply(policy: RemotePolicy) {
-        val previousDisabled = LinkedHashSet(disabledByPolicy)
-        current = policy
-        disabledByPolicy.clear()
+        synchronized(lock) {
+            val previousDisabled = LinkedHashSet(disabledByPolicy)
+            current = policy
+            disabledByPolicy.clear()
 
-        // ① 精确回收：上一份策略禁用、这一份没禁用的 → 重新启用。
-        val nowDisabled = LinkedHashSet<Int>()
-        for (ov in policy.overrides) {
-            if (ov.enabled == false) nowDisabled.add(ov.sdkId)
-        }
-        for (sdkId in previousDisabled) {
-            if (sdkId !in nowDisabled) gate?.enable(sdkId)
-        }
+            // ① 精确回收：上一份策略禁用、这一份没禁用的 → 重新启用。
+            val nowDisabled = LinkedHashSet<Int>()
+            for (ov in policy.overrides) {
+                if (ov.enabled == false) nowDisabled.add(ov.sdkId)
+            }
+            for (sdkId in previousDisabled) {
+                if (sdkId !in nowDisabled) gate?.enable(sdkId)
+            }
 
-        // ② 落闸。
-        for (sdkId in nowDisabled) {
-            gate?.disable(sdkId, RoReason.DISABLED)
-        }
-        disabledByPolicy.addAll(nowDisabled)
+            // ② 落闸。
+            for (sdkId in nowDisabled) {
+                gate?.disable(sdkId, RoReason.DISABLED)
+            }
+            disabledByPolicy.addAll(nowDisabled)
 
-        // ③ 全局急停。
-        gate?.setKillSwitch(policy.killSwitch)
+            // ③ 全局急停：与 ①② 同临界区（不留 unlock 之后才 setKillSwitch 的窗口）。
+            gate?.setKillSwitch(policy.killSwitch)
+        }
 
         onApplied(policy)
     }
 
-    /** 当前生效的策略。 */
-    fun currentPolicy(): RemotePolicy? = current
+    /** 当前生效的策略（线程安全快照）。 */
+    fun currentPolicy(): RemotePolicy? = synchronized(lock) { current }
 
-    /** 当前生效的覆盖表。 */
-    fun currentOverrides(): List<RemoteOverride> = current?.overrides ?: emptyList()
+    /** 当前生效的覆盖表（线程安全快照）。 */
+    fun currentOverrides(): List<RemoteOverride> =
+        synchronized(lock) { current?.overrides ?: emptyList() }
 
     /** 用当前覆盖表生成新计划（宿主重装计划时调用）。 */
     fun overlay(plan: RoPlan): RoPlan = RemotePlanOverlay.apply(plan, currentOverrides())

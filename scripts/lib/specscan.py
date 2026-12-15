@@ -71,6 +71,15 @@ SCHEDULING_KEYWORDS = (
 
 WINDOW = 25  # 行窗口大小
 
+# 规则 B3 的「按 sdkId 分派」头部与分支臂：
+#   Kotlin  `when (sdkId) { 0 -> ... }`
+#   Swift   `switch sdkId { case 0: ... }`
+#   C#      `switch (sdkId) { case 0: ... }`
+# ⚠️ 括号必须是可选的：Swift 的 `switch sdkId {` 不带括号，旧正则强制 `\(`
+#    会把整类 Swift 分派漏掉（变异自检 S-B3-SWIFT 会盯住它）。
+DISPATCH_HEAD_RE = re.compile(r"(?i)\b(when|switch)\s*\(?\s*sdk[_-]?id\b")
+DISPATCH_ARM_RE = re.compile(r"\s*(?:case\s+)?(\d+)\s*(?:->|=>|:)")
+
 # 字符串字面量（用于把「字符串里的 sdk_id 比较」从代码上下文里剔出去）。
 STRING_LITERAL_RE = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 
@@ -174,9 +183,18 @@ def iter_source_files(roots):
 
 def cmd_source_decisions(args) -> int:
     names, ids = load_sdk_names(args.sdk_enum)
-    if not names:
-        print("SCAN\tsdk-enum-unavailable\thits=0")
-        return 0
+    if not names or not ids:
+        # ⚠️ 枚举表读不出「名字 + 数字 id」时**必须报红**：
+        #    以前这里打印 `sdk-enum-unavailable hits=0` 并返回 0 ——
+        #    一张合法但 `sdks: []` 的枚举表会让 ②-B 静默地永远判绿。
+        #    没有名单就没有识别能力 = 空转，空集合不算通过。
+        print(
+            "HIT\tsdk-enum.json\t-\tsdk-enum-unavailable\t"
+            "spec/sdk-enum.json 读不出可用的 SDK 标识（names=%d ids=%d）"
+            % (len(names), len(ids))
+        )
+        print("SCAN\tfiles=0\thits=1")
+        return 1
     hits = 0
     files = 0
     for path in iter_source_files([args.core, args.adapters]):
@@ -197,12 +215,13 @@ def cmd_source_decisions(args) -> int:
                     print("HIT\t%s\t%d\tper-sdk-branch\t%s" % (rel, i + 1, line.strip()[:160]))
                     hits += 1
                     break
-        # 规则 B3：Kotlin/Swift 的 `when (sdkId) { 0 -> ... }` 分派形式。
+        # 规则 B3：Kotlin / Swift / C# 的按 sdkId 分派形式
+        #（`when (sdkId) { 0 -> ... }` / `switch sdkId { case 0: ... }`）。
         for i, line in enumerate(lines):
-            if not re.search(r"(?i)\b(when|switch)\s*\(\s*sdk[_-]?id\b", line):
+            if not DISPATCH_HEAD_RE.search(line):
                 continue
             for j in range(i + 1, min(i + 20, len(lines))):
-                m = re.match(r"\s*(\d+)\s*(->|=>|:)", lines[j])
+                m = DISPATCH_ARM_RE.match(lines[j])
                 if m and int(m.group(1)) in ids:
                     print("HIT\t%s\t%d\tper-sdk-branch\t%s" % (rel, j + 1, lines[j].strip()[:160]))
                     hits += 1
@@ -224,6 +243,13 @@ def cmd_source_decisions(args) -> int:
                 )
                 hits += 1
                 break  # 每个文件只报一次，避免噪声
+    if files == 0:
+        # ⚠️ 目录存在却一个源码文件都没扫到 → 空转，必须报红（空集合不算通过）。
+        print(
+            "HIT\t-\t-\tempty-scan\t"
+            "core/ 与 adapters/ 下没有任何可扫描的源码（空集合不算通过）"
+        )
+        hits += 1
     print("SCAN\tfiles=%d\thits=%d" % (files, hits))
     return 1 if hits else 0
 
@@ -244,6 +270,9 @@ def build_branch_patterns(names, ids):
         pats.append(("name", re.compile(r"\bwhen\s*\(\s*[\"'](" + alt + r")[\"']", re.I)))
         pats.append(("name", re.compile(r"\bcase\s+[\"'](" + alt + r")[\"']\s*:?", re.I)))
         pats.append(("name", re.compile(r"==\s*[\"'](" + alt + r")[\"']", re.I)))
+        # Kotlin `when (name) { "appsflyer" -> ... }` 的分支臂：
+        # 字面量在分支臂上而不是 `when (...)` 括号里，前三条都命中不了。
+        pats.append(("name", re.compile(r"[\"'](" + alt + r")[\"']\s*->", re.I)))
     if ids:
         nums = "|".join(str(i) for i in sorted(ids))
         pats.append(("numeric", re.compile(r"(?i)sdk[_-]?id\s*==\s*(" + nums + r")\b")))
