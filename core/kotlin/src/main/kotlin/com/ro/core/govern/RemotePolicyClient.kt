@@ -98,8 +98,7 @@ class RemotePolicyApplier(
      * - `current` / `disabledByPolicy` 与闸门落点（`enable` / `disable` /
      *   `setKillSwitch`）必须在**同一个临界区**里 —— 否则两个并发 `apply`
      *   会交错，出现「状态是新策略、闸门还是旧策略」，或解锁之后才
-     *   `setKillSwitch` 的窗口（Swift 端仍有这个窗口，不在本次 Android
-     *   局部修复范围内）；
+     *   `setKillSwitch` 的窗口；
      * - `onApplied` 在**锁外**调用 —— 它是宿主代码（可能重装计划 / 通知游戏），
      *   放锁内会把宿主的耗时变成其他线程读写策略的等待，宿主跨线程等待时
      *   还会死锁。代价是：并发 `apply` 时回调的**先后不保证与进入顺序一致**

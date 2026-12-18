@@ -80,7 +80,7 @@
 | `RemotePolicy.kt` → `RemotePlanOverlay` | `Sources/RoGovern/RemotePlanOverlay.swift` | 覆盖表 → 新计划（**不改入参**） |
 | `RemotePolicyClient.kt` → `RemotePolicyFetcher` | `Sources/RoGovern/RemotePolicyClient.swift` | 策略来源（Kotlin 是 `fun interface`，Swift 是 **可抛错的闭包**） |
 | `RemotePolicyClient.kt` → `RemotePolicyCache` / `InMemory…` / `File…` | `Sources/RoGovern/RemotePolicyClient.swift` | 策略缓存（只写 **通过校验** 的策略） |
-| `RemotePolicyClient.kt` → `RemotePolicyApplier` | `Sources/RoGovern/RemotePolicyApplier.swift` | 落闸 + **精确回收** + 全局急停 + `onApplied` 回调 |
+| `RemotePolicyClient.kt` → `RemotePolicyApplier` | `Sources/RoGovern/RemotePolicyApplier.swift` | 落闸 + **精确回收** + 全局急停 + `onApplied` 回调；状态更新与闸门落点（`enable` / `disable` / `setKillSwitch`）在**同一临界区**，`onApplied` 在**锁外** |
 | `RemotePolicyClient.kt` → `PollOutcome` | `Sources/RoGovern/RemotePolicyClient.swift` | 轮询结果（applied / fallback / rejected / none） |
 | `RemotePolicyClient.kt` → `RemotePolicyClient` | `Sources/RoGovern/RemotePolicyClient.swift` | 轮询间隔 **夹到 [1s, 60s]**；静态段护栏；离线回退缓存 |
 | `RoAlert.kt` → `RoAlertKind` / `RoAlert` / `RoAlertSink` | `Sources/RoGovern/RoAlertSink.swift` | 告警（**不是遥测事件**——遥测事件目录是闭集） |
@@ -101,6 +101,7 @@
 | Swift | 说明 |
 |---|---|
 | `Sources/RoGovern/RoMiniJsonWriter.swift` | 极简 JSON **写入器**（保序、紧凑）。解析侧复用包内已有的 `RoGoldenSupport/RoJSON.swift`；写入侧必须自己保序，因为 Swift 的 `Dictionary` 不保序，而 Kotlin 的 `MiniJson` 用 `LinkedHashMap` 保序（两端写出的文本因此逐字节一致） |
+| `Sources/RoGovern/RemotePolicyApplier.swift` 的 internal `RemotePolicyGate` | 闸门写入面（`enable` / `disable` / `setKillSwitch`），`SdkDisableRegistry` 实现；仅包内可见，单测注入可阻塞假闸门，确定性验证 `setKillSwitch` 在锁内（不扩大公开 API） |
 
 ---
 
@@ -110,7 +111,7 @@
 |---|---|---|
 | `TriggerTest.kt` | `Tests/RoTriggerTests/TriggerTests.swift` | 首帧闩锁（回调前不触发、回调后只触发一次）、派发严格发生在帧回调 **之后**、idle **不占用主线程**、manual 可重复、同意 → 编排器状态 + 初始化、首帧端到端幂等、门面四来源齐备 |
 | `LoginTest.kt` | `Tests/RoLoginTests/LoginTests.swift` | 三种来源形态 **行为完全一致**、登出后 `requires:[login]` **不误触发**、改选登录态 **热生效**、非法值 → `unknown`、等待超时 → `logged_out` + `login_pending`、遥测负载里 **只有枚举值** |
-| `GovernTest.kt` | `Tests/RoGovernTests/GovernTests.swift` | 崩溃 → 下次启动禁用、连续 3 次 → **永久熔断 + 告警**、成功清零、手动复位、`ro.sdk.circuit.open` 负载、**原始堆栈绝不出现在事件与落盘里**、java/objc 故障域同一套状态机、轮询间隔夹取、合法策略被应用并缓存、离线回退缓存、**改静态段整份拒绝 + 告警**、`plan_id` / `static_hash` 不匹配整份拒绝、kill-switch 全量禁用、策略更新精确回收、动态覆盖改 trigger/priority、线格式白名单与往返 |
+| `GovernTest.kt` | `Tests/RoGovernTests/GovernTests.swift` | 崩溃 → 下次启动禁用、连续 3 次 → **永久熔断 + 告警**、成功清零、手动复位、`ro.sdk.circuit.open` 负载、**原始堆栈绝不出现在事件与落盘里**、java/objc 故障域同一套状态机、轮询间隔夹取、合法策略被应用并缓存、离线回退缓存、**改静态段整份拒绝 + 告警**、`plan_id` / `static_hash` 不匹配整份拒绝、kill-switch 全量禁用、策略更新精确回收、动态覆盖改 trigger/priority、线格式白名单与往返、**并发 apply 串行（`setKillSwitch` 在临界区内）**、`onApplied` 在锁外（回调阻塞期间仍可读策略）、并发 apply / 读策略一致 |
 | `ContentTest.kt` | `Tests/RoContentTests/ContentTests.swift` | 缓存命中不发请求、缓存未命中 → 拉取 → 落缓存 → 渲染、过期缓存 + 拉取失败 → 离线兜底、既没缓存又拉不到 → `nil`、来源抛异常被隔离 |
 
 ---

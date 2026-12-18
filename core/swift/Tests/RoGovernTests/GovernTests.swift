@@ -1,6 +1,8 @@
 import XCTest
+import Foundation
+import Dispatch
+@testable import RoGovern
 import RoCoreKit
-import RoGovern
 import RoTelemetryKit
 
 /// **崩溃熔断**（主计划 T4.4）与 **远程降级 / 开关**（主计划 T4.5）的测试。
@@ -425,6 +427,183 @@ final class GovernTests: XCTestCase {
         XCTAssertFalse(gate.isDisabled(sdkId: 1), "新策略不再禁用它 → 必须重新启用")
     }
 
+    // MARK: - 远程策略：并发
+
+    /// `setKillSwitch` 必须与状态更新在**同一个临界区**：第一份策略「卡在急停」期间，
+    /// 第二份 `apply` 不得完成（否则先到的状态会被迟到的急停覆盖）。
+    func testApplyKeepsTheKillSwitchInsideTheCriticalSection() {
+        let gate = BlockingKillSwitchGate()
+        let applier = RemotePolicyApplier(gateSink: gate)
+        let first = RemotePolicy(
+            planId: localPlanId,
+            staticHash: localStaticHash,
+            overrides: [RemoteOverride(sdkId: 1, enabled: false)],
+            killSwitch: true
+        )
+        let second = RemotePolicy(
+            planId: localPlanId,
+            staticHash: localStaticHash,
+            overrides: [RemoteOverride(sdkId: 2, enabled: false)],
+            killSwitch: false
+        )
+
+        let firstGroup = DispatchGroup()
+        firstGroup.enter()
+        DispatchQueue.global().async {
+            applier.apply(first)
+            firstGroup.leave()
+        }
+        XCTAssertEqual(
+            gate.killSwitchEntered.wait(timeout: .now() + 2), .success,
+            "第一份策略应当走到 setKillSwitch"
+        )
+
+        let secondGroup = DispatchGroup()
+        secondGroup.enter()
+        DispatchQueue.global().async {
+            applier.apply(second)
+            secondGroup.leave()
+        }
+
+        // 修复前：第一份在 unlock 之后才 setKillSwitch（未持锁）→ 第二份能立刻完成；
+        // 修复后：第一份仍持有 applier 锁 → 第二份必须等它放行。
+        let secondFinishedEarly = secondGroup.wait(timeout: .now() + 0.3) == .success
+        gate.releaseKillSwitch.signal()
+        let firstExited = firstGroup.wait(timeout: .now() + 2) == .success
+        let secondExited = secondGroup.wait(timeout: .now() + 2) == .success
+
+        if secondFinishedEarly {
+            XCTFail("并发 apply 必须串行：setKillSwitch 在临界区内，第二份策略不得在第一份结束前完成")
+            return
+        }
+        XCTAssertTrue(firstExited, "第一份策略应当完成")
+        XCTAssertTrue(secondExited, "第二份策略应当完成")
+
+        // 第二份最后拿到锁 → 最终状态必须是第二份（kill_switch = false），不能残留第一份的急停。
+        XCTAssertFalse(gate.killSwitch, "最终策略 kill_switch=false 必须落闸（不许残留上一份的 kill_switch）")
+        XCTAssertEqual(applier.currentPolicy(), second, "当前策略必须是第二份")
+        XCTAssertFalse(gate.isDisabled(1), "第一份禁用的 SDK 必须被精确回收")
+        XCTAssertTrue(gate.isDisabled(2), "第二份禁用的 SDK 必须落闸")
+    }
+
+    /// `onApplied` 必须在**锁外**：回调阻塞期间，其他线程仍能读 `currentPolicy()`。
+    func testOnAppliedRunsOutsideTheLock() {
+        let gate = SdkDisableRegistry()
+        let callbackEntered = DispatchSemaphore(value: 0)
+        let releaseCallback = DispatchSemaphore(value: 0)
+        let applier = RemotePolicyApplier(gate: gate, onApplied: { _ in
+            callbackEntered.signal()
+            _ = releaseCallback.wait(timeout: .now() + 5)
+        })
+        let policy = RemotePolicy(
+            planId: localPlanId,
+            staticHash: localStaticHash,
+            overrides: [RemoteOverride(sdkId: 1, enabled: false)]
+        )
+
+        let applyDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            applier.apply(policy)
+            applyDone.signal()
+        }
+        XCTAssertEqual(
+            callbackEntered.wait(timeout: .now() + 2), .success,
+            "onApplied 应当被调用"
+        )
+
+        // 回调还阻塞着：如果 onApplied 持锁调用，下面的读策略线程会被卡住。
+        let observed = LockedBox<RemotePolicy?>(nil)
+        let readDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            observed.set(applier.currentPolicy())
+            readDone.signal()
+        }
+        let readBeforeRelease = readDone.wait(timeout: .now() + 2)
+        releaseCallback.signal()
+        XCTAssertEqual(
+            readBeforeRelease, .success,
+            "onApplied 回调阻塞期间 currentPolicy() 必须仍可读（回调必须在锁外）"
+        )
+        XCTAssertEqual(applyDone.wait(timeout: .now() + 2), .success, "apply 应当完成")
+        if readBeforeRelease == .success {
+            XCTAssertEqual(observed.value, policy, "读到的应当是刚应用的那份策略")
+        }
+    }
+
+    /// 并发 `apply` 与读策略：不得抛错、不得读到半更新对象，收尾后闸门与最终策略逐项一致。
+    func testConcurrentApplyAndReadsKeepGateConsistent() {
+        let gate = SdkDisableRegistry(sdkIds: [0, 1, 2, 3])
+        let applier = RemotePolicyApplier(gate: gate)
+        let plan = RoPlan(
+            entries: [
+                RoSdkEntry(sdkId: 0, priority: 10, trigger: RoTrigger.firstFrame.rawValue),
+                RoSdkEntry(sdkId: 1, priority: 20, trigger: RoTrigger.idle.rawValue),
+            ]
+        )
+        let policyA = RemotePolicy(
+            planId: localPlanId,
+            staticHash: localStaticHash,
+            overrides: [RemoteOverride(sdkId: 1, priority: 11, enabled: false)],
+            killSwitch: false
+        )
+        let policyB = RemotePolicy(
+            planId: localPlanId,
+            staticHash: localStaticHash,
+            overrides: [
+                RemoteOverride(sdkId: 2, priority: 22, enabled: false),
+                RemoteOverride(sdkId: 3, priority: 33),
+            ],
+            killSwitch: true
+        )
+
+        let errors = LockedBox<[String]>([])
+        let group = DispatchGroup()
+        let start = DispatchSemaphore(value: 0)
+
+        for writerId in 0..<2 {
+            DispatchQueue.global().async(group: group) {
+                start.wait()
+                for index in 0..<600 {
+                    applier.apply((index + writerId) % 2 == 0 ? policyA : policyB)
+                }
+            }
+        }
+        for _ in 0..<2 {
+            DispatchQueue.global().async(group: group) {
+                start.wait()
+                for _ in 0..<600 {
+                    if let policy = applier.currentPolicy(), policy != policyA && policy != policyB {
+                        errors.update { $0.append("读策略读到半更新对象：\(policy)") }
+                    }
+                    let overrides = applier.currentOverrides()
+                    if overrides != policyA.overrides && overrides != policyB.overrides {
+                        errors.update { $0.append("覆盖表快照必须是某一整份策略：\(overrides)") }
+                    }
+                    _ = applier.overlay(plan)
+                }
+            }
+        }
+
+        for _ in 0..<4 {
+            start.signal()
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 20), .success, "并发 apply / 读线程必须在 20s 内结束")
+        XCTAssertEqual(errors.value, [], "并发访问策略应用器不得抛错或读到半更新对象，实际：\(errors.value)")
+
+        // 收敛到最后一份确定性策略：闸门必须与最终策略逐项一致（不许有陈旧禁用残留）。
+        let finalPolicy = RemotePolicy(
+            planId: localPlanId,
+            staticHash: localStaticHash,
+            overrides: [RemoteOverride(sdkId: 1, enabled: false)],
+            killSwitch: false
+        )
+        applier.apply(finalPolicy)
+        XCTAssertEqual(gate.disabledSdkIds(), [1], "闸门只应保留最终策略禁用的 SDK")
+        XCTAssertFalse(gate.killSwitch, "最终策略 kill_switch=false 必须落闸")
+        XCTAssertEqual(applier.currentPolicy(), finalPolicy, "当前策略必须是最后应用的那一份")
+        XCTAssertEqual(applier.currentOverrides(), finalPolicy.overrides, "当前覆盖表必须是最后一份")
+    }
+
     /// 动态覆盖能改 trigger / priority（只改动态段）。
     func testDynamicOverrideChangesTriggerAndPriority() {
         let plan = RoPlan(
@@ -527,5 +706,87 @@ final class GovernTests: XCTestCase {
         case .uint(let number): return String(number)
         case .bool(let flag): return flag ? "true" : "false"
         }
+    }
+}
+
+/// 可阻塞第一次 `setKillSwitch` 的假闸门（确定性复现「急停在锁外」窗口）。
+private final class BlockingKillSwitchGate: RemotePolicyGate {
+
+    private let lock = NSLock()
+    private var storedKillSwitch = false
+    private var disabled: Set<Int> = []
+    private var blockedOnce = false
+
+    /// 第一次 `setKillSwitch` 进入时通知测试。
+    let killSwitchEntered = DispatchSemaphore(value: 0)
+
+    /// 测试放行第一次 `setKillSwitch`。
+    let releaseKillSwitch = DispatchSemaphore(value: 0)
+
+    func enable(_ sdkId: Int) {
+        lock.lock()
+        disabled.remove(sdkId)
+        lock.unlock()
+    }
+
+    func disable(_ sdkId: Int, reason: UInt32) {
+        lock.lock()
+        disabled.insert(sdkId)
+        lock.unlock()
+    }
+
+    func setKillSwitch(_ on: Bool) {
+        lock.lock()
+        let shouldBlock = !blockedOnce
+        blockedOnce = true
+        lock.unlock()
+        if shouldBlock {
+            killSwitchEntered.signal()
+            _ = releaseKillSwitch.wait(timeout: .now() + 5)
+        }
+        lock.lock()
+        storedKillSwitch = on
+        lock.unlock()
+    }
+
+    func isDisabled(_ sdkId: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedKillSwitch || disabled.contains(sdkId)
+    }
+
+    var killSwitch: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedKillSwitch
+    }
+}
+
+/// 线程安全的盒子（并发用例跨线程传结果 / 收集错误用）。
+private final class LockedBox<T> {
+
+    private let lock = NSLock()
+    private var stored: T
+
+    init(_ initial: T) {
+        stored = initial
+    }
+
+    func set(_ value: T) {
+        lock.lock()
+        stored = value
+        lock.unlock()
+    }
+
+    func update(_ body: (inout T) -> Void) {
+        lock.lock()
+        body(&stored)
+        lock.unlock()
+    }
+
+    var value: T {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
     }
 }
