@@ -28,6 +28,10 @@
 //! hit. So the name is joined from two parts — the same trick
 //! `scripts/assert-private-rescan.sh` uses.
 
+// 辅助函数不在 `#[test]` 函数体内，clippy 的 `allow-*-in-tests` 管不到它们；
+// 测试里的失败就该直接 panic。
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -12,6 +12,10 @@
 //! * the CLI's exit code is the CI gate: 0 on success, 1 on a validation
 //!   failure, 2 on an I/O failure.
 
+// 辅助函数不在 `#[test]` 函数体内，clippy 的 `allow-*-in-tests` 管不到它们；
+// 测试里的失败就该直接 panic。
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::process::Command;

@@ -60,9 +60,8 @@ fn prune(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-fn main() {
-    let manifest_dir =
-        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let source = manifest_dir
         .join("..")
         .join("..")
@@ -80,8 +79,9 @@ fn main() {
         serde_json::to_string_pretty(&pruned).unwrap_or_else(|e| panic!("cannot serialise: {e}"));
     text.push('\n');
 
-    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
     let target = out_dir.join("gate-whitelist.json");
     std::fs::write(&target, text)
         .unwrap_or_else(|e| panic!("cannot write {}: {e}", target.display()));
+    Ok(())
 }

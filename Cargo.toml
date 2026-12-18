@@ -26,6 +26,20 @@ jsonschema = { version = "0.29", default-features = false }
 tempfile = "3"
 ureq = { version = "2", features = ["json"] }
 
+# 编译期纪律（全 workspace 一份，不靠每个 crate 自觉）：
+# - `unsafe_code = "forbid"`：默认禁止 unsafe（当前 0 处；将来要引入必须先在这里显式开口）；
+# - 下面 5 条 clippy 规则是 `warn`，而 CI / 本地门禁统一用 `clippy -- -D warnings` 跑 → 等同硬失败；
+#   单测 / 集成测试里允许 unwrap/expect/dbg!/print!（见 clippy.toml），所以这里只约束生产代码。
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+
 [profile.release]
 opt-level = "z"
 lto = true

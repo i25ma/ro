@@ -11,6 +11,10 @@
 //! * the upper bound **itself** is accepted - a range check that stopped at
 //!   998 would pass every "too large" case and still be wrong.
 
+// 辅助函数不在 `#[test]` 函数体内，clippy 的 `allow-*-in-tests` 管不到它们；
+// 测试里的失败就该直接 panic。
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use ro_build::error::ErrorCode;
 use ro_build::spec::SpecTables;
 use ro_build::validate::{Validator, MS_MAX, PRIORITY_MAX};

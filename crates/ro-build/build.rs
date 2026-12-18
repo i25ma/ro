@@ -95,11 +95,11 @@ fn embed(spec_dir: &Path, out_dir: &Path, file_name: &str) {
         .unwrap_or_else(|e| panic!("cannot write {}: {e}", target.display()));
 }
 
-fn main() {
-    let manifest_dir =
-        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let spec_dir = manifest_dir.join("..").join("..").join("spec");
-    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
     embed(&spec_dir, &out_dir, "sdk-enum.json");
     embed(&spec_dir, &out_dir, "adapter-enum.json");
+    Ok(())
 }

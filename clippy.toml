@@ -1,0 +1,6 @@
+# 单测 / 集成测试里允许 unwrap/expect/dbg!/print! —— 测试的失败就该大声。
+# 生产代码的 `.unwrap()` / `.expect()` 禁令见 Cargo.toml 的 `[workspace.lints.clippy]`。
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true

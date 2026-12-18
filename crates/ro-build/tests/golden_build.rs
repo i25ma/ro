@@ -25,6 +25,10 @@
 //! machine-generated: a behaviour change surfaces as a failing test with a
 //! diff, not as a silently updated hash.
 
+// 辅助函数不在 `#[test]` 函数体内，clippy 的 `allow-*-in-tests` 管不到它们；
+// 测试里的失败就该直接 panic。
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use ro_build::build::{build, BuildOptions};
 use ro_build::error::ErrorCode;
 use ro_build::spec::SpecTables;

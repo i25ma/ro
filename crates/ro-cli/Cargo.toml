@@ -23,3 +23,6 @@ sha2 = { workspace = true }
 # `upload` needs a real HTTP client (the protocol mandates HTTPS). ureq is
 # pure Rust and pulls no C dependencies, so the release binary stays static.
 ureq = { workspace = true }
+
+[lints]
+workspace = true
