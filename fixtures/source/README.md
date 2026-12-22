@@ -206,3 +206,4 @@ ro-cli bypass-scan --path fixtures/source --format json --report-out /tmp/scan.j
 4. **manifest.json 是唯一期望来源**：README 里的表是给人看的，CI 读 `manifest.json`。
 5. **改动扫描器的判定逻辑（锚点匹配 / mask / 门闩标识启发式）后，必须重跑本语料**——
    本目录存在的意义就是**让那种改动立刻显形**。
+6. **门禁与常驻变异自检**：`crates/ro-scan/tests/fixture_corpus.rs` 逐条断言 manifest 并检查未登记 fixture；其中 `the_gate_rejects_every_manifest_mutation` 每次 `cargo test` 都向内存 manifest 副本注入 6 类已知漂移（各须恰好产生 1 个问题并点名理由）+ 1 条 note-only 对照，防止门禁本身退化成空转。
