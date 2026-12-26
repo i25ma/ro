@@ -33,7 +33,7 @@ final class ColdStartLaunchTests: XCTestCase {
     ///
     /// - `XCTApplicationLaunchMetric` 记录从进程创建到应用变为可交互的时间，
     ///   是 iOS 侧唯一能与 Android `StartupTimingMetric` 对齐的指标。
-    /// - `measure(metrics:iterations:)` 的 `iterations` 参数给出固定次数，与 Android 侧严格对齐。
+    /// - `XCTMeasureOptions.iterationCount` 给出固定次数，与 Android 侧严格对齐。
     func testColdStartLaunchPerformance() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-RO_PERF_RUN", "1"]
@@ -41,7 +41,13 @@ final class ColdStartLaunchTests: XCTestCase {
         let metric = XCTApplicationLaunchMetric()
 
         // 每次迭代前杀掉 App → 回到「冷启动」状态
-        measure(metrics: [metric], iterations: Self.iterations) {
+        //
+        // ⚠️ **Xcode 16+ 改了 API**：旧的 `measure(metrics:iterations:)` 没有了，现在是
+        //    `measure(metrics:options:)`，迭代次数走 `XCTMeasureOptions.iterationCount`
+        //    （2026-12-26 本机 Xcode 26.3 实测：旧写法直接编译不过）。
+        var options = XCTMeasureOptions()
+        options.iterationCount = Self.iterations
+        measure(metrics: [metric], options: options) {
             app.terminate()
             app.launch()
         }
