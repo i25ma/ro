@@ -13,21 +13,20 @@
 ## 目录
 
 ```
-HostApp/
-  project.yml            xcodegen 规格（.xcodeproj 是生成物，别手改）
-  orchestrator.yaml      这份 App 用的编排计划（iOS 那一列适配器）
-  Resources/plan.bin     由 orchestrator.yaml 编译而来（构建产物）
-  Sources/
-    AppDelegate.swift        入口：起窗口 + 装 RO
-    RootViewController.swift 最小界面：轨迹文本 + 五个触发按钮
-    RoHost.swift             RO 接线（编排器 / 触发源 / 遥测 / 策略轮询）
-    StubAdapters.swift       桩适配器（记录初始化；可发一条追踪请求）
-    GatedRegistry.swift      把「远程禁用 / kill-switch」挡在适配器创建这一步
-    DisplayLinkHook.swift    首帧钩子（CADisplayLink）
-    ConsentBridge.swift      ATT → RO 同意状态
-    TraceLog.swift           事件轨迹（界面可见 + 落 Documents/ro-trace.json）
-  UITests/
-    RoAcceptanceTests.swift  T2.1 / T1.7 / T2.5 的应用侧断言
+harness/ios/
+  ColdStartLaunchTests.swift   T0.5 的 30 次冷启动 + XCTApplicationLaunchMetric
+  PerfReportWriter.swift        写 perf-ios.json（与 Android 侧同一份 schema）
+  ResultBundleLoader.swift      读宿主机导出的逐次样本（见下面「T0.5 的两段式」）
+  extract_launch_samples.py     宿主机侧：从 .xcresult 导出逐次样本
+  policy_server.py              宿主机侧：按 RemotePolicyCodec 线格式吐策略（T4.5）
+  HostApp/
+    project.yml            xcodegen 规格（.xcodeproj 是生成物，别手改）
+    orchestrator.yaml      这份 App 用的编排计划（iOS 那一列适配器）
+    Resources/plan.bin     由 orchestrator.yaml 编译而来（构建产物，不入库）
+    Sources/               AppDelegate / RootViewController / RoHost / StubAdapters /
+                           GatedRegistry / DisplayLinkHook / ConsentBridge / TraceLog
+    UITests/
+      RoAcceptanceTests.swift  T2.1 / T1.7 / T2.5 的应用侧断言
 ```
 
 ## 怎么构建
@@ -37,7 +36,7 @@ HostApp/
 brew install xcodegen
 cd harness/ios/HostApp && xcodegen generate
 
-# 2) 编译 plan.bin（确定性产物）
+# 2) 编译 plan.bin（确定性产物；.gitignore 排除了它）
 cargo run -p ro-cli -- build harness/ios/HostApp/orchestrator.yaml \
     --out harness/ios/HostApp/Resources/plan.bin
 
@@ -59,31 +58,71 @@ Xcode → Settings → Accounts 里登录了 Apple ID（自动签名），设备
 | `RO_POLICY_URL` | 远程策略的轮询地址（T4.5）；不给就不轮询 |
 | `RO_POLICY_TOKEN` | 策略请求的 Bearer token（可选） |
 | `RO_XCRESULT_PATH` | 宿主机导出的逐次冷启动样本 JSON（T0.5，见下） |
+| `RO_PERF_OUT` | `perf-ios.json` 的输出目录 |
 | `RO_T1_7_ITERATIONS` | T1.7 的启动次数（默认 100） |
 
-## 验收怎么跑（四段）
+⚠️ **环境变量到不了 UI 测试进程**：xcodebuild 不会把它自己环境里的变量传给测试 runner。
+要用 Xcode 的 **`TEST_RUNNER_` 前缀**约定：
 
-1. **T2.1 / T2.5（应用侧）**：`RoAcceptanceTests.testConsentGatedSdksAreNotInitializedBeforeAuthorization`
-   —— 授权前，同意门闩的 SDK 一个都不许初始化、一次追踪请求都不许发出。
-   **抓包那一半**（T2.5 的另一半）用 mitmproxy / Charles 抓 `RO_TRACK_URL` 的请求数。
-2. **T1.7**：`testFirstFrameTriggeredInitHappensAfterFirstFrameRendered`
-   —— 每次启动都断言「firstFrame 触发的 SDK 初始化发生在首帧渲染**之后**」。
-3. **T0.5**：`../ColdStartLaunchTests.swift`（30 次冷启动 + `XCTApplicationLaunchMetric`）。
-4. **T4.5**：宿主已接好策略轮询（`RoHost.startPolicyPolling`），需要**宿主机侧**有一个
-   按 `RemotePolicyCodec` 线格式吐策略的服务；用 `RO_POLICY_URL` 指过去即可。
+```bash
+TEST_RUNNER_RO_XCRESULT_PATH=/tmp/ro-launch-samples.json \
+TEST_RUNNER_RO_PERF_OUT=/tmp/perf-out \
+xcodebuild test-without-building ...
+```
 
-## 三个**已知缺口**（不是我随手带过的，是真问题）
+## 验收怎么跑
 
-1. **T0.5 的逐次样本取不到**：`measure(metrics:iterations:)` 的逐次值**只在 result bundle 里**，
-   而 result bundle 要等测试**跑完**才存在 → **测试进程内读不到**（真机上连路径都不在设备上）。
-   本目录新增的 `../ResultBundleLoader.swift` 因此只做一件事：读**宿主机预先导出**的样本 JSON
-   （`{"samples_seconds": [...]}`，由宿主机用 `xcrun xcresulttool` 从 result bundle 导出）。
-   **导出那一步还没写** —— 谁来写、放在哪个脚本里，需要定。
-2. **Swift 宿主层没有「远程禁用 / kill-switch」的官方接线点**：`RoOrchestrator` / `HostExecutor`
+### T2.1 / T2.5（应用侧）
+
+`RoAcceptanceTests.testConsentGatedSdksAreNotInitializedBeforeAuthorization`
+—— 授权前，同意门闩的 SDK 一个都不许初始化、一次追踪请求都不许发出。
+**抓包那一半**（T2.5 的另一半）用 mitmproxy / Charles 抓 `RO_TRACK_URL` 的请求数。
+
+### T1.7
+
+`testFirstFrameTriggeredInitHappensAfterFirstFrameRendered`
+—— 每次启动都断言「firstFrame 触发的 SDK 初始化发生在首帧渲染**之后**」（默认 100 次启动）。
+
+### T0.5 —— **两段式**（逐次样本在测试进程内读不到）
+
+`XCTApplicationLaunchMetric` 的逐次值**只在 result bundle 里**，而 result bundle 要等测试**跑完**
+才存在 → **测试进程内读不到**（真机上连路径都不在设备上）。所以：
+
+```bash
+# ① 跑测试并留下 result bundle（这一趟的断言会因"样本数不足"而红，是预期的）
+xcodebuild test -resultBundlePath /tmp/perf.xcresult \
+    -only-testing:HostAppUITests/ColdStartLaunchTests/testColdStartLaunchPerformance ...
+
+# ② 宿主机侧导出逐次样本（秒；xcresulttool 给的单位就是 s）
+python3 harness/ios/extract_launch_samples.py \
+    --result /tmp/perf.xcresult --out /tmp/ro-launch-samples.json
+
+# ③ 把样本喂回去 → 这一趟写出 perf-ios.json
+TEST_RUNNER_RO_XCRESULT_PATH=/tmp/ro-launch-samples.json \
+TEST_RUNNER_RO_PERF_OUT=/tmp/perf-out \
+xcodebuild test-without-building ... -only-testing:.../testColdStartLaunchPerformance
+```
+
+### T4.5 —— 策略服务端
+
+宿主侧起一个按 `RemotePolicyCodec` 线格式吐策略的服务（**必须读同一份 plan.bin**，
+否则客户端会因 `plan_id` / `static_hash` 不匹配而**整份拒绝**）：
+
+```bash
+python3 harness/ios/policy_server.py --plan harness/ios/HostApp/Resources/plan.bin
+# 手机上的宿主 App 指过来（Mac 的局域网 IP）
+export RO_POLICY_URL="http://192.168.x.x:8099/policy"
+# 翻转急停 → 设备端应当在下一次轮询（≤60s）后不再初始化任何 SDK
+curl -X POST http://127.0.0.1:8099/admin/kill-switch -d '{"on": true}'
+```
+
+## 两个**已知缺口**（不是我随手带过的，是真问题）
+
+1. **Swift 宿主层没有「远程禁用 / kill-switch」的官方接线点**：`RoOrchestrator` / `HostExecutor`
    只有「同意门闩」，没有接收 `SdkDisableGate` 的入口。所以 `GatedRegistry.swift` 在
    `RoAdapterFactory` 这一步自己挡（闸门说禁用 → 不创建适配器 → 记 `adapter_not_found`）。
    语义与 `SdkDisableRegistry.isDisabled` 一致，但**接线位置是宿主侧的**。
-3. **`plan_id` / `static_hash` 的字符串形态**：Kotlin 侧是 `readHex(bytes, 28, 16)`（小写、无破折号），
+2. **`plan_id` / `static_hash` 的字符串形态**：Kotlin 侧是 `readHex(bytes, 28, 16)`（小写、无破折号），
    Swift 侧 `LoadedPlan.planId` 是 `[UInt8]` —— 宿主要自己拼字符串。本目录按 Kotlin 的形态拼
    （`RoHost.startPolicyPolling`），两边一致。
 
