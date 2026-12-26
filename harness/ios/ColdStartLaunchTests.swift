@@ -55,7 +55,7 @@ final class ColdStartLaunchTests: XCTestCase {
         // 逐次值通过 .xcresult 取回：CI 用 `xcodebuild test -resultBundlePath ...`
         // 产出 result bundle，再由 `xcrun xcresulttool` 导出逐次 measurement（单位：秒），
         // 这里统一换算成毫秒，与 Android 侧口径一致。
-        let samples = try loadSamplesFromResultBundle()
+        let samples = try loadSamplesFromResultBundle().map { $0 * 1000 }
         XCTAssertGreaterThanOrEqual(
             samples.count,
             Self.iterations - Self.discardFirst,
