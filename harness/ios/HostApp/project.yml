@@ -1,0 +1,85 @@
+name: HostApp
+options:
+  bundleIdPrefix: com.ro.harness
+  deploymentTarget:
+    iOS: "14.0"
+  createIntermediateGroups: true
+
+packages:
+  RoCore:
+    path: ../../../core/swift
+
+targets:
+  HostApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+        buildPhase: resources
+    dependencies:
+      - package: RoCore
+        product: RoCoreKit
+      - package: RoCore
+        product: RoAdapterKit
+      - package: RoCore
+        product: RoTelemetryKit
+      - package: RoCore
+        product: RoCoreHost
+      - package: RoCore
+        product: RoTrigger
+      - package: RoCore
+        product: RoLogin
+      - package: RoCore
+        product: RoGovern
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: RO HostApp
+        UILaunchScreen: {}
+        NSUserTrackingUsageDescription: "用于验证同意门闩（真机验收用）"
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ro.harness.HostApp
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+  HostAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+      - path: ../ColdStartLaunchTests.swift
+      - path: ../PerfReportWriter.swift
+      - path: ../ResultBundleLoader.swift
+    dependencies:
+      - target: HostApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ro.harness.HostAppUITests
+        TEST_TARGET_NAME: HostApp
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  HostApp:
+    build:
+      targets:
+        HostApp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - HostAppUITests

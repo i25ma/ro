@@ -27,6 +27,11 @@ build/
 *.xcodeproj/xcuserdata/
 DerivedData/
 
+# iOS 宿主 App：Xcode 工程与 Info.plist 都是 **xcodegen 的生成物**
+#（真源是 harness/ios/HostApp/project.yml → `xcodegen generate`）
+harness/ios/HostApp/HostApp.xcodeproj/
+harness/ios/HostApp/Info.plist
+
 # Node
 node_modules/
 *.tsbuildinfo

@@ -1,0 +1,70 @@
+# =============================================================================
+# iOS 宿主 App（`harness/ios/HostApp`）的编排计划。
+#
+# 与 `scripts/fixtures/orchestrator.yaml` 同构，但**适配器换成 iOS 那一列**
+# （`spec/adapter-enum.json`：adapter_id 1 / 3 / 5 / 7 → sdk_id 0 / 1 / 2 / 3）。
+#
+# 编译：
+#   cargo run -p ro-cli -- build harness/ios/HostApp/orchestrator.yaml \
+#       --out harness/ios/HostApp/Resources/plan.bin
+#
+# 这份计划刻意覆盖四类触发源与门闩组合，真机验收时每一类都有可断言的现象：
+#   · appsflyer          trigger=consent   requires=[consent]        → T2.1 / T2.5 的主角
+#   · max                trigger=firstFrame requires=[consent,login] → 条件依赖 + 登录门闩
+#   · onesignal          trigger=firstFrame requires=[]              → 无门闩的对照
+#   · firebase_analytics trigger=idle      requires=[consent]        → 空闲触发 + 同意门闩
+# =============================================================================
+version: 1
+
+budgets:
+  coldStartP95Ms: 2000
+  initBudgetMs: 350
+  sizeBudgetKb: 300
+  initTimeoutMs: 300
+
+consent:
+  mode: att
+  timeoutMs: 800
+  onTimeout: deny
+  onDeny: skip
+  onRevoke: skip
+
+sdks:
+  - id: appsflyer
+    adapter: ro-adapter-appsflyer-ios
+    priority: 10
+    trigger: consent
+    requires: [consent]
+    onMainThread: false
+    timeoutMs: 200
+    enabled: true
+
+  - id: max
+    adapter: ro-adapter-max-ios
+    priority: 20
+    trigger: firstFrame
+    requires: [consent, login]
+    dependsOn: [appsflyer]
+    conditionTimeoutMs: 60000
+    onConditionTimeout: skip
+    onMainThread: false
+    timeoutMs: 300
+    enabled: true
+
+  - id: onesignal
+    adapter: ro-adapter-onesignal-ios
+    priority: 5
+    trigger: firstFrame
+    requires: []
+    onMainThread: false
+    timeoutMs: 100
+    enabled: true
+
+  - id: firebase_analytics
+    adapter: ro-adapter-firebase-analytics-ios
+    priority: 30
+    trigger: idle
+    requires: [consent]
+    onMainThread: false
+    timeoutMs: 150
+    enabled: true
