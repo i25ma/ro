@@ -106,7 +106,9 @@ fn normalise(diags: &Value, vector_dir: &Path) -> Value {
         }
         for key in ["actual", "message"] {
             if let Some(text) = d.get(key).and_then(|v| v.as_str()) {
-                let replaced = text.replace(&canonical, "<vector>").replace(&raw, "<vector>");
+                let replaced = text
+                    .replace(&canonical, "<vector>")
+                    .replace(&raw, "<vector>");
                 d[key] = Value::String(replaced);
             }
         }

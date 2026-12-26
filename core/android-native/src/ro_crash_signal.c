@@ -20,6 +20,15 @@
  * 第 5 步很关键：**我们不代替系统崩溃，只是把现场抄一份**。
  * 把信号吞掉会让进程「死得不明不白」，那比不装处理器更糟。
  */
+/* ⚠️ **必须先定 _POSIX_C_SOURCE**：本文件用 `-std=c99`（严格 ISO）编译，
+ *    而 glibc 在严格 ISO 模式下会**藏起 POSIX 声明**（clock_gettime / CLOCK_REALTIME /
+ *    syscall …）→ 于是报 "storage size of 'ts' isn't known" 与一串 implicit declaration。
+ *    → 必须在**任何 include 之前**定义它。
+ */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "ro_crash_signal.h"
 
 #include "ro_crash_io.h"
