@@ -366,10 +366,7 @@ mod tests {
     use super::*;
 
     fn limit_of<'a>(limits: &'a [(String, f64)], key: &str) -> Option<f64> {
-        limits
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| *v)
+        limits.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
     }
 
     /// 「没配绝对上限」的哨兵必须是 `INFINITY`。
@@ -388,8 +385,7 @@ mod tests {
             "package_size_abs_kb",
             "memory_peak_abs_mb",
         ] {
-            let value = limit_of(&limits, key)
-                .unwrap_or_else(|| panic!("默认阈值里应当有 {key}"));
+            let value = limit_of(&limits, key).unwrap_or_else(|| panic!("默认阈值里应当有 {key}"));
             assert!(
                 !value.is_finite(),
                 "{key} 的「未设上限」哨兵必须是 INFINITY：f64::MAX 是有限的 → 跳过判断永不成立"
