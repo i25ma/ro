@@ -207,11 +207,25 @@ static uint32_t ro_walk_frames(void *ucontext, uint64_t *out, uint32_t max) {
  */
 static void ro_reset_and_reraise(int signo) {
     struct sigaction sa;
+    sigset_t unblock;
 
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = SIG_DFL;
     sigemptyset(&sa.sa_mask);
     sigaction(signo, &sa, (struct sigaction *)0);
+
+    /*
+     * ⚠️ **必须先解除这个信号的屏蔽，再 raise()**：
+     *    内核在调用处理器期间会**自动屏蔽**该信号（除非装处理器时给了 SA_NODEFER），
+     *    所以此刻 raise(signo) 只会把它标成 **pending** 就返回 → 进程**不会死于信号**，
+     *    反而落到下面的 _exit(70) → 父进程看到的是「退出码 70」而不是「死于 SIGSEGV」。
+     *    （2026-12-26 CI 实测：子进程 status=17920 = 70<<8。）
+     *    → 这条路径的**全部意义**就是让系统照常产出 tombstone / ANR；不解除屏蔽就达不到。
+     */
+    sigemptyset(&unblock);
+    sigaddset(&unblock, signo);
+    sigprocmask(SIG_UNBLOCK, &unblock, (sigset_t *)0);
+
     raise(signo);
 
     /* 走到这里说明默认处理没有终止进程（极少见）。
