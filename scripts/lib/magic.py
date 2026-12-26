@@ -179,6 +179,12 @@ DEFAULT_EXCLUDE_PATHS = (
     #    按名排除会误伤别处的源码目录。
     os.path.join("core", "bindings", "unity", "Tests", "Standalone", "bin"),
     os.path.join("core", "bindings", "unity", "Tests", "Standalone", "obj"),
+    # ---- iOS 宿主 App 的 Xcode 工程（xcodegen 生成物）---------------------
+    # ⚠️ `harness/ios/HostApp/project.yml` 是**真源**，`HostApp.xcodeproj` 由
+    #    `xcodegen generate` 生成 → 与 `target/` / `build/` 同类：**构建产物**。
+    #    `.gitignore` 已经把它排除（不入仓），所以这里也必须排除，
+    #    否则断言 ①-D 会报「排除表没跟上」（它比对的是各 `.gitignore` 声明的产物目录）。
+    os.path.join("harness", "ios", "HostApp", "HostApp.xcodeproj"),
 )
 
 # 显式豁免：`.gitignore` 里声明了、但**故意不**进排除表的目录。
