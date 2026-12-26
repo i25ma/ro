@@ -213,6 +213,13 @@ if [ -n "$CC_BIN" ] && [ "$HOST_IS_POSIX" -eq 1 ]; then
     MISSING_HEADER="$(grep -oiE "$POSIX_ONLY_HEADERS" "$WORK/signal_build.log" | head -1)"
     ro_skip "POSIX 信号处理器集成测试：本机的 C 编译器 **缺 POSIX 系统头文件**（${MISSING_HEADER}）→ 这一层无法在本机验证"
     ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
+  elif grep -qiE "requires _XOPEN_SOURCE to be defined|__darwin_mcontext64" "$WORK/signal_build.log"; then
+    # **环境限制**，不是代码缺陷：Darwin 的 ucontext 与 Linux / Android **不是同一套 ABI**
+    # （`uc_mcontext` 是 `__darwin_mcontext64 *`，没有 `pc` / `regs` 成员；`ucontext.h` 还要求
+    # `_XOPEN_SOURCE`）。本库的 POSIX 那一层按 README 的决定 **只在 ubuntu 闭合**
+    # （CI 的 native-crash 作业只保留 ubuntu 一格，macOS 那一格已于 2026-10-29 移除）。
+    ro_skip "POSIX 信号处理器集成测试：本机是 Darwin（ucontext ABI 与 Linux / Android 不同）→ 这一层只在 ubuntu 闭合"
+    ro_note "（见 core/android-native/README.md：POSIX 那一层只在 ubuntu 闭合、macOS 那一格已移除）"
   else
     ro_fail "POSIX 信号处理器编译失败"
     cat "$WORK/signal_build.log"
