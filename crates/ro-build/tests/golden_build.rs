@@ -109,6 +109,10 @@ fn normalise(diags: &Value, vector_dir: &Path) -> Value {
                 let replaced = text
                     .replace(&canonical, "<vector>")
                     .replace(&raw, "<vector>");
+                // ⚠️ **分隔符也要归一**：Windows 上路径是反斜杠（`D:\a\ro\ro\...`），
+                //    Linux / macOS 上是正斜杠 → 归一后必须统一成**正斜杠**，
+                //    否则同一份期望文件在三个平台上是三种字节形态（Windows 那格仍会红）。
+                let replaced = replaced.replace('\\', "/");
                 d[key] = Value::String(replaced);
             }
         }
