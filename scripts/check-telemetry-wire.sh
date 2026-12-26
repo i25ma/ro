@@ -155,16 +155,23 @@ run_kotlin_stage() {
     return 0
   fi
   local gradle=""
-  if [ -f "$KOTLIN_DIR/gradlew.bat" ]; then
-    gradle="./gradlew.bat"
-  elif [ -f "$KOTLIN_DIR/gradlew" ]; then
-    gradle="./gradlew"
-  else
-    ro_note "Kotlin 侧线格式断言跳过：找不到 gradlew"
+  # ⚠️ **按平台挑转发脚本**：`gradlew.bat` 是 Windows 批处理，在 POSIX 上执行它
+  #    只会得到 `Permission denied`（本机 macOS 实测）。三个转发脚本是同一份实现，
+  #    区别只在 `gradlew.bat` 走 cmd、`gradlew` / `gradlew.sh` 走 sh。
+  case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW* | MSYS* | CYGWIN* | Windows_NT* | windows*)
+      if [ -f "$KOTLIN_DIR/gradlew.bat" ]; then gradle="./gradlew.bat"; fi ;;
+    *)
+      if [ -f "$KOTLIN_DIR/gradlew" ]; then gradle="./gradlew"; fi ;;
+  esac
+  if [ -z "$gradle" ]; then
+    ro_note "Kotlin 侧线格式断言跳过：找不到本平台可用的 gradlew"
     ro_note "这一环由 CI 的 **kotlin core** job 闭合"
     return 0
   fi
-  if ! command -v java >/dev/null 2>&1 && [ -z "${JAVA_HOME:-}" ]; then
+  # ⚠️ **不能只用 `command -v java`**：macOS 的 `/usr/bin/java` 是占位 stub —— 命令存在
+  #    但没有运行时（`java -version` 退出码非 0）→ 会被误判成「本机有 JDK」。
+  if [ -z "${JAVA_HOME:-}" ] && ! java -version >/dev/null 2>&1; then
     ro_note "Kotlin 侧线格式断言跳过：本机没有可用的 JDK"
     ro_note "这一环由 CI 的 **kotlin core** job 闭合"
     return 0
