@@ -75,8 +75,9 @@ tasks.named<Test>("test") {
 // jacoco agent jar；**没有它 → 这一环 SKIP**（由 CI 的 kotlin coverage job 闭合）。
 //
 // `RO_JACOCO_CLI` 指向 CLI jar（生成报告用）。
-// **没给就复用 agent 那个路径** —— `org.jacoco:jacoco` 这一个 uber-jar 里
-// agent 与 CLI 都有（自带 ASM），所以只下一个 jar 也够用。
+// **没给就复用 agent 那个路径** —— 但要注意：发行版里 agent 与 CLI 是**两个独立的 jar**
+// （`lib/jacocoagent.jar` / `lib/jacococli.jar`；`org.jacoco:jacoco` 只发布 `.pom` 与 `.zip`，
+// 没有「agent + CLI 合一」的 jar），所以本机 / CI 都**两个都给**。
 //
 // ⚠️ **为什么用 `providers.*` 而不是 `System.getenv()`**：
 // Gradle **daemon 的环境变量是它启动时的快照**——daemon 复用期间，

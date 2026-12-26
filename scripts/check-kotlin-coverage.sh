@@ -30,8 +30,10 @@
 #   RO_JACOCO_AGENT       JaCoCo **agent** jar 的路径（必须）。
 #                         没有它 → 本门禁 SKIP（这一环由 CI 的 kotlin coverage job 闭合）。
 #   RO_JACOCO_CLI         JaCoCo **CLI** jar 的路径（生成报告用）。
-#                         不给就复用 RO_JACOCO_AGENT —— `org.jacoco:jacoco` 这一个
-#                         uber-jar 里 agent 与 CLI 都有（自带 ASM），只下一个也够。
+#                         不给就复用 RO_JACOCO_AGENT —— 但发行版里 agent 与 CLI 是**两个
+#                         独立的 jar**（`lib/jacocoagent.jar` / `lib/jacococli.jar`；
+#                         `org.jacoco:jacoco` 只发布 `.pom` 与 `.zip`，没有合一的 jar），
+#                         所以本机 / CI 都**两个都给**（见 ci.yml 的下载步骤）。
 #   RO_COVERAGE_THRESHOLD 棘轮下限，默认 0.95。
 #                         ⚠️ **为什么是 0.95**：实测已到 **97.36%**（2285/2347 行），
 #                         超过 T1.2 的 0.90 验收线 → 棘轮设在**验收线之上**，
@@ -65,17 +67,23 @@ if [ ! -d "$KOTLIN_DIR" ]; then
 fi
 
 GRADLE=""
-if [ -f "$KOTLIN_DIR/gradlew.bat" ]; then
-    GRADLE="$KOTLIN_DIR/gradlew.bat"
-elif [ -f "$KOTLIN_DIR/gradlew" ]; then
-    GRADLE="$KOTLIN_DIR/gradlew"
-else
-    ro_skip "Kotlin 覆盖率跳过：找不到 gradlew"
+# ⚠️ **按平台挑转发脚本**：`gradlew.bat` 是 Windows 批处理，在 POSIX 上执行它只会得到
+#    `Permission denied`（2026-12-26 本机 macOS 实测，退出码 126 → 门禁红）。
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT* | windows*)
+    if [ -f "$KOTLIN_DIR/gradlew.bat" ]; then GRADLE="$KOTLIN_DIR/gradlew.bat"; fi ;;
+  *)
+    if [ -f "$KOTLIN_DIR/gradlew" ]; then GRADLE="$KOTLIN_DIR/gradlew"; fi ;;
+esac
+if [ -z "$GRADLE" ]; then
+    ro_skip "Kotlin 覆盖率跳过：找不到本平台可用的 gradlew"
     ro_note "这一环由 CI 的 **kotlin** job 闭合"
     exit 0
 fi
 
-if ! command -v java >/dev/null 2>&1 && [ -z "${JAVA_HOME:-}" ]; then
+# ⚠️ **不能只用 `command -v java`**：macOS 的 `/usr/bin/java` 是占位 stub —— 命令存在但没有
+#    运行时（`java -version` 退出码非 0）→ 会被误判成「本机有 JDK」。
+if [ -z "${JAVA_HOME:-}" ] && ! java -version >/dev/null 2>&1; then
     ro_skip "Kotlin 覆盖率跳过：本机没有可用的 JDK"
     ro_note "这一环由 CI 的 **kotlin** job 闭合"
     exit 0

@@ -155,17 +155,23 @@ jobs:
         if: steps.probe.outputs.present == 'true'
         run: |
           set -euo pipefail
-          jar="${{ runner.temp }}/ro-jacoco/jacoco.jar"
-          mkdir -p "$(dirname "$jar")"
+          # ⚠️ **要下的是发行版 zip，不是 `jacoco-<ver>.jar`**：`org.jacoco:jacoco` 在 Maven
+          #    Central 上只发布 `.pom` 与 `.zip`（jar 那个地址是 404）；agent 与 CLI 是 zip 里
+          #    `lib/` 下的两个独立 jar（`jacocoagent.jar` / `jacococli.jar`）。
+          #    主类也不是 `org.jacoco.cli.Main` —— 0.8.12 的 `Main-Class` 是
+          #    `org.jacoco.cli.internal.Main` → 校验用 `java -jar` 走清单，跨版本都成立。
+          dir="${{ runner.temp }}/ro-jacoco"
+          zip="$dir/jacoco-0.8.12.zip"
+          mkdir -p "$dir"
           ok=0
           for url in \
-            "https://repo1.maven.org/maven2/org/jacoco/jacoco/0.8.12/jacoco-0.8.12.jar" \
-            "https://maven.aliyun.com/repository/public/org/jacoco/jacoco/0.8.12/jacoco-0.8.12.jar"
+            "https://repo1.maven.org/maven2/org/jacoco/jacoco/0.8.12/jacoco-0.8.12.zip" \
+            "https://maven.aliyun.com/repository/public/org/jacoco/jacoco/0.8.12/jacoco-0.8.12.zip"
           do
             echo "尝试下载：$url"
-            if curl -fsSL --retry 2 -o "$jar" "$url"; then
+            if curl -fsSL --retry 2 -o "$zip" "$url" && unzip -q -o "$zip" -d "$dir"; then
               # **落地即验证**：HTML 错误页也会「下载成功」→ 必须真的能跑。
-              if java -cp "$jar" org.jacoco.cli.Main version; then
+              if [ -f "$dir/lib/jacocoagent.jar" ] && java -jar "$dir/lib/jacococli.jar" version; then
                 ok=1
                 break
               fi
@@ -176,11 +182,12 @@ jobs:
             echo "::error::JaCoCo 下载失败 —— 覆盖率门禁无法闭合（请检查网络 / 换镜像）"
             exit 1
           fi
-          ls -l "$jar"
+          ls -l "$dir/lib/jacocoagent.jar" "$dir/lib/jacococli.jar"
       - name: Kotlin 语句覆盖率（棘轮 0.95 · 目标 0.90）
         if: steps.probe.outputs.present == 'true'
         env:
-          RO_JACOCO_AGENT: ${{ runner.temp }}/ro-jacoco/jacoco.jar
+          RO_JACOCO_AGENT: ${{ runner.temp }}/ro-jacoco/lib/jacocoagent.jar
+          RO_JACOCO_CLI: ${{ runner.temp }}/ro-jacoco/lib/jacococli.jar
         run: bash scripts/check-kotlin-coverage.sh
       - name: event_id 跨端一致性（冻结向量 ↔ Kotlin 实算）
         if: steps.probe.outputs.present == 'true'
