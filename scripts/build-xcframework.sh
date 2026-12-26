@@ -512,7 +512,7 @@ ro_pass "XCFramework 含 $SLICE_COUNT 个 slice（与契约一致）"
 HEADER_MISSING=0
 for slice_dir in "$OUT_DIR/$OUTPUT_NAME"/*/; do
   [ -d "$slice_dir" ] || continue
-  if ! find "$slice_dir" -name "$HEADER_NAME" -type f | grep -q .; then
+  if ! find "$slice_dir" -name "$HEADER_NAME" -type f | grep . >/dev/null; then
     ro_fail "slice $(basename "$slice_dir") 里没有 $HEADER_NAME"
     HEADER_MISSING=1
   fi
@@ -526,6 +526,11 @@ ro_pass "每个 slice 都带 $HEADER_NAME"
 #    而头文件里声明的是 `ro_core_init` → 直接比对**永远**判「符号缺失」。
 #    ELF 没有这个下划线 → 这个坑**只**在 macOS 上出现（本机 Linux 验不到）。
 #    → 比对前把**一个**前导下划线剥掉。
+#
+# ⚠️ **管道末端不能用 `grep -q`**：它一命中就退出，上游 `awk` / `sed` 会被 SIGPIPE 打死，
+#    在 `set -o pipefail` 下整条管道返回 **141** → `if` 判成「没找到」，22 个符号会被
+#    **全部误报缺失**（2026-12-26 本机实测 `PIPESTATUS=0 141 141 0`；去掉 pipefail 就返回 0）。
+#    → 用 `grep -x … >/dev/null`：读完全部输入再退出，判定语义不变、不会 SIGPIPE。
 SYMBOL_MISSING=""
 for sym in $EXPECTED_SYMBOLS; do
   found=0
@@ -533,7 +538,7 @@ for sym in $EXPECTED_SYMBOLS; do
     [ -d "$slice_dir" ] || continue
     for bin in $(find "$slice_dir" -type f \( -name '*.a' -o -perm -u+x \) 2>/dev/null); do
       if nm -gU "$bin" 2>/dev/null | awk '{print $NF}' | sed 's/^_//' \
-        | grep -qx "$sym"; then
+        | grep -x "$sym" >/dev/null; then
         found=1
         break
       fi
