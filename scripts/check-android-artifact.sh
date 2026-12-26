@@ -105,8 +105,13 @@ fi
 
 ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$ANDROID_SDK" ]; then
+  # ⚠️ `LOCALAPPDATA` / `USERPROFILE` 是 **Windows 专有**环境变量：POSIX 上没设，而本脚本开着
+  #    `set -u` → 直接引用会 `unbound variable` 崩掉（2026-12-26 本机 macOS 实测），本来该走到
+  #    下面「没有 Android SDK → SKIP（exit 0）」那条路，结果变成 exit 1。
+  #    → 用 `${VAR:+…}`：变量没设时整项展开成空串，被 `[ -n "$cand" ]` 过滤掉。
   for cand in "$HOME/Android/Sdk" "$HOME/Library/Android/sdk" \
-              "$LOCALAPPDATA/Android/Sdk" "$USERPROFILE/AppData/Local/Android/Sdk"; do
+              "${LOCALAPPDATA:+$LOCALAPPDATA/Android/Sdk}" \
+              "${USERPROFILE:+$USERPROFILE/AppData/Local/Android/Sdk}"; do
     if [ -n "$cand" ] && [ -d "$cand" ]; then
       ANDROID_SDK="$cand"
       break
