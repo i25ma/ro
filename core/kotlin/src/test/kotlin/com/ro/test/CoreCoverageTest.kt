@@ -676,7 +676,11 @@ fun coreCoverageSuite(r: TestRegistry) {
         }
 
         test("HostExecutor：宿主线程被中断 → EXCEPTION，且中断标记必须被保留（不许被吞掉）") {
-            val adapter = FakeAdapter(sdkId = 0)
+            // ⚠️ **必须让初始化阻塞在闩锁上**（见 `FakeAdapter.initGate`）：
+            //    否则适配器可能在调用方的中断**被察觉之前**就完成 → `future.get()` 直接返回 →
+            //    这次 init 被记成 OK 而不是 EXCEPTION → 这条用例**偶发红**。
+            val gate = java.util.concurrent.CountDownLatch(1)
+            val adapter = FakeAdapter(sdkId = 0, initGate = gate)
             val clock = FakeClock()
             val pool = HostExecutor.defaultBackgroundPool(1)
             val executor = HostExecutor(
@@ -695,7 +699,8 @@ fun coreCoverageSuite(r: TestRegistry) {
                     "中断标记必须被保留下来交给上层处理（吞掉中断是经典 bug）",
                 )
             } finally {
-                // 清掉本测试留下的中断标记，别影响后面的用例。
+                // 先放行工作线程（它可能还卡在 initGate 上），再清掉本测试留下的中断标记。
+                gate.countDown()
                 Thread.interrupted()
                 executor.close()
             }

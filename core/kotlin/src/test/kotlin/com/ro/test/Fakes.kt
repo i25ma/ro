@@ -54,6 +54,17 @@ class RecordingTransport(
 class FakeAdapter(
     override val sdkId: Int,
     override val requiresMainThread: Boolean = false,
+    /**
+     * 可选：让初始化**阻塞**在这个闩锁上。
+     *
+     * 用来把「宿主线程被中断」这类用例变成**确定**的：适配器若在调用方的中断
+     * **被察觉之前**就完成，`future.get()` 会直接返回结果 → 那次 init 被记成 OK
+     * 而不是 EXCEPTION → 断言偶发红（2026-12-26 CI 插桩下实测：5 次里红 3 次）。
+     *
+     * ⚠️ **必须排在 `action` 之前**：Kotlin 的**尾随 lambda 绑定到最后一个参数**
+     *    —— 放在 `action` 之后会把所有 `FakeAdapter(...) { ... }` 的 lambda 抢走。
+     */
+    private val initGate: java.util.concurrent.CountDownLatch? = null,
     private val action: (RoContext, Int) -> Unit = { _, _ -> },
 ) : RoAdapter {
 
@@ -68,6 +79,7 @@ class FakeAdapter(
     override fun init(context: RoContext, timeoutMs: Int) {
         initCount++
         lastTimeoutMs = timeoutMs
+        initGate?.await()
         action(context, timeoutMs)
     }
 }
