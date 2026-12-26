@@ -431,6 +431,14 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # ⚠️ **JDK 必须钉死**：runner 镜像的**默认 JDK 会漂**（ubuntu-latest 上现在是
+      #    25.0.5.1 → Gradle 8.14.3 认不出这个版本号 → "Could not determine java version
+      #    from '25.0.5.1'" → 构建当场炸；而 macOS / Windows 的默认 JDK 还是 17 → 同一个
+      #    步骤在那边是过的）。→ 与其他作业一致，钉 temurin 17。
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       # 遥测线格式三方对账要跑 **Kotlin 端**的实算 → 需要**按唯一真源**的 Gradle
       #（runner 镜像预装的是 9.9.4，转发脚本会硬核对版本 → 不匹配就红）。
       - uses: ./.github/actions/setup-gradle-pinned
