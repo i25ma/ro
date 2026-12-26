@@ -76,11 +76,24 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Normalise a diagnostics array so it is machine independent:
 /// the `file` field becomes the bare file name.
-fn normalise(diags: &Value) -> Value {
+/// 把诊断**归一**成与机器无关的形态，才能和入库的期望文件比。
+///
+/// ⚠️ **为什么 `actual` / `message` 里也要归一路径**（2026-12-26 实测）：
+///   这两个字段带的是**向量文件的绝对路径**。而入库的 `expect.json` 是在开发机
+///   （Windows，`D:\workspace\learn\ai\...`）上 bless 的 → **换台机器就必然不等**：
+///   Linux runner 上是 `/home/runner/work/...`，macOS 上是 `/Users/<你>/...`。
+///   → 那份期望文件**只在原开发机上能通过**（CI 上三个 rust 作业全红就是这个）。
+///   → 归一：把向量目录的绝对路径换成 `<vector>` 占位符，期望文件从此与路径无关。
+fn normalise(diags: &Value, vector_dir: &Path) -> Value {
     let arr = match diags.as_array() {
         Some(a) => a.clone(),
         None => return diags.clone(),
     };
+    let raw = vector_dir.to_string_lossy().to_string();
+    let canonical = vector_dir
+        .canonicalize()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| raw.clone());
     let mut out = Vec::with_capacity(arr.len());
     for d in arr {
         let mut d = d;
@@ -90,6 +103,12 @@ fn normalise(diags: &Value) -> Value {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| f.to_string());
             d["file"] = Value::String(base);
+        }
+        for key in ["actual", "message"] {
+            if let Some(text) = d.get(key).and_then(|v| v.as_str()) {
+                let replaced = text.replace(&canonical, "<vector>").replace(&raw, "<vector>");
+                d[key] = Value::String(replaced);
+            }
         }
         out.push(d);
     }
@@ -191,7 +210,7 @@ fn error_vectors_produce_the_expected_diagnostics() {
         let expect_path = dir.join("expect.json");
 
         let err = build_bytes(&input, &tables).expect_err(&format!("{name} must fail"));
-        let diags = normalise(&serde_json::to_value(&err.diagnostics).unwrap());
+        let diags = normalise(&serde_json::to_value(&err.diagnostics).unwrap(), &dir);
 
         // The vector's directory name starts with the error code.
         let want_code = name.split('_').next().unwrap().to_uppercase();

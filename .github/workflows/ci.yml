@@ -508,6 +508,14 @@ jobs:
       # 外加：旧模块名零残留 + 改名台账对账 + 三端类型名未变（改名的边界）。
       - name: 命名守卫（模块名 ≠ 顶层类型名 / 旧名零残留 / 三端类型名未变）
         run: bash scripts/check-naming.sh
+      # ⚠️ 遥测线格式三方对账的 **Kotlin 阶段用 `--offline` 跑** → 它要求依赖**已经在缓存里**。
+      #    本作业之前只跑 Rust / 静态门禁，Gradle 依赖缓存是空的 → offline 必然失败
+      #    （2026-12-26 CI 实测：这一格红，而同一道门禁在 kotlin core 作业里是绿的
+      #      —— 因为那边先跑了构建把缓存热了）。
+      #    → 这里先联网构建一次（与 kotlin core 作业的顺序一致：先构建，后离线跑门禁）。
+      - name: 预热 Gradle 依赖缓存（遥测对账要用 --offline 跑）
+        working-directory: core/kotlin
+        run: ./gradlew --no-daemon :ro-core:test
       - name: 遥测线格式三方对账（规范 ↔ Kotlin ↔ Swift）
         run: bash scripts/check-telemetry-wire.sh
       - name: C ABI 四方对账（Swift 导出 ↔ C 头 ↔ Unity 头 ↔ .mm）
@@ -624,6 +632,24 @@ jobs:
       # 矩阵现在**只有 ubuntu 一格**（macOS 格已移除，见上方注释）→ 这一步无条件跑。
       - name: 安装 Android NDK
         run: |
+          set -euo pipefail
+          # ⚠️ **runner 镜像里的 sdkmanager 不在 PATH 上**（实测：
+          #    `sdkmanager: command not found` → 退出码 127 → 整条作业红）。
+          #    它在 cmdline-tools 下 → 这里自己找到并加进 PATH。
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+              if [ -x "$candidate" ]; then
+                PATH="$(dirname "$candidate"):$PATH"
+                export PATH
+                break
+              fi
+            done
+          fi
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            echo "::error::找不到 sdkmanager（ looked in $SDK_ROOT/cmdline-tools/*/bin ）"
+            exit 1
+          fi
           sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
           echo "RO_ANDROID_NDK=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264" >> "$GITHUB_ENV"
           echo "RO_ANDROID_CMAKE=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmake/3.22.1/bin/cmake" >> "$GITHUB_ENV"

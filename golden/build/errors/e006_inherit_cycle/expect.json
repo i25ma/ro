@@ -1,11 +1,11 @@
 [
   {
-    "actual": "D:\\workspace\\learn\\ai\\runtime_orchestrator\\ro\\golden\\build\\errors\\e006_inherit_cycle\\input.yaml -> D:\\workspace\\learn\\ai\\runtime_orchestrator\\ro\\golden\\build\\errors\\e006_inherit_cycle\\./child.yaml -> D:\\workspace\\learn\\ai\\runtime_orchestrator\\ro\\golden\\build\\errors\\e006_inherit_cycle\\./input.yaml",
+    "actual": "<vector>/input.yaml -> <vector>/./child.yaml -> <vector>/./input.yaml",
     "code": "E006",
     "column": 0,
     "file": "input.yaml",
     "line": 0,
-    "message": "inheritance cycle detected: D:\\workspace\\learn\\ai\\runtime_orchestrator\\ro\\golden\\build\\errors\\e006_inherit_cycle\\input.yaml -> D:\\workspace\\learn\\ai\\runtime_orchestrator\\ro\\golden\\build\\errors\\e006_inherit_cycle\\./child.yaml -> D:\\workspace\\learn\\ai\\runtime_orchestrator\\ro\\golden\\build\\errors\\e006_inherit_cycle\\./input.yaml",
+    "message": "inheritance cycle detected: <vector>/input.yaml -> <vector>/./child.yaml -> <vector>/./input.yaml",
     "path": "extends",
     "suggestion": "break the cycle by inlining one of the files"
   }
