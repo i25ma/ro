@@ -404,12 +404,18 @@ fun governSuite(r: TestRegistry) {
                                     policy === policyA || policy === policyB,
                                     "读策略不许读到半更新对象：$policy",
                                 )
+                                // ⚠️ 覆盖表快照必须**在「已经读到策略」的同一个分支里**断言：
+                                //    读线程与写线程同时起跑，第一个 apply 之前 `current` 还是 null，
+                                //    `currentOverrides()` 会返回 `emptyList()` —— 它不是任何一份策略。
+                                //    原来这条断言在 `if (policy != null)` 之外 → 偶发红（2026-12-26 本机实测 5 次里 3 次）。
+                                //    `apply` 只会把 `current` 赋成非 null 的策略，所以读到策略之后
+                                //    再读覆盖表不可能是空表，这个分支不会放宽任何判据。
+                                val overrides = applier.currentOverrides()
+                                Check.assertTrue(
+                                    overrides == policyA.overrides || overrides == policyB.overrides,
+                                    "覆盖表快照必须是某一整份策略：$overrides",
+                                )
                             }
-                            val overrides = applier.currentOverrides()
-                            Check.assertTrue(
-                                overrides == policyA.overrides || overrides == policyB.overrides,
-                                "覆盖表快照必须是某一整份策略：$overrides",
-                            )
                             applier.overlay(plan)
                         }
                     } catch (t: Throwable) {
