@@ -47,10 +47,15 @@ fi
 # ---- Gradle ----
 RO_GRADLE_BIN=""
 for RO_CANDIDATE in "${RO_GRADLE_HOME:-}" "${GRADLE_HOME:-}" "$RO_DEFAULT_GRADLE"; do
-    if [ -n "$RO_CANDIDATE" ] && [ -x "$RO_CANDIDATE/bin/gradle" ]; then
-        RO_GRADLE_BIN="$RO_CANDIDATE/bin/gradle"
-        break
-    fi
+    # ⚠️ **Windows 的分发包里只有 `bin/gradle.bat`**（没有 `bin/gradle`）→
+    #    只认 `bin/gradle` 的话，Windows 上的 `RO_GRADLE_HOME` 永远被判成"没装"。
+    for RO_LAUNCHER in gradle gradle.bat; do
+        if [ -n "$RO_CANDIDATE" ] && [ -f "$RO_CANDIDATE/bin/$RO_LAUNCHER" ]; then
+            RO_GRADLE_BIN="$RO_CANDIDATE/bin/$RO_LAUNCHER"
+            break
+        fi
+    done
+    [ -n "$RO_GRADLE_BIN" ] && break
 done
 if [ -z "$RO_GRADLE_BIN" ]; then
     # PATH 回退 —— CI 上没有 RO_GRADLE_HOME / GRADLE_HOME，

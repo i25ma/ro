@@ -43,6 +43,14 @@ runs:
           if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
           "$py" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
             "$root.zip" "$root"
+          # ⚠️ **必须补回可执行位**：`zipfile.extractall` **不保留文件权限** →
+          #    `bin/gradle` 解压后是 644 → 转发脚本的 `[ -x "$RO_GRADLE_HOME/bin/gradle" ]`
+          #    判否 → 它落回默认路径 → 捡到 runner 镜像预装的 9.9.4 → 「Gradle 版本不符」。
+          #    （2026-12-26 本机实测踩到：RO_GRADLE_HOME 已导出，脚本仍挑了 9.9.4。）
+          chmod +x "$root/gradle-${version}/bin/gradle" 2>/dev/null || true
+          for extra in "$root/gradle-${version}/bin/"*; do
+            [ -f "$extra" ] && chmod +x "$extra" 2>/dev/null || true
+          done
         fi
         echo "RO_GRADLE_HOME=$root/gradle-${version}" >> "$GITHUB_ENV"
         echo "Gradle ${version} → $root/gradle-${version}"
