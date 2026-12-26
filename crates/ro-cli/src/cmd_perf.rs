@@ -44,10 +44,18 @@ fn default_thresholds() -> Vec<(String, f64)> {
         ("package_size_delta_kb".into(), 120.0),
         ("memory_peak_delta_mb".into(), 8.0),
         // absolute ceilings (not enforced unless the report carries the value)
-        ("cold_start_p95_abs_ms".into(), f64::MAX),
-        ("cold_start_p50_abs_ms".into(), f64::MAX),
-        ("package_size_abs_kb".into(), f64::MAX),
-        ("memory_peak_abs_mb".into(), f64::MAX),
+        //
+        // ⚠️ **哨兵必须是 `f64::INFINITY`，不能是 `f64::MAX`**：
+        //    下面判「没配绝对上限」用的是 `!limit.is_finite()`，
+        //    而 `f64::MAX`（1.797e308）**是有限的** → 判断永不成立
+        //    → 每一次绝对检查都会拿 1.797e308 当阈值去比 → **恒过**，
+        //    而且输出里还会打印那串天文数字（看着像"阈值很大"，实际是"根本没设"）。
+        //    2026-12-27 实测：iOS 报告里的冷启动被写成了 951663ms（正确值 951ms），
+        //    本该被绝对预算（≤2000ms）拦下，却一路通过 —— 根因就是这里。
+        ("cold_start_p95_abs_ms".into(), f64::INFINITY),
+        ("cold_start_p50_abs_ms".into(), f64::INFINITY),
+        ("package_size_abs_kb".into(), f64::INFINITY),
+        ("memory_peak_abs_mb".into(), f64::INFINITY),
         // measurement stability - a noisy measurement cannot gate anything
         ("variance_pct_max".into(), 10.0),
         // slack on the delta limits
@@ -116,7 +124,9 @@ pub fn run(args: PerfGateArgs, format: OutputFormat) -> Result<(), CommandError>
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| *v)
-            .unwrap_or(f64::MAX)
+            // ⚠️ 哨兵是 `INFINITY` 而不是 `MAX` —— 「没配这个键」必须能被
+            //    `is_finite()` 认出来，否则绝对检查会拿 1.797e308 当阈值恒过。
+            .unwrap_or(f64::INFINITY)
     };
     let margin_pct = limit_of("margin_pct");
     let with_margin = |limit: f64| -> f64 {
@@ -166,6 +176,12 @@ pub fn run(args: PerfGateArgs, format: OutputFormat) -> Result<(), CommandError>
                 continue;
             };
             let raw_limit = limit_of(limit_key);
+            if !raw_limit.is_finite() {
+                // 阈值文件里**没有这个键** → 判不了 → 跳过（不是「恒过」）。
+                // 与绝对上限同一口径：没配阈值 ≠ 回归，但也别假装比过了。
+                skipped.push(format!("{source}: {limit_key}（阈值文件里没有这个键）"));
+                continue;
+            }
             let effective = with_margin(raw_limit);
             checks.push(Check {
                 name: limit_key.to_string(),
@@ -269,6 +285,16 @@ pub fn run(args: PerfGateArgs, format: OutputFormat) -> Result<(), CommandError>
 }
 
 /// Load the thresholds: from a file if given, otherwise the built-in defaults.
+///
+/// ⚠️ **阈值文件是「覆盖」，不是「替换」** —— 平台文件只写它要改的那几项，
+///    其余的沿用内置默认值。
+///
+///    2026-12-27 实测踩到的坑：原先是**整个替换** →
+///    `harness/{android,ios}/thresholds.yaml` 里没有 `variance_pct_max` 这一项 →
+///    方差预算（≤10%）被**悄悄丢掉** → 判定时拿 `inf` 去比 → **恒过**
+///    （输出里写着「阈值 inf」，看着像"没有上限"，实际是"预算没了"）。
+///    文档里写的是「平台特有的预算会覆盖这里的值」（`harness/perf-thresholds.yaml`），
+///    所以「覆盖」才是本来的意思，实现没跟上。
 fn load_thresholds(path: Option<&PathBuf>) -> Result<Vec<(String, f64)>, CommandError> {
     let Some(path) = path else {
         return Ok(default_thresholds());
@@ -294,7 +320,8 @@ fn load_thresholds(path: Option<&PathBuf>) -> Result<Vec<(String, f64)>, Command
         }
     };
 
-    let mut out = Vec::new();
+    // 先铺内置默认值，再让文件里的同名键覆盖它。
+    let mut out = default_thresholds();
     for (k, v) in mapping {
         let key = match k {
             serde_yaml_ng::Value::String(s) => s,
@@ -325,7 +352,71 @@ fn load_thresholds(path: Option<&PathBuf>) -> Result<Vec<(String, f64)>, Command
                 ))
             }
         };
-        out.push((key, value));
+        // 同名键**覆盖**内置默认值（不覆盖就等于平台文件把默认预算全丢了）。
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = value,
+            None => out.push((key, value)),
+        }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limit_of<'a>(limits: &'a [(String, f64)], key: &str) -> Option<f64> {
+        limits
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| *v)
+    }
+
+    /// 「没配绝对上限」的哨兵必须是 `INFINITY`。
+    ///
+    /// ⚠️ 用 `f64::MAX` 的话，「没配就不判」那道 `is_finite()` 判断**永不成立**
+    ///    → 每次绝对检查都拿 1.797e308 当阈值 → **恒过**，
+    ///    而且输出里会打印那串天文数字（看着像"阈值很大"，实际是"根本没设"）。
+    ///    2026-12-27 实测：iOS 报告里的冷启动被写成 951663ms（正确值 951ms），
+    ///    本该被绝对预算（≤2000ms）拦下，却一路通过。
+    #[test]
+    fn unset_absolute_ceiling_is_infinite() {
+        let limits = default_thresholds();
+        for key in [
+            "cold_start_p95_abs_ms",
+            "cold_start_p50_abs_ms",
+            "package_size_abs_kb",
+            "memory_peak_abs_mb",
+        ] {
+            let value = limit_of(&limits, key)
+                .unwrap_or_else(|| panic!("默认阈值里应当有 {key}"));
+            assert!(
+                !value.is_finite(),
+                "{key} 的「未设上限」哨兵必须是 INFINITY：f64::MAX 是有限的 → 跳过判断永不成立"
+            );
+        }
+    }
+
+    /// 阈值文件是**覆盖**，不是**替换**：平台文件只写它要改的那几项，
+    /// 其余沿用内置默认值。
+    ///
+    /// ⚠️ 2026-12-27 实测踩到的坑：原先整个替换 →
+    ///    `harness/{android,ios}/thresholds.yaml` 里没有 `variance_pct_max` →
+    ///    方差预算（≤10%）被悄悄丢掉 → 判定时拿 `inf` 去比 → **恒过**。
+    #[test]
+    fn thresholds_file_overrides_instead_of_replacing() {
+        let path = std::env::temp_dir().join(format!("ro-perf-thresholds-{}", std::process::id()));
+        std::fs::write(&path, "cold_start_p95_delta_ms: 12\n").expect("写临时阈值文件");
+        let limits = load_thresholds(Some(&path)).expect("读阈值");
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(limit_of(&limits, "cold_start_p95_delta_ms"), Some(12.0));
+        // 文件里没写的键 → 仍然是内置默认值，而不是「消失」
+        assert_eq!(limit_of(&limits, "variance_pct_max"), Some(10.0));
+        assert_eq!(limit_of(&limits, "cold_start_p50_delta_ms"), Some(8.0));
+        // 没配的绝对上限仍然是「未设」
+        assert!(!limit_of(&limits, "cold_start_p95_abs_ms")
+            .expect("默认阈值里应当有绝对上限项")
+            .is_finite());
+    }
 }

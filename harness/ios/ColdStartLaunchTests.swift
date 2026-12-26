@@ -55,7 +55,14 @@ final class ColdStartLaunchTests: XCTestCase {
         // 逐次值通过 .xcresult 取回：CI 用 `xcodebuild test -resultBundlePath ...`
         // 产出 result bundle，再由 `xcrun xcresulttool` 导出逐次 measurement（单位：秒），
         // 这里统一换算成毫秒，与 Android 侧口径一致。
-        let samples = try loadSamplesFromResultBundle().map { $0 * 1000 }
+        //
+        // ⚠️ **只能换算一次**：`loadSamplesFromResultBundle()` 返回的**已经是毫秒**
+        //    （它内部把秒 ×1000）。这里再乘一次 → 报告里的值是正确值的 **1000 倍**
+        //    （951ms 写成 951663ms ≈ 15.8 分钟的「冷启动」）。
+        //    2026-12-27 实测：perf-gate 的绝对预算（≤2000ms）本来会拦下它，
+        //    但因为阈值键名写错 + CLI 的「未设上限」哨兵失效，那道检查**恒过**
+        //    → 错误数字一路畅通无阻。三个问题一起修（见 cmd_perf.rs 与 thresholds.yaml）。
+        let samples = try loadSamplesFromResultBundle()
         XCTAssertGreaterThanOrEqual(
             samples.count,
             Self.iterations - Self.discardFirst,

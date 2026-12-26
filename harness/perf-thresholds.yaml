@@ -25,9 +25,14 @@
 #           package_size_abs_kb / memory_peak_abs_mb
 #   · 稳定性：variance_pct_max
 #
-# ⚠️ **绝对预算 v1 无人把关**（`harness/PERF-REPORT-SCHEMA.md` §4.1 缺口 2）：
-#    没有基线时门禁**刻意**不因为「本来就慢」而失败。要把绝对预算也纳入判定，
-#    需要在阈值文件里给 `cold_start_p95_abs_ms` 一个值，并让门禁读它。
+# ⚠️ **本文件刻意不设绝对上限**（`harness/PERF-REPORT-SCHEMA.md` §4.1 缺口 2）：
+#    「没有基线时门禁不因为『本来就慢』而失败」说的是**增量**判定；
+#    绝对上限是**另一件事** —— CLI 认 `cold_start_p95_abs_ms` 这个键，
+#    给它一个值就会真的去比（2026-12-27 修：原先 CLI 用 `f64::MAX` 当
+#    「未设上限」的哨兵，而它是**有限的** → 「没配就不判」那道检查从不生效
+#    → 每次绝对检查都拿 1.797e308 当阈值恒过）。
+#    本文件不给这个键 → **默认不设绝对上限**；
+#    平台自己的 `harness/{android,ios}/thresholds.yaml` 给了 → 那道预算就生效。
 #
 # ⚠️ **失败余量 v1 未应用**（同文档缺口 1）：`margin_pct` 键存在但门禁还没用；
 #    平台文件里的 `failure_margin_pct` 是给将来留的落点，当前不生效。
