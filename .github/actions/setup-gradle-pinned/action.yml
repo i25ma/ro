@@ -1,0 +1,48 @@
+name: 安装钉死的 Gradle
+description: |
+  按 `adapters/gradle-version.txt`（仓内**唯一真源**）下载并解压 Gradle，
+  并导出 `RO_GRADLE_HOME` —— 仓里的转发脚本（`core/kotlin/gradlew` 与
+  `adapters/gradlew.sh`）靠这个变量找 Gradle。
+
+  ## 为什么必须自己做这件事
+  -----------------------------------------------------------------------------
+  · **runner 镜像里预装的 Gradle 版本会漂**：本机实测 ubuntu runner 上是 **9.9.4**，
+    而转发脚本会**硬核对**版本（`adapters/gradle-version.txt` = 8.14.3）→
+    不匹配就直接红 —— 而那个红指向的是「版本对不上」，**不是**「代码坏了」。
+  · **`gradle/actions/setup-gradle` 装的那份用不上**：它是为 Gradle **wrapper**
+    预备缓存的，而本仓**不提供 wrapper**（`adapters/gradlew.sh` 的注释写明
+    「wrapper jar 无法在离线环境可靠生成」）→ 转发脚本找不到它，仍会退回镜像预装那份。
+
+  所以这里**直接下载官方发行包**并把路径写进 `RO_GRADLE_HOME` —— 确定性、
+  与本机做法一致（`~/.toolchain/gradle-<版本>`）。
+  -----------------------------------------------------------------------------
+
+inputs:
+  version-file:
+    description: 版本文件（仓库根相对路径）
+    default: adapters/gradle-version.txt
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        version_file="${{ inputs.version-file }}"
+        version="$(tr -d ' \t\r\n' < "$version_file")"
+        if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+          echo "::error::${version_file} 的内容不是合法版本号：${version}"
+          exit 1
+        fi
+        root="$RUNNER_TEMP/gradle-${version}"
+        if [ ! -d "$root/gradle-${version}" ]; then
+          curl -fsSL --retry 3 --retry-delay 5 \
+            -o "$root.zip" \
+            "https://services.gradle.org/distributions/gradle-${version}-bin.zip"
+          # 解压用 Python（三个 runner 都有；Windows 的 Git Bash 不保证有 unzip）。
+          if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+            "$root.zip" "$root"
+        fi
+        echo "RO_GRADLE_HOME=$root/gradle-${version}" >> "$GITHUB_ENV"
+        echo "Gradle ${version} → $root/gradle-${version}"

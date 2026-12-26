@@ -136,7 +136,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v3
+      # Gradle 必须**按仓内唯一真源**装（`adapters/gradle-version.txt`）。
+      # ⚠️ runner 镜像里预装的版本会漂（实测是 9.9.4），转发脚本会硬核对版本 →
+      #    不匹配就红，而红的指向是「版本对不上」而不是「代码坏了」。
+      - uses: ./.github/actions/setup-gradle-pinned
         if: steps.probe.outputs.present == 'true'
       - name: 构建与测试
         if: steps.probe.outputs.present == 'true'
@@ -248,19 +251,11 @@ jobs:
       #
       # ⚠️ 读不出来 / 格式不对 → **硬失败**：版本定不下来，
       #    后面每一格的结论都不可信（而报告看上去还是绿的）。
-      - name: 读取 Gradle 版本（唯一真源：adapters/gradle-version.txt）
-        run: |
-          set -euo pipefail
-          version="$(tr -d '[:space:]' < adapters/gradle-version.txt)"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
-            echo "::error::adapters/gradle-version.txt 的内容不是合法版本号：${version}"
-            exit 1
-          fi
-          echo "RO_GRADLE_VERSION=${version}" >> "$GITHUB_ENV"
-          echo "Gradle 版本：${version}"
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: ${{ env.RO_GRADLE_VERSION }}
+      #
+      # ⚠️ 而且**必须自己装**：runner 镜像里预装的 Gradle 版本会漂（实测 9.9.4），
+      #    转发脚本会硬核对版本 → 不匹配就红；`gradle/actions/setup-gradle` 装的那份
+      #    转发脚本找不到（它是为 wrapper 预备缓存的，而本仓不提供 wrapper）。
+      - uses: ./.github/actions/setup-gradle-pinned
       # 门禁自己会断言：
       #                  ① CI 接线：`ci.yml` 与 `scripts/run-all.sh` 里**各恰好一处**
       #                  ② 结构对账（六方）：模块目录 ↔ include ↔ 注册表 ↔
@@ -436,6 +431,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # 遥测线格式三方对账要跑 **Kotlin 端**的实算 → 需要**按唯一真源**的 Gradle
+      #（runner 镜像预装的是 9.9.4，转发脚本会硬核对版本 → 不匹配就红）。
+      - uses: ./.github/actions/setup-gradle-pinned
       - name: 安装 Rust 工具链（供断言 ① 扫描已构建产物）
         shell: bash
         run: |
@@ -774,18 +772,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       # Gradle 版本从**唯一真源**读（与 rust-toolchain.toml 同一套路）。
-      - name: 读取 Gradle 版本（唯一真源：adapters/gradle-version.txt）
-        run: |
-          set -euo pipefail
-          version="$(tr -d '[:space:]' < adapters/gradle-version.txt)"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
-            echo "::error::adapters/gradle-version.txt 的内容不是合法版本号：${version}"
-            exit 1
-          fi
-          echo "RO_GRADLE_VERSION=${version}" >> "$GITHUB_ENV"
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: ${{ env.RO_GRADLE_VERSION }}
+      # ⚠️ runner 镜像里预装的 Gradle 版本会漂（实测 9.9.4），转发脚本会硬核对版本 →
+      #    不匹配就红，而红的指向是「版本对不上」而不是「代码坏了」。
+      - uses: ./.github/actions/setup-gradle-pinned
       # ⚠️ runner 镜像里预装的 SDK **版本会漂** —— 消费探针要的是
       #    compileSdk 35 + build-tools 35，缺了就补上。
       - name: 准备 Android SDK（消费探针需要 platform 35 + build-tools 35）
@@ -902,7 +891,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: gradle/actions/setup-gradle@v3
+      # 跨端 golden 要跑 **Kotlin 端**的实算 → 需要**按唯一真源**的 Gradle
+      #（runner 镜像预装的是 9.9.4，转发脚本会硬核对版本 → 不匹配就红）。
+      - uses: ./.github/actions/setup-gradle-pinned
       - name: 构建 Swift golden runner
         continue-on-error: true
         working-directory: core/swift
