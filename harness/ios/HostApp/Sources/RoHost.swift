@@ -182,9 +182,19 @@ final class RoHost {
         let cache: RemotePolicyCache = cacheURL.map { FileRemotePolicyCache(url: $0) }
             ?? InMemoryRemotePolicyCache()
         let applier = RemotePolicyApplier(gate: gate) { policy in
+            // 闸门状态也一并记进轨迹 —— 只记「策略下发了」是不够的：
+            // 要证明它**落到了禁用登记表上**（`RemotePolicyApplier` 先 `setKillSwitch`
+            // 再回调 `onApplied`，所以这里读到的已经是生效后的状态）。
+            //
+            // `disabled=N/M` 里的 N 是「`isDisabled` 判定为禁用的 SDK 个数」——
+            // 急停打开时它等于 M（全部），因为 `isDisabled` 在 kill-switch 打开时
+            // 对**任何** sdkId 都返回 true。
+            let planSdkIds = self.gate.planSdkIds()
+            let disabled = planSdkIds.filter { self.gate.isDisabled(sdkId: $0) }.count
             TraceLog.record(
                 "policy_applied",
-                "killSwitch=\(policy.killSwitch) overrides=\(policy.overrides.count)"
+                "killSwitch=\(policy.killSwitch) overrides=\(policy.overrides.count) "
+                    + "gateKillSwitch=\(self.gate.killSwitch) disabled=\(disabled)/\(planSdkIds.count)"
             )
         }
         let client = RemotePolicyClient(

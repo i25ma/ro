@@ -23,12 +23,32 @@ final class RoAcceptanceTests: XCTestCase {
     private func launch(_ env: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         for (key, value) in env { app.launchEnvironment[key] = value }
+        // 每次 launch 都是**新进程** → 旧的元素对象作废，必须重新拿。
+        cachedTrace = nil
         app.launch()
         return app
     }
 
+    /// 轨迹文本框（**缓存**）。
+    ///
+    /// ## 为什么缓存
+    ///
+    /// 每次写 `app.textViews["ro.trace"]` 都会触发一次**无障碍查询**。
+    /// 在等待循环里每 0.2–0.3 秒查一次，等于把 XCUITest 的快照队列打满 →
+    /// 元素解析卡住不动（2026-12-27 本机实测：偶发卡 906 秒，
+    /// 表现为「Find the "ro.att" Button (retry 1)」之后长时间无输出）。
+    /// 缓存元素对象后，每次轮询只是**读一次值**。
+    private var cachedTrace: XCUIElement?
+
+    private func traceView(_ app: XCUIApplication) -> XCUIElement {
+        if let cached = cachedTrace { return cached }
+        let element = app.textViews["ro.trace"]
+        cachedTrace = element
+        return element
+    }
+
     private func events(_ app: XCUIApplication) -> [[String: Any]] {
-        let text = (app.textViews["ro.trace"].value as? String) ?? "[]"
+        let text = (traceView(app).value as? String) ?? "[]"
         guard let data = text.data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             return []
@@ -135,6 +155,143 @@ final class RoAcceptanceTests: XCTestCase {
                 "未授权时 appsflyer-ios 不该被初始化（att_result=\(consentDetail)）"
             )
         }
+    }
+
+    // MARK: - T4.5：远程禁用 / kill-switch 生效
+
+    /// 急停打开后：**不得**再初始化任何 SDK。
+    ///
+    /// 判据（台账 §3.4 T4.5 / 主计划 H10）：云端下发 → 设备端 ≤60s 生效。
+    /// 这一条测的是**端上那一半**：策略落到禁用登记表之后，SDK 不再被初始化。
+    ///
+    /// ## 为什么断言要写成「没初始化 **且** 确实被尝试过」
+    ///
+    /// 只断言「没有 `adapter_init`」是**空转**的 —— 「压根没触发初始化」也会同样通过。
+    /// 所以同时断言 `gate_blocked`：它证明 SDK **确实被尝试创建**了、
+    /// 是**被闸门挡下来的**。没有急停时它本该被初始化。
+    ///
+    /// ## 顺序为什么是「先等策略生效、再开同意」
+    ///
+    /// Core 的判定是「**幂等** + trigger 闩锁」：SDK 一旦执行过或跳过，
+    /// 本会话内就不再产出动作 → 急停生效后想看到一次**新的**初始化尝试，
+    /// 必须有一件**还没发生过**的事。同意回升正好是这件：
+    /// `onConsentChanged(granted)` 会清空整个 `skippedMask`（core-abi §5.2.1），
+    /// 于是 appsflyer（trigger=consent · requires=[consent]）重新变成可初始化。
+    ///
+    /// 反过来（先开同意、后翻急停）就**测不到**了：那一轮初始化会成功，
+    /// 测试变成在测「同意门闩」而不是「远程禁用」。
+    func testKillSwitchStopsSdkInitialization() throws {
+        let policyURL = ProcessInfo.processInfo.environment["RO_POLICY_URL"] ?? ""
+        guard !policyURL.isEmpty else {
+            throw XCTSkip("没给 RO_POLICY_URL —— 远程禁用这一项需要策略服务端（run-acceptance.sh 会起）")
+        }
+        guard let base = URL(string: policyURL)?.deletingLastPathComponent() else {
+            XCTFail("RO_POLICY_URL 不是合法 URL：\(policyURL)")
+            return
+        }
+
+        let app = launch(["RO_POLICY_URL": policyURL])
+
+        // ① 策略管道通了：先应用一次（此时急停仍为关）
+        guard waitForEvent(app, kind: "policy_applied", timeout: 30) != nil else {
+            XCTFail("没等到策略应用（服务端没起来？plan_id / static_hash 对不上？）")
+            return
+        }
+
+        // ② 翻转急停 → 等它被应用下来（判据 ≤60s；客户端轮询间隔 5s）
+        XCTAssertTrue(postKillSwitch(base: base, on: true), "翻转急停失败：\(base)")
+        let deadline = Date().addingTimeInterval(60)
+        var applied = false
+        while Date() < deadline {
+            let all = events(app)
+            let hit = all.contains { event in
+                guard (event["kind"] as? String) == "policy_applied" else { return false }
+                let detail = (event["detail"] as? String) ?? ""
+                return detail.contains("killSwitch=true") && detail.contains("gateKillSwitch=true")
+            }
+            if hit {
+                applied = true
+                break
+            }
+            // ⚠️ 轮询间隔别太密：每次读轨迹都是一次无障碍取值，
+            //    密到一定程度会把 XCUITest 的快照队列打满（见 traceView 的注释）。
+            usleep(500_000)
+        }
+        XCTAssertTrue(
+            applied,
+            "60 秒内急停没有生效（轨迹里看不到 policy_applied killSwitch=true / gateKillSwitch=true）"
+        )
+        guard applied else { return }
+
+        // ③ 同意回升 → 触发**新一轮**初始化尝试（本该由 appsflyer 接手）
+        addUIInterruptionMonitor(withDescription: "ATT 授权弹窗") { alert in
+            for label in ["Allow", "允许", "Allow While Using App", "允许 App 跟踪活动"]
+            where alert.buttons[label].exists {
+                alert.buttons[label].tap()
+                return true
+            }
+            return false
+        }
+        app.buttons["ro.att"].tap()
+        app.tap()
+
+        let consentDeadline = Date().addingTimeInterval(30)
+        var granted = false
+        while Date() < consentDeadline {
+            let all = events(app)
+            if let detail = all.last(where: { ($0["kind"] as? String) == "att_result" })?["detail"] as? String {
+                if detail.contains("state=1") {
+                    granted = true
+                    break
+                }
+            }
+            usleep(200_000)
+        }
+        guard granted else {
+            throw XCTSkip("这一轮没拿到 ATT 授权（模拟器上 ATT 给不出 granted）—— 远程禁用的**行为**那一半需要真机")
+        }
+
+        // ④ 断言：这一轮初始化**被闸门挡下来了**
+        let settle = Date().addingTimeInterval(8)
+        while Date() < settle { usleep(300_000) }
+        let all = events(app)
+
+        let initialized = inits(all).map(\.detail)
+        XCTAssertFalse(
+            initialized.contains { $0.hasPrefix("appsflyer-ios") },
+            "急停打开后 appsflyer-ios 不该被初始化：\(initialized)"
+        )
+
+        let blocked = all.filter { ($0["kind"] as? String) == "gate_blocked" }
+        let blockedAppsflyer = blocked.contains {
+            ($0["detail"] as? String)?.contains("sdk=0") == true
+        }
+        XCTAssertTrue(
+            blockedAppsflyer,
+            "应当是 appsflyer（sdk=0）被闸门挡下来 —— 一条都没有说明这条断言是空的："
+                + "\(blocked.map { ($0["detail"] as? String) ?? "" })"
+        )
+    }
+
+    /// 翻转服务端急停（用**同一个基址** → 模拟器与真机都够得着）。
+    private func postKillSwitch(base: URL, on: Bool) -> Bool {
+        let url = base.appendingPathComponent("admin").appendingPathComponent("kill-switch")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 10
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["on": on])
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var ok = false
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            if let http = response as? HTTPURLResponse {
+                ok = (http.statusCode == 200)
+            }
+            semaphore.signal()
+        }.resume()
+        _ = semaphore.wait(timeout: .now() + 15)
+        return ok
     }
 
     // MARK: - T1.7：firstFrame 触发必须在首帧渲染完成之后

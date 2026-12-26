@@ -29,7 +29,36 @@ harness/ios/
       RoAcceptanceTests.swift  T2.1 / T1.7 / T2.5 的应用侧断言
 ```
 
-## 怎么构建
+## 怎么跑（一条命令）
+
+```bash
+# 模拟器（冒烟口径）
+DEVELOPER_DIR=/Applications/Xcode-26.3.0.app/Contents/Developer \
+  bash harness/ios/run-acceptance.sh
+
+# 真机（门禁口径）
+bash harness/ios/run-acceptance.sh --device <UDID>
+```
+
+脚本把下面这一整条链固化成**一个入口 + 一张结论表**：
+
+| 步骤 | 做什么 |
+|---|---|
+| 前置检查 | `xcodebuild` 能不能跑（`xcode-select` 指向 CommandLineTools 时会给出 `DEVELOPER_DIR` 提示）、`xcodegen`、`python3` |
+| `plan.bin` | 缺失或比 `orchestrator.yaml` 旧就重编（宿主与策略服务端**必须同一份**） |
+| Xcode 工程 | `xcodegen generate`（`.xcodeproj` 是生成物，不入库） |
+| 策略服务端 | 起 `policy_server.py`；真机用 Mac 的局域网 IP，模拟器用 `127.0.0.1` |
+| 编译 | `xcodebuild build-for-testing`（**一次**），后面都 `test-without-building` |
+| T2.1 / T2.5 | 授权前不初始化、未同意时零请求（应用侧） |
+| T1.7 | firstFrame 触发在首帧渲染之后（默认 100 次启动） |
+| T4.5 | 远程禁用 / kill-switch 生效 |
+| T0.5 | 两段式：先跑出 result bundle → 导出逐次样本 → 喂回再跑 → 写 `perf-ios.json` → `ro-cli perf-gate` 判定 |
+
+> **为什么要有这个脚本**：原先是**六步手工流程**，每一步都可能因为「忘了某一步」
+> 而得到一个**看起来像结论、其实不是结论**的结果 ——
+> 最典型：忘了 `TEST_RUNNER_` 前缀 → 样本读不到 → 门禁「跳过」而不是「通过」。
+
+## 怎么构建（单独做某一步时）
 
 ```bash
 # 1) 生成 Xcode 工程（.xcodeproj 是生成物）
@@ -103,6 +132,34 @@ TEST_RUNNER_RO_PERF_OUT=/tmp/perf-out \
 xcodebuild test-without-building ... -only-testing:.../testColdStartLaunchPerformance
 ```
 
+### T4.5 —— 远程禁用 / kill-switch
+
+端上断言：`RoAcceptanceTests.testKillSwitchStopsSdkInitialization`。
+
+顺序是「**先等策略生效、再开同意**」：
+
+1. 等第一次 `policy_applied`（策略管道通了）；
+2. 翻转服务端急停 → 等到 `policy_applied killSwitch=true gateKillSwitch=true`（判据 ≤60s）；
+3. **同意回升** → 本该由 appsflyer 接手的那一轮初始化**必须被闸门挡下来**：
+   轨迹里要出现 `gate_blocked sdk=0`，且**不能**有 `adapter_init`。
+
+> ⚠️ **为什么断言不能只有「没有 `adapter_init`」**：那会**空转** ——
+> 「压根没触发初始化」也会同样通过。所以同时断言 `gate_blocked`：
+> 它证明 SDK **确实被尝试创建了**、是**被闸门挡下来的**。
+>
+> ⚠️ **为什么必须先开策略再开同意**：Core 的判定是「**幂等** + trigger 闩锁」——
+> SDK 一旦执行过或跳过，本会话内就不再产出动作。反过来（先开同意、后翻急停）
+> 那一轮初始化会成功 → 测到的就是「同意门闩」而不是「远程禁用」。
+
+宿主的闸门状态记在轨迹里（`policy_applied` 的 detail）：
+
+```
+policy_applied  killSwitch=true overrides=0 gateKillSwitch=true disabled=4/4
+```
+
+`disabled=N/M` 里的 N 是「`isDisabled` 判定为禁用的 SDK 个数」——
+急停打开时它等于 M（全部），因为 `isDisabled` 在 kill-switch 打开时对**任何** sdkId 都返回 true。
+
 ### T4.5 —— 策略服务端
 
 宿主侧起一个按 `RemotePolicyCodec` 线格式吐策略的服务（**必须读同一份 plan.bin**，
@@ -116,7 +173,7 @@ export RO_POLICY_URL="http://192.168.x.x:8099/policy"
 curl -X POST http://127.0.0.1:8099/admin/kill-switch -d '{"on": true}'
 ```
 
-## 两个**已知缺口**（不是我随手带过的，是真问题）
+## 三个**已知缺口**（不是我随手带过的，是真问题）
 
 1. **Swift 宿主层没有「远程禁用 / kill-switch」的官方接线点**：`RoOrchestrator` / `HostExecutor`
    只有「同意门闩」，没有接收 `SdkDisableGate` 的入口。所以 `GatedRegistry.swift` 在
@@ -125,6 +182,14 @@ curl -X POST http://127.0.0.1:8099/admin/kill-switch -d '{"on": true}'
 2. **`plan_id` / `static_hash` 的字符串形态**：Kotlin 侧是 `readHex(bytes, 28, 16)`（小写、无破折号），
    Swift 侧 `LoadedPlan.planId` 是 `[UInt8]` —— 宿主要自己拼字符串。本目录按 Kotlin 的形态拼
    （`RoHost.startPolicyPolling`），两边一致。
+3. **UI 刷新会让 XCUITest 的快照活锁（2026-12-27 实测）**：`RootViewController` 原本每 0.5 秒
+   把同一段轨迹文本 `set` 回控件 → 控件的无障碍快照每次都算「变了」→ 正在取的快照作废 →
+   重取 → 又作废。症状是 UI 测试卡在「找某个按钮」这一步，直到 XCUITest 自己的
+   **15 分钟**超时才继续（实测同一用例：偶发卡 906 秒，另两次 16 秒就过）。
+   修法有两半：**界面只在内容真的变了时才重贴**（`RootViewController.refresh`），
+   以及**测试侧缓存轨迹元素**（`RoAcceptanceTests.traceView`）——
+   每次 `app.textViews["ro.trace"]` 都是一次无障碍查询，等待循环里密到一定程度会把快照队列打满。
+   修完连跑 3 轮：**21s / 21s / 23s**，不再复现。
 
 ## 桩适配器说明
 

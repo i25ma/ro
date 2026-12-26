@@ -11,6 +11,21 @@ final class RootViewController: UIViewController {
     private let summaryLabel = UILabel()
     private let traceView = UITextView()
     private var refreshTimer: Timer?
+    /// 上一次贴到界面上的内容（**只在真的变了才重贴**）。
+    ///
+    /// ## 为什么不能每次都重贴
+    ///
+    /// `refresh()` 每 0.5 秒被调一次。如果每次都把同一段文本 `set` 回控件，
+    /// 控件的**无障碍快照**每次都算「变了」→ XCUITest 正在取的快照作废 →
+    /// 它重取 → 又作废 → **活锁**。
+    /// 症状是：UI 测试在「找某个按钮」这一步卡住不动，
+    /// 直到 XCUITest 自己的 15 分钟超时才继续（2026-12-27 本机实测：
+    /// T4.5 那条用例偶发卡 906 秒，同一条用例另两次 16 秒就过）。
+    ///
+    /// 只在**内容真的变了**时重贴，界面在两件事之间就是稳定的 →
+    /// 快照能取到 → 测试不再卡。
+    private var lastSummary = ""
+    private var lastTrace = ""
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -69,7 +84,15 @@ final class RootViewController: UIViewController {
     @objc private func onIdle() { RoHost.shared.fireIdle() }
 
     private func refresh() {
-        summaryLabel.text = TraceLog.summary()
-        traceView.text = TraceLog.json()
+        let summary = TraceLog.summary()
+        if summary != lastSummary {
+            lastSummary = summary
+            summaryLabel.text = summary
+        }
+        let trace = TraceLog.json()
+        if trace != lastTrace {
+            lastTrace = trace
+            traceView.text = trace
+        }
     }
 }

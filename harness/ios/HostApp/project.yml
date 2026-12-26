@@ -71,6 +71,15 @@ targets:
         TEST_TARGET_NAME: HostApp
         SWIFT_VERSION: "5.9"
         CODE_SIGN_STYLE: Automatic
+        # ⚠️ **UI test bundle 必须有 Info.plist 才能签名**：
+        #    没有它、也没让 Xcode 自动生成时，签名这一步直接失败：
+        #    "Cannot code sign because the target does not have an Info.plist file
+        #     and one is not being generated automatically."
+        #    （2026-12-27 本机实测：`xcodebuild build-for-testing` 挂在这一步，
+        #     而 `HostApp` 那个 target 有自己的 Info.plist → 只有测试 target 缺。）
+        #    这一条**真机上同样要过** —— 真机验收要签测试 bundle，
+        #    所以不能只在模拟器上「先跑通再说」。
+        GENERATE_INFOPLIST_FILE: YES
 
 schemes:
   HostApp:
