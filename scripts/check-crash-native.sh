@@ -212,7 +212,7 @@ if [ -n "$CC_BIN" ] && [ "$HOST_IS_POSIX" -eq 1 ]; then
     # 点名缺哪一个头 —— 让人一眼看出是「缺头」还是「代码写错」。
     MISSING_HEADER="$(grep -oiE "$POSIX_ONLY_HEADERS" "$WORK/signal_build.log" | head -1)"
     ro_skip "POSIX 信号处理器集成测试：本机的 C 编译器 **缺 POSIX 系统头文件**（${MISSING_HEADER}）→ 这一层无法在本机验证"
-    ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
+    ro_note "（POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合；其余各层是 PASS 还是 SKIP，见上面各自的 [PASS] / [SKIP] 行）"
   elif grep -qiE "requires _XOPEN_SOURCE to be defined|__darwin_mcontext64" "$WORK/signal_build.log"; then
     # **环境限制**，不是代码缺陷：Darwin 的 ucontext 与 Linux / Android **不是同一套 ABI**
     # （`uc_mcontext` 是 `__darwin_mcontext64 *`，没有 `pc` / `regs` 成员；`ucontext.h` 还要求
@@ -227,10 +227,10 @@ if [ -n "$CC_BIN" ] && [ "$HOST_IS_POSIX" -eq 1 ]; then
   fi
 elif [ -n "$CC_BIN" ]; then
   ro_skip "POSIX 信号处理器集成测试：本机不是 POSIX 平台（${HOST_OS}）→ 这一层由 CI 的 native-crash job（ubuntu + gcc）闭合"
-  ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
+  ro_note "（POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合；其余各层是 PASS 还是 SKIP，见上面各自的 [PASS] / [SKIP] 行）"
 else
   ro_skip "POSIX 信号处理器集成测试：本机没有 POSIX C 编译器"
-  ro_note "（静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**；POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合）"
+  ro_note "（POSIX 那一层由 CI 的 native-crash job（ubuntu + gcc）闭合；其余各层是 PASS 还是 SKIP，见上面各自的 [PASS] / [SKIP] 行）"
 fi
 
 # -----------------------------------------------------------------------------
@@ -389,7 +389,7 @@ fi
 if [ -z "$NDK_DIR" ] || [ ! -f "$NDK_DIR/build/cmake/android.toolchain.cmake" ]; then
   ro_skip "Android NDK 构建跳过：未设置 RO_ANDROID_NDK（或路径下没有 toolchain 文件）"
   ro_note "这一层编的是**真正发布给客户的 .so**；由 CI 的 native-crash 作业闭合（ubuntu runner 可装 NDK）"
-  ro_note "（上面几层的静态对账 / 纯 C 核心单测 / JNI 编译 / Java 编译 **均已通过**）"
+  ro_note "（上面各层的实际结果见各自的 [PASS] / [SKIP] 行）"
 elif [ -z "$CMAKE_BIN" ] || [ -z "$NINJA_BIN" ]; then
   ro_skip "Android NDK 构建跳过：找不到 cmake / ninja（RO_ANDROID_CMAKE / RO_ANDROID_NINJA）"
 else
