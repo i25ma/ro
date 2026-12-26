@@ -166,6 +166,33 @@ JSON
 expect_fail "P-2 字段缺失" "$TMP/report-missing.json" \
   "P-2 包体" "找不到对应字段"
 
+expect_skip() {
+  local name="$1" report="$2"
+  shift 2
+  run_gate "$report"
+  if [ "$RUN_RC" -ne 0 ]; then
+    ro_fail "${name}：期望闸门跳过，但它退出了 $RUN_RC"
+    printf '%s\n' "$RUN_OUT"
+    FAILED=1
+    return
+  fi
+  local missing=""
+  local frag
+  for frag in "$@"; do
+    case "$RUN_OUT" in
+      *"$frag"*) ;;
+      *) missing="$missing [$frag]" ;;
+    esac
+  done
+  if [ -n "$missing" ]; then
+    ro_fail "${name}：退出了 0，但输出里没有点名跳过原因，缺少：$missing"
+    printf '%s\n' "$RUN_OUT"
+    FAILED=1
+    return
+  fi
+  ro_pass "${name}：跳过且点名了原因（$# 段关键信息齐全）"
+}
+
 # ---- 用例 4：全部达标 → 必须放行，且给的是 PASS 而不是 SKIP ----------------
 cat >"$TMP/report-ok.json" <<'JSON'
 {
@@ -179,6 +206,25 @@ cat >"$TMP/report-ok.json" <<'JSON'
 JSON
 
 expect_pass "三指标全部达标" "$TMP/report-ok.json"
+
+# ---- 用例 5：报告里**没有基线** → 必须**跳过**而不是变红 ---------------------
+# 这一条防的是「把『只测一次、没有对照』的合法报告判成红」。
+# `harness/PERF-REPORT-SCHEMA.md` §2.6：`baseline` / `delta` **都是可选的**
+# （"只测一次、没有对照时，两者都省略"）→ 这种报告应当**跳过**增量比较
+# （与 `ro-cli perf-gate` 的行为一致：报告里没这个指标就跳过）。
+cat >"$TMP/report-nobaseline.json" <<'JSON'
+{
+  "schema_version": 1,
+  "platform": "ios",
+  "device": { "model": "arm64", "os_version": "26.3.1", "ram_class": "8gb" },
+  "metric": "cold_start_p95_ms",
+  "samples": [ { "iteration": 1, "value_ms": 946.2 } ],
+  "stats": { "p50": 944.4, "p95": 957.0, "variance_pct": 0.6 }
+}
+JSON
+
+expect_skip "无基线报告" "$TMP/report-nobaseline.json" \
+  "没有基线可比" "跳过"
 
 # ---- 汇总 ------------------------------------------------------------------
 if [ "$FAILED" -ne 0 ]; then

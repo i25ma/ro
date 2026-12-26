@@ -99,6 +99,27 @@ report_get() {
   "$PY" "$RO_LIB_DIR/jsonmin.py" get "$REPORT" "$@" 2>/dev/null || true
 }
 
+# 报告里**有没有**基线可比（任何一项的 delta 都在不在）。
+#
+# ⚠️ `harness/PERF-REPORT-SCHEMA.md` §2.6：`baseline` / `delta` **都是可选的**
+#    （"只测一次、没有对照时，两者都省略"）→ 一份**没有基线**的报告是**合法形态**，
+#    这时门禁应当**跳过**增量比较（与 `ro-cli perf-gate` 的行为一致：缺该指标就跳过），
+#    而不是报红。反过来：报告里**有** delta、只是**其中一项**缺失 → 那是报告坏了 → 必须红
+#    （`scripts/check-perf-gate-selftest.sh` 用例 3 就是这一条）。
+report_has_delta() {
+  local path
+  for path in \
+    metrics.cold_start_p95_ms.delta_ms metrics.cold_start_p95.delta_ms \
+    metrics.package_size_bytes.delta_bytes metrics.package_size.delta_bytes \
+    metrics.memory_peak_kb.delta_kb metrics.memory_peak.delta_kb \
+    delta.p95_ms delta.p50_ms delta.kb delta.mb; do
+    if [ -n "$(report_get "$REPORT" "$path")" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # 数值比较：a > b 则返回 0（true）
 num_gt() {
   awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'
@@ -148,6 +169,10 @@ check_metric() {
   local value
   value="$(report_get "$REPORT" "${report_paths[@]}")"
   if [ -z "$value" ]; then
+    if [ "$HAS_DELTA" -eq 0 ]; then
+      ro_skip "${label}：报告里没有基线可比（schema §2.6：baseline / delta 均可选）→ 本项跳过"
+      return 0
+    fi
     ro_fail "${label}：性能报告中找不到对应字段（尝试过：${report_paths[*]}）"
     FAILED=1
     return 0
@@ -157,31 +182,50 @@ check_metric() {
   limit_in_report="$(awk -v t="$threshold" -v m="$multiplier" 'BEGIN { printf "%.6f", (t + 0) * (m + 0) }')"
 
   if num_gt "$value" "$limit_in_report"; then
-    ro_fail "${label}：delta = $value $unit 超过阈值 $threshold ${unit}（键 ${threshold_key}）"
+    ro_fail "${label}：delta = $value $unit 超过阈值 ${limit_in_report} ${unit}（阈值文件键 ${threshold_key}）"
     FAILED=1
   else
-    ro_pass "${label}：delta = $value ${unit}，未超过阈值 $threshold $unit"
+    ro_pass "${label}：delta = $value ${unit}，未超过阈值 ${limit_in_report} ${unit}（阈值文件键 ${threshold_key}）"
   fi
 }
 
 ro_info "性能报告: $(ro_rel "$REPORT")"
 ro_info "阈值文件: $(ro_rel "$THRESHOLDS")"
 
+# 报告里有没有基线可比 —— 决定「缺字段」是**跳过**（没有基线的合法报告）还是**报红**（报告坏了）。
+# 放在这里（`report_has_delta` 定义之后）才能调用。
+HAS_DELTA=0
+if report_has_delta; then
+  HAS_DELTA=1
+fi
+
+# ⚠️ **别名顺序 = 优先级**（`check_metric` 取**第一个命中**的键）。
+#    所以**规范键**必须排在前面：`cold_start_p95_delta_ms`（增量预算）才是意图；
+#    旧的 `cold_start_p95_ms` 在平台阈值文件里指的是**绝对预算**（2000ms），
+#    排在前面会把增量预算**遮蔽**掉 —— 8ms 的预算从来没生效过（2026-12-26 本机实测）。
 check_metric "P-1 p95 冷启动" "ms" \
-  cold_start_p95_ms:1 coldStartP95Ms:1 cold_start_p95_delta_ms:1 max_cold_start_delta_ms:1 \
+  cold_start_p95_delta_ms:1 max_cold_start_delta_ms:1 \
+  cold_start_p95_ms:1 coldStartP95Ms:1 \
   -- \
   metrics.cold_start_p95_ms.delta_ms metrics.cold_start_p95.delta_ms \
   metrics.cold_start_p95_ms.delta cold_start_p95_delta_ms cold_start.delta_ms
 
 check_metric "P-2 包体" "bytes" \
+  package_size_delta_kb:1024 package_size_kb:1024 \
   package_size_bytes:1 packageSizeBytes:1 package_size_delta_bytes:1 \
-  max_package_size_delta_bytes:1 package_size_delta_kb:1024 package_size_kb:1024 \
+  max_package_size_delta_bytes:1 \
   -- \
   metrics.package_size_bytes.delta_bytes metrics.package_size.delta_bytes \
   metrics.package_size_bytes.delta package_size_delta_bytes
 
+# ⚠️ **别名顺序 = 优先级**（`check_metric` 取**第一个命中**的键）。
+#    所以**规范键**必须排在前面：
+#    · `memory_peak_delta_mb` 是 CLI 的键（MB），报告里是 KB → 乘数 1024；
+#      平台阈值文件写的就是它，之前脚本只认 KB 键 → **这一项一直匹配不上、被跳过**。
+#    · 旧的 `memory_peak_kb` / `memoryPeakKb` 留在后面，只在没有规范键时兜底。
 check_metric "P-3 内存峰值" "KB" \
-  memory_peak_kb:1 memoryPeakKb:1 memory_peak_delta_kb:1 max_memory_peak_delta_kb:1 \
+  memory_peak_delta_mb:1024 memory_peak_delta_kb:1 max_memory_peak_delta_kb:1 \
+  memory_peak_kb:1 memoryPeakKb:1 \
   -- \
   metrics.memory_peak_kb.delta_kb metrics.memory_peak.delta_kb \
   metrics.memory_peak_kb.delta memory_peak_delta_kb
