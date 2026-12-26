@@ -365,7 +365,7 @@ fn load_thresholds(path: Option<&PathBuf>) -> Result<Vec<(String, f64)>, Command
 mod tests {
     use super::*;
 
-    fn limit_of<'a>(limits: &'a [(String, f64)], key: &str) -> Option<f64> {
+    fn limit_of(limits: &[(String, f64)], key: &str) -> Option<f64> {
         limits.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
     }
 
