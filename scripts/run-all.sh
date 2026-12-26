@@ -56,11 +56,12 @@
 #  33. check-naming.sh                  命名守卫        硬门禁（Swift 模块名 ≠ 顶层类型名 / 旧模块名零残留 / 改名台账对账 / 三端类型名未变 + 变异自检）
 #  34. check-workflow-yaml.sh           workflow 可解析 硬门禁（每个 workflow 都能被 YAML 解析 + 有 jobs + 无重复键 + 守卫自检）
 #  35. check-adapters-conformance.sh    适配器层 conformance 硬门禁（结构对账 + 套件真跑 + 空转判定 + 变异自检）
-#  36. check-gate-manifest.sh           门禁清单对账    硬门禁（清单 ↔ 实际执行顺序 / 序号 / 登记 / 文档不写死编号 + 检查器自检）
+#  36. check-rust-static.sh              Rust 静态判定   硬门禁（与 CI 同一条 `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` + 非空转自检）
+#  37. check-gate-manifest.sh           门禁清单对账    硬门禁（清单 ↔ 实际执行顺序 / 序号 / 登记 / 文档不写死编号 + 检查器自检）
 # ==== GATE-MANIFEST:END ====
 #
 # ==== GATE-MANIFEST-CONDITIONAL:BEGIN ====
-#  37. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
+#  38. check-determinism.sh             跨平台确定性  条件执行（需 RO_DETERMINISM_DIR）
 # ==== GATE-MANIFEST-CONDITIONAL:END ====
 #
 # 退出码
@@ -294,6 +295,18 @@ run_one "check-workflow-yaml.sh" "workflow 可解析（每个 workflow 都能被
 # ⚠️ **这道门禁之前不存在**：此前 32 项里**一项也没有**指向 `ro/adapters/` →
 #    第 5 个适配器建出来之后，它在 CI 里**完全没有任何保护**。
 run_one "check-adapters-conformance.sh" "适配器层 conformance（结构对账 + 套件真跑 + 空转判定 + 变异自检）"
+
+# ---- Rust 静态判定（CI 有、本地原本没有）------------------------------------
+# ⚠️ **本地全绿 ≠ CI 全绿**的最短路径就是这个：
+#    CI 的 `rust` 作业里有 `cargo fmt --all -- --check` 与
+#    `cargo clippy --workspace --all-targets -- -D warnings`，
+#    而本地总线里**原本一条都没有** → 不合规的提交在本地看不出来，
+#    推到 CI 才变红（2026-12-27 实测：给 cmd_perf.rs 加测试模块 →
+#    本地 37 项全绿，CI 的 rust 作业在三个平台同时变红，
+#    闭源仓的 Supply Chain 作业也跟着变红）。
+#    这里跑的是**与 CI 同一条命令**，且工具链由 `rust-toolchain.toml` 钉死。
+run_one "check-rust-static.sh" "Rust 静态判定（与 CI 同一条 fmt + clippy + 非空转自检）"
+
 # 门禁清单 ↔ 实际执行顺序 对账（**总线自己的接线**）。
 #
 # ⚠️ 为什么排在最后：它对账的不是任何业务事实，而是**总线自己** ——
