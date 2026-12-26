@@ -28,6 +28,16 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+/*
+ * ⚠️ **还需要 _GNU_SOURCE**（glibc）：`-std=c99` + 纯 POSIX 下，glibc 会把
+ *    `syscall` / `sigaltstack` / `ucontext` 的 `gregs` 成员与 `REG_RIP` / `REG_RBP` 宏
+ *    一起藏起来 → 报 implicit declaration 与「mcontext_t has no member named 'gregs'」。
+ *    _GNU_SOURCE 会连带打开 _DEFAULT_SOURCE（那才是 syscall/sigaltstack 的声明处）。
+ *    （macOS 上它无效，但那一层本来就只在 ubuntu 闭合。）
+ */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
 
 #include "ro_crash_signal.h"
 
