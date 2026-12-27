@@ -177,12 +177,38 @@ DESTINATION=""
 if [ "$MODE" = "device" ]; then
     [ -n "$DEVICE_UDID" ] || die "--device 需要给 UDID" "xcrun devicectl list devices 可以看到"
     command -v xcrun >/dev/null 2>&1 || die "找不到 xcrun"
-    if ! xcrun devicectl list devices 2>/dev/null | grep -q "$DEVICE_UDID"; then
-        die "设备 $DEVICE_UDID 不在线" \
-            "插上设备、点「信任」、iOS 16+ 开开发者模式、Xcode 登录 Apple ID 做自动签名"
+    # ⚠️ **一台设备有两个 id**，而 `-destination platform=iOS,id=` 要的是**后者**：
+    #   · `identifier`（CoreDevice 的）        例：262A10E8-25C3-572E-AC6A-4D78C8EBA1CD
+    #   · `hardwareProperties.udid`（UDID）    例：00008101-0001543A1143001E
+    # `devicectl list devices` 的表格里显示的是**前者** → 照抄它会让 xcodebuild 找不到设备。
+    # 所以这里两种都认，再统一解析成 UDID。
+    DEVICE_JSON="$(mktemp)"
+    xcrun devicectl list devices --json-output "$DEVICE_JSON" >/dev/null 2>&1 || true
+    DEVICE_UDID_RESOLVED="$(python3 - "$DEVICE_JSON" "$DEVICE_UDID" <<'PYEOF'
+import json, sys
+path, wanted = sys.argv[1], sys.argv[2]
+try:
+    data = json.load(open(path))
+except Exception:
+    print("")
+    raise SystemExit(0)
+for dev in data.get("result", {}).get("devices", []):
+    ident = dev.get("identifier") or ""
+    hw = dev.get("hardwareProperties") or {}
+    udid = hw.get("udid") or ""
+    if wanted in (ident, udid) or wanted.upper() in (ident.upper(), udid.upper()):
+        print(udid or ident)
+        break
+PYEOF
+)"
+    if [ -z "$DEVICE_UDID_RESOLVED" ]; then
+        die "设备 $DEVICE_UDID 不在线（devicectl 列表里没有）" \
+            "插上设备、点「信任」、iOS 16+ 开开发者模式、Xcode 登录 Apple ID 做自动签名" \
+            "当前在线的设备：xcrun devicectl list devices"
     fi
-    DESTINATION="platform=iOS,id=$DEVICE_UDID"
-    say "设备      : ${DEVICE_UDID}（门禁口径）"
+    rm -f "$DEVICE_JSON"
+    DESTINATION="platform=iOS,id=$DEVICE_UDID_RESOLVED"
+    say "设备      : ${DEVICE_UDID_RESOLVED}（门禁口径；你给的是 ${DEVICE_UDID}）"
 else
     DESTINATION="platform=iOS Simulator,name=$SIM_NAME"
     say "模拟器    : ${SIM_NAME}（冒烟口径 —— 数字不能当门禁结论，见 harness/ios/README.md §4）"
