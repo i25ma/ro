@@ -23,6 +23,11 @@ final class RoAcceptanceTests: XCTestCase {
     private func launch(_ env: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         for (key, value) in env { app.launchEnvironment[key] = value }
+        // 追踪地址：**环境变量到不了被测 App**，只有 `launchEnvironment` 才到得了。
+        // 测试进程自己从环境里拿到（宿主机侧注入），再转给 App。
+        if let trackURL = ProcessInfo.processInfo.environment["RO_TRACK_URL"], !trackURL.isEmpty {
+            app.launchEnvironment["RO_TRACK_URL"] = trackURL
+        }
         // 每次 launch 都是**新进程** → 旧的元素对象作废，必须重新拿。
         cachedTrace = nil
         app.launch()
@@ -213,9 +218,11 @@ final class RoAcceptanceTests: XCTestCase {
                 applied = true
                 break
             }
-            // ⚠️ 轮询间隔别太密：每次读轨迹都是一次无障碍取值，
-            //    密到一定程度会把 XCUITest 的快照队列打满（见 traceView 的注释）。
-            usleep(500_000)
+            // ⚠️ 轮询间隔**别太密**：每次读轨迹都是一次**无障碍快照**，
+            //    密到一定程度会把 XCUITest 的快照队列打满 → 快照活锁
+            //    （卡到 XCUITest 自己的超时，实测 486 s / 906 s）。
+            //    策略轮询间隔是 5 s → 这里 2 s 一次足够，既不漏也不密。
+            usleep(2_000_000)
         }
         XCTAssertTrue(
             applied,
@@ -245,7 +252,7 @@ final class RoAcceptanceTests: XCTestCase {
                     break
                 }
             }
-            usleep(200_000)
+            usleep(1_000_000)
         }
         guard granted else {
             throw XCTSkip("这一轮没拿到 ATT 授权（模拟器上 ATT 给不出 granted）—— 远程禁用的**行为**那一半需要真机")
@@ -292,6 +299,57 @@ final class RoAcceptanceTests: XCTestCase {
         }.resume()
         _ = semaphore.wait(timeout: .now() + 15)
         return ok
+    }
+
+    // MARK: - T2.5 的另一半：同意之后，追踪请求**必须**真的发出去
+
+    /// 同意之后必须**真的**发出追踪请求。
+    ///
+    /// ## 为什么这条不能省
+    ///
+    /// T2.5 的抓包那一半，证据是「服务端收到 **0** 个请求」。
+    /// 只断言「0 个」的话，**抓包根本没接上**也会同样通过 —— 那是**空转**。
+    /// 所以必须同时证明：同意之后**确实**有请求打出去。
+    /// 这一条断言的是**App 侧**（轨迹里有 `adapter_track_request`）；
+    /// **服务端侧**的计数由 `run-acceptance.sh` 查 `/__count` 核对。
+    func testTrackingRequestIsSentAfterConsent() throws {
+        let app = launch()
+
+        guard waitForEvent(app, kind: "first_frame_rendered", timeout: 40) != nil else {
+            XCTFail("没等到首帧事件")
+            return
+        }
+
+        // 授权（模拟器上 ATT 能被 interruption monitor 点成「允许」）
+        addUIInterruptionMonitor(withDescription: "ATT 授权弹窗") { alert in
+            for label in ["Allow", "允许", "Allow While Using App", "允许 App 跟踪活动"]
+            where alert.buttons[label].exists {
+                alert.buttons[label].tap()
+                return true
+            }
+            return false
+        }
+        app.buttons["ro.att"].tap()
+        app.tap()
+
+        // 等同意 + 等请求发出（桩适配器初始化时会真的打一次 HTTP）
+        let deadline = Date().addingTimeInterval(40)
+        var sent: [[String: Any]] = []
+        while Date() < deadline {
+            let all = events(app)
+            let requests = all.filter { ($0["kind"] as? String) == "adapter_track_request" }
+            if !requests.isEmpty {
+                sent = requests
+                break
+            }
+            usleep(300_000)
+        }
+
+        XCTAssertFalse(
+            sent.isEmpty,
+            "同意之后应当**真的**发出追踪请求 —— 一条都没有的话，"
+                + "「未同意时零请求」这条判据就没有意义了（抓包可能压根没接上）"
+        )
     }
 
     // MARK: - T1.7：firstFrame 触发必须在首帧渲染完成之后

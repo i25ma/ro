@@ -40,18 +40,6 @@ final class ColdStartLaunchTests: XCTestCase {
 
         let metric = XCTApplicationLaunchMetric()
 
-        // 每次迭代前杀掉 App → 回到「冷启动」状态
-        //
-        // ⚠️ **Xcode 16+ 改了 API**：旧的 `measure(metrics:iterations:)` 没有了，现在是
-        //    `measure(metrics:options:)`，迭代次数走 `XCTMeasureOptions.iterationCount`
-        //    （2026-12-26 本机 Xcode 26.3 实测：旧写法直接编译不过）。
-        var options = XCTMeasureOptions()
-        options.iterationCount = Self.iterations
-        measure(metrics: [metric], options: options) {
-            app.terminate()
-            app.launch()
-        }
-
         // 逐次值通过 .xcresult 取回：CI 用 `xcodebuild test -resultBundlePath ...`
         // 产出 result bundle，再由 `xcrun xcresulttool` 导出逐次 measurement（单位：秒），
         // 这里统一换算成毫秒，与 Android 侧口径一致。
@@ -63,11 +51,65 @@ final class ColdStartLaunchTests: XCTestCase {
         //    但因为阈值键名写错 + CLI 的「未设上限」哨兵失效，那道检查**恒过**
         //    → 错误数字一路畅通无阻。三个问题一起修（见 cmd_perf.rs 与 thresholds.yaml）。
         let samples = try loadSamplesFromResultBundle()
+
+        // 启动计数：用来证明「这一趟真的测了」，而不是「空跑一趟也算过」。
+        var launches = 0
+
+        // 每次迭代前杀掉 App → 回到「冷启动」状态
+        //
+        // ⚠️ **Xcode 16+ 改了 API**：旧的 `measure(metrics:iterations:)` 没有了，现在是
+        //    `measure(metrics:options:)`，迭代次数走 `XCTMeasureOptions.iterationCount`
+        //    （2026-12-26 本机 Xcode 26.3 实测：旧写法直接编译不过）。
+        var options = XCTMeasureOptions()
+        options.iterationCount = Self.iterations
+        measure(metrics: [metric], options: options) {
+            launches += 1
+            app.terminate()
+            app.launch()
+        }
+
+        if samples.isEmpty {
+            // ---- 第一趟：只测量，**必须通过** ----------------------------------
+            //
+            // ⚠️ **这一趟不能「失败」** —— XCTest 会把**失败**用例的逐次测量**丢掉**
+            //    （2026-12-27 本机实测：失败 → result bundle 里 **0** 条 metric；
+            //    通过 → **30** 条；而**崩溃** → 居然也留着 —— 旧实现正是靠这个
+            //    「崩溃」把样本传下去的，那是**意外**，不是设计，而且每次都在
+            //    `~/Library/Logs/DiagnosticReports/` 留下 .ips 崩溃报告）。
+            //
+            //    逐次值只存在于 result bundle 里，而 result bundle 要等这趟跑完
+            //    才存在 → 第一趟**只能**先把测量做完、由宿主机导出后再喂回来
+            //    （两段式，见 harness/ios/README.md）。
+            // ⚠️ XCTest 的 `measure` 会**多跑一次**（热身），闭包实际执行
+            //    `iterationCount + 1` 次，而**记进 metric 的只有 30 条**
+            //    （2026-12-27 本机实测：闭包 31 次 / metric 30 条）。
+            //    所以这里断言「**至少**跑了 30 次」，不去写死那个 +1 ——
+            //    那是 XCTest 的实现细节，不是我们的口径。
+            //    真正的「样本够不够」由宿主机侧导出时核对（30 条）✓。
+            XCTAssertGreaterThanOrEqual(
+                launches,
+                Self.iterations,
+                "第一趟应当真的跑了至少 \(Self.iterations) 次冷启动（实际 \(launches) 次）"
+            )
+            print("第一趟：已测完 \(launches) 次冷启动（记进 metric 的是 \(Self.iterations) 条）；"
+                + "逐次值在 result bundle 里，等宿主机导出后回喂")
+            return
+        }
+
+        // ---- 第二趟：样本已回喂 → 写报告 --------------------------------------
         XCTAssertGreaterThanOrEqual(
             samples.count,
             Self.iterations - Self.discardFirst,
             "样本数不足：\(samples.count)"
         )
+        // ⚠️ 断言**不会中断**测试 → 样本不足时仍会往下走 →
+        //    `PerfReportWriter.write()` 里的 `precondition(!samples.isEmpty)`
+        //    会**直接崩掉测试进程**（SIGTRAP / EXC_BREAKPOINT）。
+        //    所以这里要**干净地失败**，而不是把进程带走。
+        guard samples.count >= Self.iterations - Self.discardFirst else {
+            XCTFail("样本数不足：\(samples.count)")
+            return
+        }
 
         let report = PerfReportWriter(
             platform: "ios",

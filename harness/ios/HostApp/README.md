@@ -19,6 +19,8 @@ harness/ios/
   ResultBundleLoader.swift      读宿主机导出的逐次样本（见下面「T0.5 的两段式」）
   extract_launch_samples.py     宿主机侧：从 .xcresult 导出逐次样本
   policy_server.py              宿主机侧：按 RemotePolicyCodec 线格式吐策略（T4.5）
+  track_server.py               宿主机侧：追踪请求计数服务端（T2.5 抓包那一半）
+  run-acceptance.sh             一条命令跑完全部验收（见下面「怎么跑」）
   HostApp/
     project.yml            xcodegen 规格（.xcodeproj 是生成物，别手改）
     orchestrator.yaml      这份 App 用的编排计划（iOS 那一列适配器）
@@ -26,7 +28,7 @@ harness/ios/
     Sources/               AppDelegate / RootViewController / RoHost / StubAdapters /
                            GatedRegistry / DisplayLinkHook / ConsentBridge / TraceLog
     UITests/
-      RoAcceptanceTests.swift  T2.1 / T1.7 / T2.5 的应用侧断言
+      RoAcceptanceTests.swift  T2.1 / T2.5 / T1.7 / T4.5 的应用侧断言
 ```
 
 ## 怎么跑（一条命令）
@@ -101,11 +103,30 @@ xcodebuild test-without-building ...
 
 ## 验收怎么跑
 
-### T2.1 / T2.5（应用侧）
+### T2.1 / T2.5（应用侧 + 抓包那一半）
 
 `RoAcceptanceTests.testConsentGatedSdksAreNotInitializedBeforeAuthorization`
 —— 授权前，同意门闩的 SDK 一个都不许初始化、一次追踪请求都不许发出。
-**抓包那一半**（T2.5 的另一半）用 mitmproxy / Charles 抓 `RO_TRACK_URL` 的请求数。
+
+**抓包那一半**（T2.5 的另一半）由**追踪请求计数服务端**（`harness/ios/track_server.py`）提供：
+
+| 阶段 | 判据 | 取证 |
+|---|---|---|
+| 未同意 | 服务端收到 **0** 个请求 | `GET /__count` → 0 |
+| 同意之后 | 服务端收到 **≥1** 个请求 | `GET /__count` → 2 |
+
+> ⚠️ **第二阶段是对照组，不能省**：只断言「0 个」的话，
+> **抓包压根没接上**也会得到同样的结论 → 空转。
+> 所以必须同时证明「同意之后确实有请求打进来」。
+>
+> ⚠️ **为什么用接收端计数，而不是 mitmproxy / Charles**：
+> 代理会**改写流量**（解密证书、请求头）→ 看到的未必是端上真的发的东西；
+> 而本服务数的是「真的有一个请求打到这里」。
+> 对「零请求」这个判据来说，**接收端的计数比旁路抓包更直接**。
+> （真机上要抓**真实 SDK** 的流量时，仍需 mitmproxy/Charles —— 那一半仍缺。）
+
+桩适配器在初始化时把请求发到 `RO_TRACK_URL`（服务端地址），
+所以「同意后有没有请求」这件事**由服务端说了算**，不由 App 自说自话。
 
 ### T1.7
 
@@ -118,7 +139,7 @@ xcodebuild test-without-building ...
 才存在 → **测试进程内读不到**（真机上连路径都不在设备上）。所以：
 
 ```bash
-# ① 跑测试并留下 result bundle（这一趟的断言会因"样本数不足"而红，是预期的）
+# ① 跑测试并留下 result bundle（这一趟**只测量**，必须**通过**）
 xcodebuild test -resultBundlePath /tmp/perf.xcresult \
     -only-testing:HostAppUITests/ColdStartLaunchTests/testColdStartLaunchPerformance ...
 
@@ -131,6 +152,17 @@ TEST_RUNNER_RO_XCRESULT_PATH=/tmp/ro-launch-samples.json \
 TEST_RUNNER_RO_PERF_OUT=/tmp/perf-out \
 xcodebuild test-without-building ... -only-testing:.../testColdStartLaunchPerformance
 ```
+
+> ⚠️ **第一趟必须「通过」，不能「失败」** ——
+> XCTest 会把**失败**用例的逐次测量**丢掉**（2026-12-27 本机实测：
+> 失败 → result bundle 里 **0** 条 metric；通过 → **30** 条）。
+> 旧实现是靠 `PerfReportWriter` 里那个 `precondition(!samples.isEmpty)`
+> **把测试进程带崩**才把样本传下去的 —— 那是**意外**，不是设计，
+> 而且每次都在 `~/Library/Logs/DiagnosticReports/` 留下一份 .ips 崩溃报告。
+> 现在第一趟改成「**只测量 + 通过**」，于是**崩溃会被脚本直接判红** ✓。
+>
+> ⚠️ 顺带一个口径细节：XCTest 的 `measure` 闭包会**多跑一次**（热身），
+> 所以闭包执行 31 次、而**记进 metric 的是 30 条**。
 
 ### T4.5 —— 远程禁用 / kill-switch
 

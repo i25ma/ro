@@ -49,9 +49,11 @@ SIM_NAME="iPhone 17 Pro"
 T1_7_ITERATIONS=100
 OUT_DIR="$REPO_ROOT/build/ios-acceptance"
 POLICY_PORT=8099
+TRACK_PORT=8100
 ONLY=""
 SKIP=""
 START_POLICY=1
+START_TRACK=1
 
 usage() {
     sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -63,9 +65,11 @@ usage() {
   --iterations <n>       T1.7 的启动次数（默认 100）。
   --out <dir>            产物目录（默认 build/ios-acceptance）。
   --port <n>             策略服务端端口（默认 8099）。
+  --track-port <n>       追踪请求计数服务端端口（默认 8100）。
   --only <t0.5,t1.7,…>   只跑这些项。
   --skip <t0.5,t1.7,…>   不跑这些项。
   --no-policy            不起策略服务端（T4.5 会被跳过）。
+  --no-track             不起追踪服务端（T2.5 的抓包那一半会被跳过）。
   -h, --help             本帮助。
 
 环境变量：
@@ -81,9 +85,11 @@ while [ $# -gt 0 ]; do
         --iterations) T1_7_ITERATIONS="${2:-100}"; shift 2;;
         --out) OUT_DIR="${2:-$OUT_DIR}"; shift 2;;
         --port) POLICY_PORT="${2:-8099}"; shift 2;;
+        --track-port) TRACK_PORT="${2:-8100}"; shift 2;;
         --only) ONLY="${2:-}"; shift 2;;
         --skip) SKIP="${2:-}"; shift 2;;
         --no-policy) START_POLICY=0; shift;;
+        --no-track) START_TRACK=0; shift;;
         -h|--help) usage; exit 0;;
         *) echo "[FAIL] 不认识的选项：$1" >&2; usage; exit 2;;
     esac
@@ -230,10 +236,50 @@ if [ "$START_POLICY" = "1" ]; then
     fi
 fi
 
+# ---- 追踪请求计数服务端（T2.5 的抓包那一半）--------------------------------
+TRACK_PID=""
+TRACK_URL=""
+if [ "$START_TRACK" = "1" ]; then
+    step "起追踪请求计数服务端（T2.5 抓包那一半）"
+    if [ "$MODE" = "device" ]; then
+        TRACK_HOST="$(lan_ip)"
+    else
+        TRACK_HOST="127.0.0.1"
+    fi
+    TRACK_URL="http://$TRACK_HOST:$TRACK_PORT/track"
+    python3 "$SCRIPT_DIR/track_server.py" --port "$TRACK_PORT" --log "$OUT_DIR/track.jsonl" \
+        >"$OUT_DIR/track-server.log" 2>&1 &
+    TRACK_PID=$!
+    READY=0
+    for _ in $(seq 1 40); do
+        if curl -sf --noproxy '*' "http://127.0.0.1:$TRACK_PORT/healthz" >/dev/null 2>&1; then READY=1; break; fi
+        sleep 0.25
+    done
+    if [ "$READY" != "1" ]; then
+        warn "追踪服务端没起来（T2.5 的抓包那一半将被跳过）—— 日志：$OUT_DIR/track-server.log"
+        TRACK_URL=""
+        [ -n "$TRACK_PID" ] && kill "$TRACK_PID" 2>/dev/null
+        TRACK_PID=""
+    else
+        say "追踪服务端 : ${TRACK_URL}（设备端用 ${TRACK_HOST}）"
+    fi
+fi
+
+# 服务端看到的追踪请求数（取不到就返回空串 → 调用方按「拿不到证据」处理）
+track_count() {
+    [ -n "$TRACK_URL" ] || { printf '%s\n' ""; return 0; }
+    curl -sf --noproxy '*' "http://127.0.0.1:$TRACK_PORT/__count" 2>/dev/null \
+        | sed -n 's/.*"count"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p'
+}
+
 cleanup() {
     if [ -n "$POLICY_PID" ]; then
         kill "$POLICY_PID" 2>/dev/null
         wait "$POLICY_PID" 2>/dev/null
+    fi
+    if [ -n "$TRACK_PID" ]; then
+        kill "$TRACK_PID" 2>/dev/null
+        wait "$TRACK_PID" 2>/dev/null
     fi
 }
 trap cleanup EXIT
@@ -261,8 +307,13 @@ run_test() {
     shift || true
     local log="$OUT_DIR/$name.log"
     say "→ $name"
+    # 追踪地址：只要追踪服务端起着，就**每一趟**都带上 ——
+    # 它是「同意后确实发出请求」那条对照组的必要条件。
     # ⚠️ bash 3.2（macOS 自带）在 `set -u` 下会把**空数组**的 `"${arr[@]}"`
     #    当成「未绑定变量」而报错 → 这里显式分两支，不用 `${arr[@]+...}` 的绕法。
+    if [ -n "$TRACK_URL" ]; then
+        envs+=("TEST_RUNNER_RO_TRACK_URL=$TRACK_URL")
+    fi
     if [ "${#envs[@]}" -gt 0 ]; then
         env "${envs[@]}" xcodebuild test-without-building \
             -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
@@ -275,19 +326,58 @@ run_test() {
     return $?
 }
 
-# ---- T2.1 / T2.5（应用侧）--------------------------------------------------
+# ---- T2.1 / T2.5（应用侧 + 抓包那一半）--------------------------------------
 if want t2.1 || want t2.5; then
     step "T2.1 / T2.5 —— 授权前不初始化、未同意时零请求"
+
+    # ---- 第一阶段：未同意 → 服务端必须收到 **0** 个追踪请求 ------------------
     # ⚠️ xcresult 是**目录**（bundle），`rm -f` 删不掉 → 必须带 `-r`。
-    rm -rf "$OUT_DIR/consent.xcresult"
-    if run_test "t2.1-t2.5" "$OUT_DIR/consent.xcresult" -- \
-        -only-testing:HostAppUITests/RoAcceptanceTests/testConsentGatedSdksAreNotInitializedBeforeAuthorization \
-        -only-testing:HostAppUITests/RoAcceptanceTests/testConsentGrantUnblocksConsentGatedSdk; then
-        ok "T2.1 / T2.5 通过（应用侧）"
-        record "T2.1 / T2.5（应用侧）" "PASS" "$OUT_DIR/t2.1-t2.5.log"
+    rm -rf "$OUT_DIR/t2.1.xcresult"
+    if run_test "t2.1" "$OUT_DIR/t2.1.xcresult" -- \
+        -only-testing:HostAppUITests/RoAcceptanceTests/testConsentGatedSdksAreNotInitializedBeforeAuthorization; then
+        ok "T2.1 通过（授权前，同意门闩的 SDK 一个都没初始化）"
+        record "T2.1（授权前不初始化）" "PASS" "$OUT_DIR/t2.1.log"
     else
-        bad "T2.1 / T2.5 未通过 —— 日志：$OUT_DIR/t2.1-t2.5.log"
-        record "T2.1 / T2.5（应用侧）" "FAIL" "$OUT_DIR/t2.1-t2.5.log"
+        bad "T2.1 未通过 —— 日志：$OUT_DIR/t2.1.log"
+        record "T2.1（授权前不初始化）" "FAIL" "$OUT_DIR/t2.1.log"
+    fi
+
+    # 抓包那一半：**服务端**（不是 App 自己说）收到 0 个请求。
+    COUNT_BEFORE="$(track_count)"
+    if [ -z "$TRACK_URL" ]; then
+        warn "没有追踪服务端 → T2.5 的抓包那一半**没跑**（不是「通过」）"
+        record "T2.5（未同意零请求 · 抓包）" "SKIP" "追踪服务端没起来"
+    elif [ "$COUNT_BEFORE" = "0" ]; then
+        ok "T2.5 抓包那一半：未同意时服务端收到 **0** 个追踪请求"
+        record "T2.5（未同意零请求 · 抓包）" "PASS" "$OUT_DIR/track.jsonl"
+    else
+        bad "T2.5 抓包那一半：未同意时服务端收到了 ${COUNT_BEFORE} 个请求（判据是 0）"
+        record "T2.5（未同意零请求 · 抓包）" "FAIL" "$OUT_DIR/track.jsonl"
+    fi
+
+    # ---- 第二阶段：同意之后 → 必须**真的有**请求 ----------------------------
+    # 这一步是上面那条的**对照组**：只断言「0 个」的话，
+    # 「抓包压根没接上」也会得到同样的结论 → 空转。
+    rm -rf "$OUT_DIR/t2.5.xcresult"
+    if run_test "t2.5" "$OUT_DIR/t2.5.xcresult" -- \
+        -only-testing:HostAppUITests/RoAcceptanceTests/testTrackingRequestIsSentAfterConsent \
+        -only-testing:HostAppUITests/RoAcceptanceTests/testConsentGrantUnblocksConsentGatedSdk; then
+        ok "T2.5 / T2.1 通过（同意后放行 + 追踪请求确实发出）"
+        record "T2.5（同意后放行）" "PASS" "$OUT_DIR/t2.5.log"
+    else
+        bad "T2.5 未通过 —— 日志：$OUT_DIR/t2.5.log"
+        record "T2.5（同意后放行）" "FAIL" "$OUT_DIR/t2.5.log"
+    fi
+
+    COUNT_AFTER="$(track_count)"
+    if [ -z "$TRACK_URL" ]; then
+        :
+    elif [ -n "$COUNT_AFTER" ] && [ "$COUNT_AFTER" -ge 1 ]; then
+        ok "T2.5 抓包对照组：同意后服务端收到 ${COUNT_AFTER} 个请求（证明抓包确实接上了）"
+        record "T2.5（抓包对照组 · 同意后有请求）" "PASS" "$OUT_DIR/track.jsonl"
+    else
+        bad "T2.5 抓包对照组：同意后服务端**一个请求都没收到** → 上面那条「零请求」是空转"
+        record "T2.5（抓包对照组 · 同意后有请求）" "FAIL" "$OUT_DIR/track.jsonl"
     fi
 fi
 
@@ -313,12 +403,35 @@ if want t4.5; then
         record "T4.5（kill-switch）" "SKIP" "策略服务端没起来"
     else
         rm -rf "$OUT_DIR/t4.5.xcresult"
-        if run_test "t4.5" "$OUT_DIR/t4.5.xcresult" "TEST_RUNNER_RO_POLICY_URL=$POLICY_URL" -- \
-            -only-testing:HostAppUITests/RoAcceptanceTests/testKillSwitchStopsSdkInitialization; then
-            ok "T4.5 通过（策略 ${POLICY_URL}）"
-            record "T4.5（kill-switch）" "PASS" "$OUT_DIR/t4.5.log"
+        # ⚠️ **只重试一次，且如实记录**。
+        #    这一项偶发会被 XCUITest 的**快照活锁**拖住（实测 486 s / 906 s：
+        #    读轨迹的无障碍快照不返回，App 随后连策略轮询都停了）。
+        #    那是**工具层**的活锁，不是产品缺陷 → 重试一次是合理的；
+        #    但**不许**把它藏起来 → 结论表里写明是第几次通过的。
+        ATTEMPT=1
+        T45_OK=0
+        while [ "$ATTEMPT" -le 2 ]; do
+            if run_test "t4.5" "$OUT_DIR/t4.5.xcresult" "TEST_RUNNER_RO_POLICY_URL=$POLICY_URL" -- \
+                -only-testing:HostAppUITests/RoAcceptanceTests/testKillSwitchStopsSdkInitialization; then
+                T45_OK=1
+                break
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+            if [ "$ATTEMPT" -le 2 ]; then
+                warn "第 1 次未通过（可能是 XCUITest 快照活锁）→ 重试一次"
+                sleep 5
+            fi
+        done
+        if [ "$T45_OK" = "1" ]; then
+            if [ "$ATTEMPT" = "1" ]; then
+                ok "T4.5 通过（策略 ${POLICY_URL}）"
+                record "T4.5（kill-switch）" "PASS" "$OUT_DIR/t4.5.log"
+            else
+                warn "T4.5 第 2 次才通过（第 1 次疑似 XCUITest 快照活锁）—— 这次通过**打折看**"
+                record "T4.5（kill-switch · 第 2 次才过）" "PASS" "$OUT_DIR/t4.5.log"
+            fi
         else
-            bad "T4.5 未通过 —— 日志：$OUT_DIR/t4.5.log"
+            bad "T4.5 两次都未通过 —— 日志：$OUT_DIR/t4.5.log"
             record "T4.5（kill-switch）" "FAIL" "$OUT_DIR/t4.5.log"
         fi
     fi
@@ -332,17 +445,23 @@ if want t0.5; then
     SAMPLES="$OUT_DIR/launch-samples.json"
     RESULT="$OUT_DIR/perf.xcresult"
 
-    # ① 先跑一趟：逐次样本只在 result bundle 里，测试进程内读不到 → 这一趟**预期红**
+    # ① 先跑一趟：逐次样本只在 result bundle 里，测试进程内读不到 →
+    #    这一趟**只测量**，**必须通过**。
+    #
+    # ⚠️ **这一趟必须退出码 0** —— XCTest 会把**失败**用例的逐次测量**丢掉**
+    #    （2026-12-27 本机实测：失败 → bundle 里 0 条 metric；通过 → 30 条）。
+    #    旧实现靠「崩溃」把样本传下去 → 每次都在 DiagnosticReports 留下 .ips；
+    #    现在改成「只测量 + 通过」，于是**崩溃会被这里直接判红** ✓。
     rm -rf "$RESULT"
-    say "→ 第 1 趟（只为产出 result bundle，这一趟样本数不足是预期的）"
+    say "→ 第 1 趟（只测量，产出 result bundle；样本数不足是预期的）"
     run_test "t0.5-stage1" "$RESULT" -- \
         -only-testing:HostAppUITests/ColdStartLaunchTests/testColdStartLaunchPerformance >/dev/null 2>&1
     STAGE1_RC=$?
     say "   第 1 趟退出码 $STAGE1_RC"
-
-    # ② 宿主机侧导出逐次样本
-    rm -f "$SAMPLES"
-    if ! python3 "$SCRIPT_DIR/extract_launch_samples.py" --result "$RESULT" --out "$SAMPLES"; then
+    if [ "$STAGE1_RC" -ne 0 ]; then
+        bad "第 1 趟退出码 $STAGE1_RC —— 它必须**通过**（失败的用例会被 XCTest 丢掉逐次测量）"
+        record "T0.5（冷启动归因）" "FAIL" "$OUT_DIR/t0.5-stage1.log"
+    elif ! python3 "$SCRIPT_DIR/extract_launch_samples.py" --result "$RESULT" --out "$SAMPLES"; then
         bad "导不出逐次样本 —— 样本只有 .xcresult 里有"
         record "T0.5（冷启动归因）" "FAIL" "$OUT_DIR/t0.5-stage1.log"
     elif [ ! -s "$SAMPLES" ]; then
