@@ -50,6 +50,7 @@ T1_7_ITERATIONS=100
 OUT_DIR="$REPO_ROOT/build/ios-acceptance"
 POLICY_PORT=8099
 TRACK_PORT=8100
+TEAM_OVERRIDE=""
 ONLY=""
 SKIP=""
 START_POLICY=1
@@ -66,6 +67,7 @@ usage() {
   --out <dir>            产物目录（默认 build/ios-acceptance）。
   --port <n>             策略服务端端口（默认 8099）。
   --track-port <n>       追踪请求计数服务端端口（默认 8100）。
+  --team <TEAM-ID>       真机构建的签名团队（默认自动从 Xcode 偏好里取）。
   --only <t0.5,t1.7,…>   只跑这些项。
   --skip <t0.5,t1.7,…>   不跑这些项。
   --no-policy            不起策略服务端（T4.5 会被跳过）。
@@ -74,6 +76,7 @@ usage() {
 
 环境变量：
   RO_CLI                 ro-cli 可执行文件路径（默认 target/debug/ro-cli，没有就用 cargo run）。
+  RO_DEVELOPMENT_TEAM    签名团队（与 --team 等价，--team 优先）。
   DEVELOPER_DIR           选 Xcode（例如 /Applications/Xcode-26.3.0.app/Contents/Developer）。
 EOF
 }
@@ -86,6 +89,7 @@ while [ $# -gt 0 ]; do
         --out) OUT_DIR="${2:-$OUT_DIR}"; shift 2;;
         --port) POLICY_PORT="${2:-8099}"; shift 2;;
         --track-port) TRACK_PORT="${2:-8100}"; shift 2;;
+        --team) TEAM_OVERRIDE="${2:-}"; shift 2;;
         --only) ONLY="${2:-}"; shift 2;;
         --skip) SKIP="${2:-}"; shift 2;;
         --no-policy) START_POLICY=0; shift;;
@@ -288,8 +292,34 @@ trap cleanup EXIT
 step "编译测试产物"
 DERIVED="$OUT_DIR/DerivedData"
 BUILD_LOG="$OUT_DIR/build.log"
+
+# 真机构建要**签名**（测试 bundle 也要签）→ 需要一个开发团队。
+#
+# 团队从哪来：Xcode 登录 Apple ID 之后，Xcode 会把它记在偏好里
+# （`com.apple.dt.Xcode` 的 `IDEProvisioningTeamByIdentifier`）。
+# 这里自动取第一个；取不到就让用户用 `--team <ID>` 或环境变量 `RO_DEVELOPMENT_TEAM` 指定。
+# `-allowProvisioningUpdates` 让 Xcode 自动建/更新描述文件（否则没有 profile 就报
+# "No profiles for 'com.ro.harness.HostApp' were found"）。
+SIGN_ARGS=()
+if [ "$MODE" = "device" ]; then
+    TEAM="${TEAM_OVERRIDE:-${RO_DEVELOPMENT_TEAM:-}}"
+    if [ -z "$TEAM" ] && [ "$DEVICE_UDID" != "" ]; then
+        TEAM="$(defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier 2>/dev/null \
+            | sed -n 's/^[[:space:]]*"\([A-Z0-9]*\)"[[:space:]]*=.*/\1/p' | head -1)"
+    fi
+    if [ -z "$TEAM" ]; then
+        bad "真机构建需要签名，但本机没有可用的开发团队" \
+            "Xcode → Settings → Accounts → + → Apple ID 登录（之后重启本脚本）" \
+            "或直接指定：--team <TEAM-ID> / RO_DEVELOPMENT_TEAM=<TEAM-ID>"
+        exit 2
+    fi
+    say "签名团队 : ${TEAM}"
+    SIGN_ARGS=("DEVELOPMENT_TEAM=$TEAM" "-allowProvisioningUpdates")
+fi
+
 if ! xcodebuild build-for-testing \
         -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
+        "${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}" \
         -derivedDataPath "$DERIVED" >"$BUILD_LOG" 2>&1; then
     bad "编译失败 —— 日志：$BUILD_LOG"
     grep -E "error:|error " "$BUILD_LOG" | head -20
